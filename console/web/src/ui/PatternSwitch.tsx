@@ -109,12 +109,35 @@ export class PatternMoved extends Error {
   constructor() { super("Changed meanwhile: nothing was sent.") }
 }
 
-/** Reads the own record again, after the gesture: what the page co-signed must still stand (RT-6.70 step 8). */
+/** Where the own record could not be read again: nothing is sent on a record nobody read. */
+export class PatternUnread extends Error {
+  constructor() { super("Not sent: could not read the current setting.") }
+}
+
+/** How long the second read may take before nothing is sent. */
+const REREAD_MS = 10_000
+
+async function reread(by: PatternBy): Promise<OwnPatterns | undefined> {
+  const read = by.reread ?? (async () => (await readOwn(by.api, by.anchor)).patterns)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_ok, no) => { timer = setTimeout(() => { no(new PatternUnread()) }, REREAD_MS) })
+  try {
+    return await Promise.race([read(), late])
+  } catch {
+    throw new PatternUnread()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Reads the own record again, after the gesture: what the page co-signed must still stand (RT-6.70 step 8);
+ * a read that fails, times out or cannot tell sends nothing either. */
 async function stillStands(by: PatternBy, home: string, was: Unpicked): Promise<void> {
   if (was.pattern === undefined && was.reviewers === undefined) return // both picked: nothing co-signed
-  const own = await (by.reread ?? (async () => (await readOwn(by.api, by.anchor)).patterns))()
+  const own = await reread(by)
   const now = own && readPattern(loadPattern(by.anchor, home), own, home, nowSec())
-  if (now === undefined || readNumber(own, home) !== was.iat) throw new PatternMoved()
+  if (now === undefined) throw new PatternUnread()
+  if (readNumber(own, home) !== was.iat) throw new PatternMoved()
   if (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern) throw new PatternMoved()
   if (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers) throw new PatternMoved()
 }

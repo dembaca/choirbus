@@ -290,6 +290,20 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(loadPattern("hu-dion", "alpha")).toBeNull()
   })
 
+  it("sends nothing where the second read fails or cannot tell (RT-6.70)", async () => {
+    const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 })
+    for (const second of [async () => { throw new Error("503") }, async () => undefined]) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      const sent: TrustSend[] = []
+      const p = page([], sent, shown, VIEW, second)
+      p.pick("Reviewers", "Yes")
+      p.click("Save with passkey")
+      await vi.waitFor(() => { expect(p.shown()).toContain("Not sent: could not read the current setting.") })
+      expect(sent).toEqual([])
+    }
+  })
+
   it("sends what both switches were picked to, whatever the second read says", async () => {
     const sent: TrustSend[] = []
     const p = page([], sent, undefined, VIEW, async () => ownOf({ iat: fresh - 5 }))
