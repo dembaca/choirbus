@@ -3486,13 +3486,9 @@ anchors stay and have to be named, not denied.
      command, a write outside the workspace, a tool not on the list. The
      relay log of the count shows why the list matters: 10 prompts in one
      afternoon, all for one tool that writes a comment.
-   - **No host keeps that list** (2026-12-31, #1550): nothing reads a tool
-     list, so every permission prompt is `host` today, whatever its tool. A
-     prompt carries no class of its own, since it is no ask: its verdict takes
-     the `host` proof (`mcp/src/choirbus/approvals.py:169`, `:304`, where a
-     `signed-verdict` needs the passkey's assertion as `class: host` does; the
-     `host` actions `permission` and `tool` are
-     [askclass.py:21-25](../mcp/src/choirbus/askclass.py)).
+   - **No host keeps that list** (2026-12-31, #1550): nothing in the MCP
+     server, the plugins or the hosts reads a tool list, so the one an owner
+     may keep at the host decides nothing today.
    - **Readers.** A reader (the console, the bridge, another agent) shows the
      class it is given. A class it does not know counts as `host`. An ask
      without the field, as every ask from a server before 0.125.0, is shown as
