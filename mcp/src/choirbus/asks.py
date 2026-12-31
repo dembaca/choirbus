@@ -94,7 +94,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 
-from . import a2a, session_file, trust
+from . import a2a, askrefused, session_file, trust
 from .model import MAX_CHOICES, Answer
 
 log = logging.getLogger(__name__)
@@ -868,10 +868,21 @@ def _said_on(uid: str, ask: str) -> dict[str, set[str]]:
 
 
 def _heard(uid: str, ask: str, person: str) -> set[str]:
-    """The answers of `person` to `ask` whose SEEN keys say that they reached the agent."""
+    """The answers of `person` to `ask` whose SEEN keys say that they reached the agent. A notice's own key
+    (`@notice<seq>`) and a read's (`@t<ms>`) say only that a notice or a thumb was handed over (#1881, RT-6.56 steps
+    5a and 5b), never that the agent holds an answer: a refused signature is no answer, and a later no ends nothing
+    of it."""
     start = seen_key(ask, person, "")
-    words = (word_of(s.removeprefix(start).partition("@")[0], 1) for s in _read(uid)[1] if s.startswith(start))
+    words = (word_of(s.removeprefix(start).partition("@")[0], 1) for s in _read(uid)[1]
+             if s.startswith(start) and not _no_answer_key(s, start))
     return {w.answer for w in words if w is not None}
+
+
+def _no_answer_key(key: str, start: str) -> bool:
+    """Whether the SEEN `key` of the ask and person of `start` is no answer the agent holds (#1881): a notice's
+    `@notice<seq>` or a read's `@t<ms>`, where a console answer's own key is `@<seq>`, all digits."""
+    tail = key.removeprefix(start).partition("@")[2]
+    return tail.startswith("notice") or (tail.startswith("t") and tail[1:].isdigit())
 
 
 def in_thread(uid: str, root: str) -> list[str]:
@@ -1225,13 +1236,15 @@ def handed(uid: str, key: str, ask: str, person: str, word: Word | None, also: s
 
 
 def resolve(uid: str, post_id: str) -> bool:
-    """Closes that open ask; whether it did. One in a file that cannot be read stays as it is."""
+    """Closes that open ask; whether it did. One in a file that cannot be read stays as it is. A note of a refused
+    answer to it goes with it (#1881, RT-6.56 step 5b)."""
     try:
         with one_read(uid):
             asks, seen = _read(uid)
             if asks.pop(post_id, None) is not None:
                 _write(uid, asks, seen)
                 _whole.pop(post_id, None)
+                askrefused.BOOK.drop(post_id)  # #1881: the ask is closed, so no note of a refused answer stays
                 return True
             _whole.pop(post_id, None)
     except Unread:

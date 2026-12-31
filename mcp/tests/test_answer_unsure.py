@@ -304,6 +304,22 @@ def test_an_ask_answered_by_a_reply_is_held_for_whoever_takes_it_back() -> None:
     assert asks.holds(ME, ASK_ID, "u", {"no"}, ends=True) and not asks.holds(ME, ASK_ID, "u", {"yes"}, ends=False)
 
 
+def test_a_notice_and_a_read_are_no_answer_the_agent_holds() -> None:
+    """RT-6.56 steps 5a and 5b with RT-6.65 step 4 (#1881): a notice's `@notice<seq>` and a read's `@t<ms>` SEEN keys
+    say that a notice or a thumb was handed over, never that the agent holds an answer of the person. A refused
+    signature is no answer, so a later no ends nothing and the ask does not lapse."""
+    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge?")
+    path = asks._path(ME)
+    path.write_text(path.read_text() + "".join(
+        f"SEEN={key}\n" for key in (asks.notice_key(ASK_ID, "u", "+1", 900),
+                                    asks.read_key(ASK_ID, "u", "+1", 1798677625000))))
+    assert asks._heard(ME, ASK_ID, "u") == set()
+    assert not asks.holds(ME, ASK_ID, "u", {"no"}, ends=True)
+    path.write_text(path.read_text() + f"SEEN={asks.seen_key(ASK_ID, 'u', '+1')}@900\n")  # a console answer's own key
+    assert asks._heard(ME, ASK_ID, "u") == {"yes"}
+    assert asks.holds(ME, ASK_ID, "u", {"no"}, ends=True)
+
+
 # --- an entry that cannot be read: in doubt the yes lapses ------------------------------------------------
 
 unread = pytest.mark.parametrize("what", ["unread", "unread console"])

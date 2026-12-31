@@ -250,6 +250,51 @@ async def test_an_unread_own_attestation_tells_no_notice(
         await w.inbox.close()
 
 
+async def test_an_answer_that_counted_before_the_refusal_keeps_the_note_off_the_card(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1881, 7dw7's first point, one order: the person's signed answer reached the agent before the refused one is
+    read. The agent still hears that a signature of theirs did not count (`_the_notice`), and the card says nothing
+    of it — an answered ask does not read "refused". The answer that counts is signed, and another choice's, so the
+    notice is told beside it: an unsigned 👍 on a host that pins keys would count for nothing and rightly keep the
+    note (`_answer_counts`)."""
+    w = _world(monkeypatch, tmp_path)
+    real = w.port._verify_proof
+    _signing(w, monkeypatch)  # a pinned host's check without a passkey, and the nonces
+    monkeypatch.setattr(w.port, "_verify_proof",
+                        lambda ask, got, anchor, card, bound=None: ("", (got.proof.decode(), 2_000_000_000))
+                        if got.proof == b"n-1" else real(ask, got, anchor, card))
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("no", proof=b"n-1")  # a signed no, which counts here: the ask has an answer now
+        ((e0, first),) = await w.items()
+        assert first.get("signed") is True
+        await w.inbox.ack([e0])
+        _card, env = _approval(w, card="b" * 64)  # a signed go for another card: refused
+        await w.answer("go", proof=env)
+        ((e, item),) = await w.items()
+        _the_notice(e, item, "card")
+        assert askrefused.BOOK.items() == []
+    finally:
+        await w.inbox.close()
+
+
+async def test_resolving_the_ask_drops_the_note(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.56 step 5b: the note goes when the ask is resolved. The ask is closed, so its card has no "refused" left
+    to say."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        _card, env = _approval(w, card="b" * 64)
+        await w.answer("go", proof=env)
+        ((e, _item),) = await w.items()
+        await w.inbox.ack([e])
+        assert [(n.ask, n.rule) for n in askrefused.BOOK.items()] == [(ASK_ID, "card")]
+        assert asks.resolve(ME, ASK_ID)
+        assert askrefused.BOOK.items() == []
+    finally:
+        await w.inbox.close()
+
+
 async def test_the_notice_leaves_the_answer_unseen_so_a_later_read_tells_it(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """#1881, jhaq's F1: the notice writes a SEEN key of its own, never the answer's. So the same answer, read again
