@@ -222,10 +222,13 @@ class StackLab:
 
     async def chosen(self, agent: str, ask: int, want: str, wait_sec: float = 5.0) -> dict[str, Any]:
         """The ask's answer once its card names `want` chosen, or as it stands after `wait_sec`: the card in
-        the session's own `get_thread`, in the shape the lab's ask record is read in (`answered`, `chosen`)."""
-        session = self.agents.get(agent)
+        the session's own `get_thread`, in the shape the lab's ask record is read in (`answered`, `chosen`).
+
+        `agent` is the session as the row names it - its bus name, as `LocalLab.chosen` takes it - so a label
+        serves where a row names the session before its first start."""
+        session = self.agents.get(agent) or next((s for s in self.agents.values() if s.name == agent), None)
         if session is None:
-            raise RuntimeError(f"no session {agent} of this lab")
+            raise RuntimeError(f"no session under the name the row gave ({len(self.agents)} of this lab)")
         end = time.monotonic() + wait_sec
         card: dict[str, Any] = {}
         while True:

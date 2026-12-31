@@ -75,6 +75,21 @@ def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     return module
 
 
+async def test_the_ask_card_is_read_under_the_name_the_row_has(lab: Any) -> None:
+    """`chosen` takes the session as a row names it, its bus name (`LocalLab.chosen` does), so it finds the
+    session among the lab's own, which are kept by label. Run 53028383996 failed here instead."""
+    row_lab = lab.StackLab("a")
+    session = row_lab.agent("a")
+    await session.start()
+    try:
+        assert session.name and session.name not in row_lab.agents, (session.name, list(row_lab.agents))
+        card = await row_lab.chosen(session.name, 5, "+1", wait_sec=0.1)
+        assert card == {"answered": False, "chosen": None, "card": {}}, card
+        assert await row_lab.chosen("a", 5, "+1", wait_sec=0.1) == card, "a label serves as well"
+    finally:
+        await session.end()
+
+
 async def test_a_stack_sessions_second_process_keeps_the_first_s_home(lab: Any) -> None:
     """A session started, ended and started again comes up on the same home both times, and only the first
     process begins from a clean one: the state a resume reads is what the first process left (`fresh`)."""
