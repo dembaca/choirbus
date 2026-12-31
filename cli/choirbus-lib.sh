@@ -1089,7 +1089,8 @@ cb_bus_explain() {
   local other refused folder harness
   if [[ -n "${cb_bus_session_refused:-}" ]]; then
     echo "choirbus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
-  elif [[ -z "${CB_BUS_FROM:-}" ]] && cb_vibe_pid >/dev/null; then
+  elif [[ -z "${CB_BUS_FROM:-}" && -n "${VIBE_SESSION:-}" && -z "${CB_HOOK_SESSION_ID:-}" ]] \
+      && cb_vibe_pid >/dev/null; then
     # #532: a Vibe session has its own file, keyed on its process and the folder it serves; this
     # shell names none of its own. The reason says what it found and what works from here: this
     # session's file in another folder (exec keeps the folder, so it fails from a subfolder too —

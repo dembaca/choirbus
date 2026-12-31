@@ -225,6 +225,17 @@ def test_an_opencode_file_in_the_folder_is_named_as_one(tmp_path):
     assert "another Vibe session" not in r.stderr, r.stderr
 
 
+def test_a_claude_hooks_shell_in_a_vibe_shell_is_not_told_the_vibe_advice(tmp_path):
+    """#532 second review: a hook of another harness started from a Vibe shell inherits
+    VIBE_SESSION=1, and with no server of its own cb_bus_explain handed it the Vibe advice — for a
+    session it does not have. The Vibe branch asks Vibe only where no hook id came
+    (CB_HOOK_SESSION_ID empty), so such a shell is told what is true for it."""
+    env = {"VIBE_SESSION": "1", "CB_HOOK_SESSION_ID": "h-1"}
+    r = _lib("cb_bus_explain", tmp_path, **env)
+    assert "no MCP server of this session found" in r.stderr, r.stderr
+    assert "exec <script>" not in r.stderr, r.stderr
+
+
 def test_a_shell_in_a_subfolder_is_told_the_folder_that_works(tmp_path):
     """#532 review, RT-6.10: this session's file is keyed on the folder its server serves, so a
     shell in a subfolder names none, and `exec <script>` keeps that folder and fails there too.
