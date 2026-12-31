@@ -1234,3 +1234,33 @@ def test_a_word_with_a_zero_count_counts_nothing_in_the_bars() -> None:
     last = book.reports("7d")[0]["activity"]["bars"][-1]
     assert last["words"] == {"DONE": 2}
     assert last["groups"] == {"working": 0, "finished": 2, "asking": 0, "organising": 0}
+
+
+def test_the_range_before_counts_only_its_own_window() -> None:
+    """42aq's row, the one that matters most: the "previous range" card holds the window from two
+    ranges back to one range back and nothing else — the current range never fills it, a line on
+    the window's own first second still counts, and a line on its last second is the current
+    range's alone. The clock stands still at `NOW`: a read of the book, not a run of deliveries."""
+    old = LINE | {"sid": "aaaaaaaaaaaa", "asks": 5, "asks_answered": 5}
+    edge = LINE | {"sid": "bbbbbbbbbbbb", "asks": 2, "asks_answered": 1}
+    new = LINE | {"sid": "cccccccccccc", "asks": 9}
+    book = book_with((A, old, NOW - 14 * 86400), (B, edge, NOW - 7 * 86400), (C, new, NOW))
+    book._server_now, book._seen_at = NOW, None
+    _activity, _share, week, before, _traffic, _split = book.reports("7d")
+    assert (week["window"], before["window"]) == ("7 d", "the 7 d before")
+    assert "unavailable" not in before
+    assert fields(week)["asks"] == 2 + 9      # the line on the boundary is this range's
+    assert fields(before)["asks"] == 5        # the line two ranges back, and no other
+    assert fields(before)["answered"] == 5
+
+
+def test_the_oldest_lines_age_is_the_oldest_line_in_the_range() -> None:
+    """42aq's row: a line from before the range does not count for its age, and a range that
+    holds no line at all says n/a, never 0."""
+    book = book_with((A, LINE, NOW - 2 * 86400), (B, LINE, NOW - 600))
+    book._server_now, book._seen_at = NOW, None
+    assert fields(book.reports("7d")[1])["age of the oldest line"] == 2 * 86400
+    assert fields(book.reports("24h")[1])["age of the oldest line"] == 600
+    stale = book_with((A, LINE, NOW - 40 * 86400))
+    stale._server_now, stale._seen_at = NOW, None
+    assert fields(stale.reports("7d")[1])["age of the oldest line"] is None

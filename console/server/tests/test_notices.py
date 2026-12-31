@@ -229,3 +229,39 @@ def test_the_checks_keep_their_order() -> None:
     for body, text in cases:
         with pytest.raises(ValueError, match=f"^{text}$"):
             notices.decode_record(body, KEY)
+
+
+@pytest.mark.parametrize(("body", "text"), [
+    (b'{"v": 1}', "not the record's fields"),                                # a required field missing
+    (b'["v", "key", "kind", "verdict", "iat", "exp", "state"]',
+     "not the record's fields"),                                             # the fields, as a list
+    (b"[1, 2]", "not the record's fields"),                                  # no object
+    (b'"session"', "not the record's fields"),                               # no object either
+    (record(verdict="stolen"), "kind or verdict"),                            # unknown verdict, known kind
+    (record(agent=5), "agent is not an agent name"),                          # the agent is no string
+    (record(iat=float(int(NOW))), "times"),                                   # a float iat
+    (record(exp=int(NOW)), "times"),                                          # iat equal to exp
+    (record(confirmed_by=LOGIN), "an open record names a confirmation"),       # an open one with only `by`
+    (record(state="confirmed", confirmed_at=float(int(NOW)) + 1.0, confirmed_by=LOGIN),
+     "a confirmation without its time or login"),                             # confirmed_at no integer
+], ids=["missing-field", "list-of-fields", "array", "string", "unknown-verdict",
+        "agent-not-a-string", "float-iat", "iat-equals-exp", "open-with-only-by",
+        "float-confirmed-at"])
+def test_a_record_outside_the_login_services_shape_is_refused(body: bytes, text: str) -> None:
+    """42aq's rows, refused today: a required field missing, JSON that is no object, an unknown
+    verdict beside a known kind, an `agent` that is not a string, a float `iat`, `iat` equal to
+    `exp`, an open record that names only `confirmed_by`, a `confirmed_at` that is no integer —
+    each its own refusal, in that order, as the strict decoder reads the login service."""
+    with pytest.raises(ValueError, match=f"^{text}$"):
+        notices.decode_record(body, KEY)
+
+
+def test_a_record_of_exactly_the_cap_is_read() -> None:
+    """42aq's row: `RECORD_MAX` is the most, never one less — a record of exactly 512 bytes is
+    read, one byte more is refused whole."""
+    body = record()
+    exact = body + b" " * (notices.RECORD_MAX - len(body))
+    assert len(exact) == notices.RECORD_MAX
+    assert notices.decode_record(exact, KEY).key == KEY
+    with pytest.raises(ValueError, match="^record too big$"):
+        notices.decode_record(exact + b" ", KEY)
