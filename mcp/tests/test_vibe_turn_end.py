@@ -527,3 +527,44 @@ async def test_an_unknown_layout_reports_no_context(vibe, serve):
                                           "transcript_path": str(session)})
     assert got == {}
     assert usage.last() is None
+
+
+async def test_a_server_that_hangs_on_the_report_costs_a_second(vibe):
+    """#1906: the report's call is capped at REPORT_SEC (1 s), as the Claude Code status line
+    caps its background count (CB_BUS_MAX_TIME=1) — a server that answers the ask at once but
+    never answers POST /v1/usage costs the turn about a second, not the 8 s the ask left."""
+    answered = asyncio.Event()
+
+    async def stand_in(reader, writer):
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+            if head.startswith(b"GET"):
+                body = json.dumps({"action": "idle"}).encode()
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                             + str(len(body)).encode() + b"\r\n\r\n" + body)
+                await writer.drain()
+            else:  # POST /v1/usage: never answered
+                await answered.wait()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            try:
+                writer.close()
+            except OSError:
+                pass
+
+    async with await asyncio.start_server(stand_in, "127.0.0.1", 0) as server:
+        vibe.point_at(server.sockets[0].getsockname()[1])
+        session = make_context_session(vibe.home / "sessions")
+        began = time.monotonic()
+        got = await vibe.hook("turn-end.sh", {"hook_event_name": "post_agent", "session_id": "s1",
+                                              "turn_id": "t1", "response_text": "SECRET-REPLY",
+                                              "transcript_path": str(session)})
+        took = time.monotonic() - began
+        answered.set()
+    assert got == {}  # the ask was answered: the turn ends, not held
+    assert 0.9 < took < 6  # the hang cost the cap, not the whole deadline (without it: ~8 s)
+    assert vibe.came() == ["idle"]
+    events = [json.loads(line) for line in (vibe.data / "log/events.jsonl").read_text().splitlines()]
+    turn_ends = [e for e in events if e["event"] == "turn_end"]
+    assert turn_ends[-1]["payload"]["ctx"] == "status 0"  # the call gave up, nothing reported

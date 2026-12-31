@@ -19,8 +19,9 @@ marked (POST /v1/reminded) only when the turn ends the next time, which shows th
 reached the model. A `deny` Vibe dropped leaves them unmarked, and the next turn asks again.
 
 After the ask, the same run reports the session's context numbers to POST /v1/usage, read
-from Vibe's own session file (context_usage.py, #1906): in the deadline the ask left,
-fail-closed, after the answer is printed, never holding or failing the turn.
+from Vibe's own session file (context_usage.py, #1906): after the answer is printed, fail-closed,
+never holding or failing the turn — the call capped at a second (REPORT_SEC), as the Claude Code
+status line caps its background count, inside the deadline the ask left.
 """
 
 from __future__ import annotations
@@ -46,6 +47,10 @@ MAX_RETRIES = 3
 #: For all calls of one run, below the hook's 10 s in hooks.toml; the Stop hook has the same.
 DEADLINE_SEC = 8.0
 MARK_SEC = 3.0
+#: The report's own cap, as cli/choirbus-statusline.sh caps its background count
+#: (CB_BUS_MAX_TIME=1): a number that is not important never holds the turn for a server
+#: that hangs, whatever the ask left of the deadline.
+REPORT_SEC = 1.0
 MAX_ANSWER = 1 << 20
 _ENDPOINT = re.compile(r"http://127\.0\.0\.1:(\d{1,5})/?")
 
@@ -232,7 +237,8 @@ def report(payload: dict[str, Any], deadline: float) -> str:
     (#1906), as a fixed word for the log.
 
     Never delays, holds or fails the end of a turn: it runs in the time ask() left of this
-    hook's deadline, and every failure sends nothing. A sub-agent's turn reports nothing
+    hook's deadline, the call capped at REPORT_SEC, and every failure sends nothing. A sub-agent's
+    turn reports nothing
     (parent_session_id): it runs in its parent's process and would report the parent's
     session with a child's numbers. Only the two numbers leave Vibe's file
     (context_usage.pair); the word here is fixed, never file content.
@@ -252,7 +258,7 @@ def report(payload: dict[str, Any], deadline: float) -> str:
     if got is None:
         return "no numbers"
     total, window = got
-    status, _ = call(to, "POST", "/v1/usage", left,
+    status, _ = call(to, "POST", "/v1/usage", min(left, REPORT_SEC),
                      {"ctx": context_usage.percent(total, window), "ctx_size": window})
     return "reported" if status == 200 else f"status {status}"
 
