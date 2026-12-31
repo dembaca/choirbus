@@ -194,7 +194,7 @@ func (m *Manager) addRead(ctx context.Context, person, login string, id Identity
 // was too small and the narrowest that was too large, ReadLatestTries attempts at most,
 // and at the end the smallest gap that held at least ReadLatestWant wins — an agent that
 // posted much and has been silent for days is the search's normal case, not a corner. It
-// is still one read: one consumer at a time, one answer, one of the minute's thirty. A
+// is still one read: one consumer at a time, one answer, one of the rate's thirty. A
 // search that ends halfway deletes the consumer of its last try like one that ends well.
 func (m *Manager) searchLatest(ctx context.Context, person, login string, id Identity, want ReadWant,
 	state busState) (ReadMade, error) {

@@ -2628,17 +2628,20 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
 *Decision (as built):*
 
 1. **Who reads which threads:** every member of the home — its owner and every person, group and operator in its
-   membership list, the same rule as `GET /v1/homes` (ADR-043 point 5), checked anew at every read so an ended trust
-   or membership closes it within 10 s — the read's consumer is short-lived, and between the check and the making
-   lies no lock; an operator reads as a member only, never through an agent's trust, a public
+   membership list, the same rule as `GET /v1/homes` (ADR-043 point 5), checked anew at every read: a trust or
+   membership the directory no longer holds refuses the next read, and the one running ends with its consumer,
+   within 10 s — the read's consumer is short-lived, and between the check and the making lies no lock — while a
+   Keycloak group the person left grants until the next token, for the claim was fixed at this token's issue; an
+   operator reads as a member only, never through an agent's trust, a public
    home opens its threads to its members alone, and a halted or closed home to nobody. The right is per home, since
    the login service reads no post; the page asks for the threads it shows, which is its scope, not a bound. Never a
    direct message.
 2. **The path, reads the login service makes on request.** The console server asks the login service's
    `POST /v1/post-read` as the person (the access token, as the Manage page, RT-6.50), naming the login and the read
    it wants; the service checks the token, that the login is a live login of that `sub` (its own record on
-   `PRESENCE`, never the name a request brings), membership of the home (point 1) and the bound of 30 reads a
-   minute, then makes one push consumer `<person>_<login>_thread` on `BUS` for this read alone — `AckNone`,
+   `PRESENCE`, never the name a request brings), membership of the home (point 1) and the read bound — up to
+   30 reads at once, then 30 a minute per person, a bucket of 30 refilled at 0.5/s, each replica of the service
+   its own — then makes one push consumer `<person>_<login>_thread` on `BUS` for this read alone — `AckNone`,
    rate-limited to 1 MiB/s, inactive after 30 s, held in memory only, filtered on the home's `<bus>.ch.<home>.*` and
    `<bus>.hu.<home>.*` (the latest read on the agent's `<bus>.ch.<home>.<agent>` alone; no filter names `dm`),
    delivering on `deliver.person.<login>.thread.<fresh token>` with person, login and home in its metadata for the
@@ -2677,7 +2680,8 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    what it does not reach stays text. The consumer is rate-limited to 1 MiB/s, since 2000 messages of 64 KiB
    unacked would pass the server's slow-consumer
    limit and drop the person's whole connection (flow control or ack bounds would need a new publish right);
-   per person at most 30 reads a minute (else 429 with no consumer made), a login's reads one at a time; texts
+   per person up to 30 reads at once, then 30 a minute (a bucket of 30 refilled at 0.5/s, each replica of the
+   service its own; else 429 with no consumer made), a login's reads one at a time; texts
    shown whole.
 5. **What the console holds:** nothing past the read. The console server keeps no thread and no cache (a first
    draft kept a `ThreadBook` of sixteen threads; it was dropped), a page is read anew from the stream every time it
@@ -2709,7 +2713,7 @@ answers an ask but cannot read its thread — refused with it); a consumer filte
 
 | Threat | What bounds it | What is left |
 |--------|----------------|--------------|
-| A captured console server (RISK-12) | Each person's memberships checked at every read; 30 reads a minute; one read at a time per login; each read logged by the login service | Thread text of every home every person logged in is a member of, read in steps: wider in kind than today's records, the same reach |
+| A captured console server (RISK-12) | Each person's memberships checked at every read (a group left in Keycloak until the next token); 30 reads at once, then 30 a minute; one read at a time per login; each read logged by the login service | Thread text of every home every person logged in is a member of, read in steps: wider in kind than today's records, the same reach |
 | A stolen console session | That person, their homes, the read bounds, the four-sessions cap, RISK-23's 10 minutes | That person's threads while the session lives |
 | An operator reading homes they are not in | The members' rule of point 1, checked at every read: an operator reads as a member alone | None beyond what any member reads (RISK-14) |
 | A secret pasted into a post | The members' rule of point 1; no text in logs or on disk; nothing kept past the read | The secret shown to the home's members and its Mattermost channel — its own audience, no one else |

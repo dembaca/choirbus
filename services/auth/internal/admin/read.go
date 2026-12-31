@@ -17,9 +17,11 @@ import (
 // posts behind the ids an ask names. Who may read is a member of the home and nothing wider —
 // directly or through the token's groups, as the person's own list of homes grants (ADR-043
 // point 5); an operator only as a member, a public home nobody's, a halted or retired home
-// nobody's; the check runs at every read, so a membership that ended closes the read
-// within 10 s: the consumer it made is deleted that soon, and between the check and the
-// making lies no lock. Never a direct message: no filter of the read names one. The route
+// nobody's; the check runs at every read — a membership the directory no longer holds
+// refuses the next read, and the one running ends with its consumer, within 10 s — while
+// a Keycloak group the person left grants until the next token, for the claim was fixed
+// at this token's issue; and between the check and the making lies no lock. Never a
+// direct message: no filter of the read names one. The route
 // never sees a post: the login service makes the consumer, the person's own credential
 // reads the deliveries.
 
@@ -34,8 +36,9 @@ type readBody struct {
 	Ids    []string `json:"ids"`    // the single-posts read: the ids an ask names
 }
 
-// The read's own rate: 30 reads a minute per person (ADR-015 point 4), the burst the whole
-// minute's worth, so the 31st within a minute is the first refused.
+// The read's own rate (ADR-015 point 4): up to 30 reads at once, then 30 a minute per
+// person — a bucket of 30, refilled at 0.5/s, and each replica of the service keeps
+// its own.
 const (
 	readRatePerSec = 0.5
 	readRateBurst  = 30
@@ -71,7 +74,7 @@ func (h *handler) postRead(w http.ResponseWriter, r *http.Request, id token.Iden
 		fail(w, http.StatusBadRequest, bad)
 		return
 	}
-	// per person at most 30 reads a minute, and none of it makes a consumer (ADR-015 point 4)
+	// per person up to 30 reads at once, then 30 a minute, and none of it makes a consumer (ADR-015 point 4)
 	if !h.allow(h.byRead, id.Subject, readRatePerSec, readRateBurst) {
 		h.refuse(w, r, http.StatusTooManyRequests, "too many reads", "reads per person", &id)
 		return
