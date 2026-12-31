@@ -543,6 +543,52 @@ async def test_the_tenure_starts_at_the_claims_place_carried_through_renewals(bu
     assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
 
 
+def _echo(b: FakeBus, agent: str, at: float, seq: int) -> None:
+    """The holder's own record as `PRESENCE` delivers it back."""
+    roleholder.offer_record(agent, b.written[-1], at, seq)
+
+
+async def test_a_holder_that_was_away_adopts_the_record_a_crown_wearer_wrote_meanwhile(bus: FakeBus) -> None:
+    """RT-6.70 step 5: crown1 sleeps, crown0 wears the crown meanwhile and changes the reviewers; crown1 wakes with its
+    claim's place kept and its tenure still set (it never saw a tick without the crown). It adopts crown0's newer
+    record as at a handover, so a reviewer crown0 ended stays ended and one it appointed keeps the role."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    roleholder.offer_record("crown0", roles.encode_role_record(
+        [roles.Reviewer("rev1", T0, "ending", T0 + 400 + roles.ENDING_MAX_SEC),
+         roles.Reviewer("rev2", T0 + 400, "active")], []), T0 + 400, 3)
+    await roleholder.hold(_view(), T0 + 900)                  # woke: 900 s since its last tick
+    assert roleholder.holding()
+    assert {r.agent: r.state for r in roleholder.reviewers()} == {"rev1": "ending", "rev2": "active"}
+    assert {r["agent"]: r["state"] for r in _last(bus)["reviewers"]} == {"rev1": "ending", "rev2": "active"}
+
+
+async def test_a_holder_that_stayed_keeps_its_list_over_a_former_holders_late_write(bus: FakeBus) -> None:
+    """RT-6.70 step 5, the reverse: crown0 wore the crown briefly and fell asleep while crown1 went on; crown0 wakes
+    and writes once before it notices the crown is gone. crown1 ticked all along, so it keeps its own list, and every
+    reader's `roles.pick_record` keeps the holder's record too."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    stale = roles.encode_role_record([roles.Reviewer("rev2", T0 - 600, "active")], [])
+    await roleholder.hold(_view(), T0 + 300)
+    roleholder.offer_record("crown0", stale, T0 + 350, 3)
+    await roleholder.hold(_view(), T0 + 600)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev1"]
+    got = roleholder.picked("crown1", T0 - 100, T0 + 600)
+    assert got is not None and got.agent == "crown1"
+
+
+async def test_after_the_bounded_wait_of_a_reconnect_the_holder_looks_for_a_later_record(bus: FakeBus) -> None:
+    """RT-6.70 step 5: a reconnect's bounded wait marks a time away too, even within the beat."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev2", T0 + 50, "active")], []),
+                            T0 + 50, 3)
+    await roleholder.tick(_view(), False, _never, waits=True, now=T0 + 60)
+    await roleholder.hold(_view(), T0 + 120)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
+
+
 async def test_no_tenure_before_the_holders_claim_is_in_view(bus: FakeBus) -> None:
     bus.places["crown1"] = None  # type: ignore[assignment]
     await roleholder.hold(_view(), T0)

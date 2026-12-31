@@ -127,6 +127,8 @@ _outcomes: list[HeldOutcome] = []  # in the order they were recorded, the oldest
 _adopted_at = 0  # the server's time of the record adopted at the tenure's start, 0 for none
 _adopted: set[tuple[str, int]] = set()  # the entries adopted then (agent, since) that no assignment replaced
 _written: bytes | None = None  # the last body written in this tenure
+_held_tick = 0.0  # when the holder's part last ran in this tenure (`hold`'s now)
+_resync = False  # a bounded wait after a reconnect came in this tenure: the next tick looks for a later record
 _written_at = 0.0
 _too_large: tuple[Any, ...] | None = None  # the state last logged as not fitting
 _refused = False  # an older login service refused the publish: logged once
@@ -161,8 +163,9 @@ def reset() -> None:
 
 
 def _end_tenure() -> None:
-    global _tenure, _written, _written_at, _too_large, _adopted_at
+    global _tenure, _written, _written_at, _too_large, _adopted_at, _held_tick, _resync
     _tenure, _written, _written_at, _too_large, _adopted_at = None, None, 0.0, None, 0
+    _held_tick, _resync = 0.0, False
     _adopted.clear()
     _reviewers.clear()
     _outcomes.clear()
@@ -500,10 +503,40 @@ async def _reviewers_state() -> str | None:
         return None
 
 
+AWAY_SEC = 60.0  # a gap between the holder's ticks this much over the beat: it may have been away (asleep, cut off)
+
+
+def _away(now: float) -> bool:
+    """The holder may have been away since its last tick: a bounded wait after a reconnect came, or the gap since
+    that tick is longer than the beat by AWAY_SEC (a laptop asleep, a connection lost), so another agent may have
+    worn the crown meanwhile (step 5)."""
+    from . import lease  # here: lease imports roleholder
+
+    return _resync or now - _held_tick > lease.heartbeat_sec() + AWAY_SEC
+
+
+def _catch_up(me: str, now: float) -> None:
+    """Step 5: after a time away, the newest record of another agent of the home's owner that the server wrote
+    after the holder's own last record and after the one it adopted was written by a crown wearer meanwhile; the
+    holder adopts it as at a handover instead of keeping its own older list."""
+    global _adopted_at
+    ground = _ground()
+    if ground is None or not ground[1]:
+        return
+    after = max(written_of(me), _adopted_at)
+    later = [c for c in _candidates() if c.agent != me and c.owner == ground[1] and c.written > after]
+    got = roles.pick_record(later, None, None, ground[1], int(now))
+    if got is not None:
+        log.info("roles: %s wrote the role record after this holder's own while it was away: adopted (RT-6.70 "
+                 "step 5)", got.agent)
+        _adopt(got.record)
+        _adopted_at = written_of(got.agent)
+
+
 async def hold(view: CrownView, now: float | None = None) -> None:
     """The holder's part of the tick (RT-6.70 steps 5, 8, 9, 10): on its first tick in a tenure it adopts the
     record that counts; then it tidies, records a crown wish it wears as `used`, and writes."""
-    global _tenure, _adopted_at
+    global _tenure, _adopted_at, _held_tick, _resync
     now = time.time() if now is None else now
     if _tenure is None:
         place = _bus.claim_place(view.me) if _bus is not None else None
@@ -513,6 +546,9 @@ async def hold(view: CrownView, now: float | None = None) -> None:
         _adopt(got.record if got is not None else None)
         _adopted_at = written_of(got.agent) if got is not None else 0
         _tenure = int(place)
+    elif _away(now):
+        _catch_up(view.me, now)
+    _held_tick, _resync = now, False
     _reviewers[:] = [_echoed(r, now) for r in _reviewers]
     foreign = _foreign()
     _tidy(view.me, await _reviewers_state(), now, foreign)
@@ -734,8 +770,10 @@ async def tick(view: CrownView | None, crownless: bool, step_aside: Callable[[st
     stays (doubt ends no tenure, step 4); no crown wish acts and nobody holds a role record while no crown
     counts (`crownless`: `ad-hoc`); otherwise the crown wish's step aside and, wearing the crown, the holder's
     part. `step_aside(agent)` claims again behind the wished agent and returns True once out."""
+    global _resync
     now = time.time() if now is None else now
     if waits:
+        _resync = _tenure is not None   # after the wait the holder looks for a record written while it was away
         return
     if view is None or crownless:
         _end_tenure()
