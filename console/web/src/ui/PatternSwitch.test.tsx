@@ -505,6 +505,22 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(sent).toEqual([])
   })
 
+  it("compares the co-signed switches with the bus's second read, not with a copy a second tab stored meanwhile (#1892)", async () => {
+    // the crown's case: another tab of this browser shares the store and signs a newer record while
+    // this tab's gesture is out. `stillStands` asks the bus, so that copy decides nothing here and
+    // the page sends; passing it to `readPattern` as `saved` would refuse its own co-signed switch
+    const shown = ownOf({ pattern: "ad-hoc", iat: fresh - 10, until: fresh + 600 })
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => {
+      savePattern("hu-dion", "alpha", { pattern: "coordinator", iat: fresh - 5, until: fresh + 900, reviewers: true })
+      return shown
+    })
+    p.pick("Coordinator", "Yes") // the reviewers switch is co-signed, at the No that stands
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) }, 3000)
+    expect(sent[0]?.home).toBe("alpha") // the page sent its own gesture, not the other tab's record
+  })
+
   it("sends nothing where the co-signed reviewers flipped in the second read (RT-6.70)", async () => {
     const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600, reviewers: "designated" })
     const sent: TrustSend[] = []
