@@ -212,9 +212,58 @@ def test_a_log_gives_the_runner_no_command(compose: Path, capsys: pytest.Capture
 
 def test_every_secret_file_of_the_stack_is_compared(compose: Path) -> None:
     """A file seed.sh writes tomorrow counts as secret unless logcheck names it as open."""
-    (compose / "secrets" / "run" / "agent").mkdir(parents=True)
-    (compose / "secrets" / "run" / "agent" / "state").write_text("something-new-1\n")
+    (compose / "secrets" / "somewhere").mkdir(parents=True)
+    (compose / "secrets" / "somewhere" / "state").write_text("something-new-1\n")
     assert "something-new-1" in logcheck.own_secrets(compose)
+
+
+def test_a_short_line_anywhere_withholds(
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (compose / "secrets" / "new.token").write_text("{\n")
+    rc, out = _show(compose, ORDINARY, capsys)
+    assert rc == logcheck.WITHHELD and "a secret is too short to look for" in out
+
+
+def test_the_withheld_line_names_the_file_the_match_came_from(
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The place, never the value: two parts and the file name."""
+    own = "alice-own-value"
+    (compose / "secrets" / "mm-alice.token").write_text(own + "\n")
+    rc, out = _show(compose, f"{ORDINARY}said {own} here\n", capsys)
+    assert rc == logcheck.WITHHELD
+    assert out == "[a log: withheld, it has a secret of this stack (secrets/mm-alice.token)]\n"
+    assert own not in out
+
+
+def test_a_path_of_other_characters_is_no_name(
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    private = compose / "secrets" / "a name with a space"
+    private.mkdir()
+    (private / "state").write_text("something-to-search-for\n")
+    rc, out = _show(compose, f"{ORDINARY}said something-to-search-for here\n", capsys)
+    assert rc == logcheck.WITHHELD and "(secrets/?/state)" in out
+    assert "a name with a space" not in out
+
+
+def test_the_first_match_in_the_text_is_the_one_named() -> None:
+    """A shorter value further down must not stand for an earlier match: the place named is the first in the text.
+
+    The values are handed over with the shorter one first, which is the order a reading by length alone would follow.
+    """
+    values = {"late-one": "secrets/aa-short.token", "early-value-of-the-stack": "secrets/zz-long.token"}
+    text = "said early-value-of-the-stack first, late-one later\n"
+    assert logcheck._place(text, values)[0] == "secrets/zz-long.token"
+
+
+def test_the_withheld_line_names_the_row_it_stands_in(
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A row says where it stands in a line of its own; only such a line is read, and only its two forms."""
+    own = "alice-own-value"
+    (compose / "secrets" / "mm-alice.token").write_text(own + "\n")
+    text = f"row 13 start\n   PASS something\nrow 13 412 s\nsaid {own} here\nrow 99 a word of its own\n"
+    rc, out = _show(compose, text, capsys)
+    assert rc == logcheck.WITHHELD and out.endswith("(secrets/mm-alice.token, row 13 412 s)]\n")
+    assert "row 99" not in out and own not in out
 
 
 # --- an error's text ---------------------------------------------------------------

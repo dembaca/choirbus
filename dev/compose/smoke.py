@@ -4,8 +4,9 @@
     ./smoke.sh 1 3        # only these rows
 
 Real MCP servers of this checkout run as sessions do, over stdio, each with a
-home directory of its own under secrets/run/ and a clean environment: nothing
-of the calling session's settings or state reaches them. Their device login is
+home directory of its own in a folder of the run under the temporary directory,
+and a clean environment: nothing of the calling session's settings or state
+reaches them. Their device login is
 answered as alice by approve.py; people post through Mattermost's API.
 
 Run by smoke.sh with mcp/.venv's Python (the MCP SDK). Each row prints PASS,
@@ -19,10 +20,11 @@ import asyncio
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
-from smoke_common import HERE, RUN, SERVER, bad, results, say
+from smoke_common import HERE, RUN, SERVER, bad, crash, progress, results, say
 from smoke_rows_login import row1, row2, row3, row5, row6, row11, row12
 from smoke_rows_persondm import row26
 from smoke_rows_posts import row4, row7, row8, row9, row18, row20
@@ -75,10 +77,16 @@ async def main(which: list[str]) -> int:
         return 2
     RUN.mkdir(parents=True, exist_ok=True)
     for key in which or list(ROWS):
+        # on a public runner the row says when it starts and how long it took: a part that is stopped at its limit
+        # then names the row it died in, which no check has printed yet
+        progress(key, "start")
+        from_ = time.monotonic()
         try:
             await ROWS[key]()
         except Exception as exc:  # noqa: BLE001 - a row's crash is that row's failure
-            bad(key, f"row crashed: {type(exc).__name__}: {exc}")
+            bad(key, crash(exc))
+        finally:
+            progress(key, f"{time.monotonic() - from_:.0f} s")
     passed = sum(1 for r in results if r[1] == "PASS")
     failed = [r for r in results if r[1] == "FAIL"]
     notrun = [r for r in results if r[1] == "NOT RUN"]

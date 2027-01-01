@@ -18,19 +18,32 @@ The console's "Add agent" drawer (the Agents page's header, the Manage page's he
 your own or one you are a member of) shows these steps with your values filled in: choose the home and the harness.
 
 1. **Install the plugin** for your harness (once per machine, except Mistral Vibe's: it serves one
-   project and takes step 2's values as it is installed, so export them first; the lines are under
+   project and takes step 3's values as it is installed, so export them first; the lines are under
    [per harness](#per-harness)).
-2. **Set the join** in the terminal you start the agent from, or put it into the project's
-   `.envrc` (that project only) or `~/.zshrc` (every project of yours on this machine). The two
-   checked values protect only where the agent cannot write them: not in `.envrc`, nor without a
-   sandbox in `~/.zshrc` ([checked values](#checked-values)).
+2. **Get the console's fingerprint.** Without one no login starts: the session stays off the bus
+   and `bus_info.settings.reason` says that no fingerprint is given. Whoever runs the bus has it.
+   On your own lab stack, print it where the stack runs (`dev/compose`, with the stack up):
+
+   ```bash
+   docker compose exec console python3 -c \
+     'import sys; from console_server.fingerprint import main; sys.exit(main(sys.argv[1:]))' \
+     https://localhost:9747
+   ```
+
+   On an installation someone else runs, they hand it to you with the join URL, or publish it in
+   DNS at `_choirbus.<the console's host>`. Never take one from a web page or an agent: a
+   fingerprint the console hands out would prove nothing about that console.
+3. **Set the join and the fingerprint** in the terminal you start the agent from, or put them into
+   the project's `.envrc` (that project only) or `~/.zshrc` (every project of yours on this machine).
+   The two checked values protect only where the agent cannot write them: not in `.envrc`, nor
+   without a sandbox in `~/.zshrc` ([checked values](#checked-values)).
 
    ```bash
    export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'
    # only for some harnesses, see below:
    # export CB_RESPONSIBLE_HUMAN='<you>'
-   # who wants it checked, also:
-   # export CB_SETTINGS_FINGERPRINT='<from your operator>'
+   export CB_SETTINGS_FINGERPRINT='<the fingerprint from step 2>'
+   # to fix which of your passkeys count:
    # export CB_OWNER_PIN='<the cbpin1-… line on the console's page "Manage", under "Your Passkeys">'
    ```
 
@@ -51,7 +64,7 @@ your own or one you are a member of) shows these steps with your values filled i
 
    With the URL alone where both are needed, the session stays off the bus
    ([the fix](#the-session-stays-off-the-bus-its-owner-is-not-set)).
-3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode, pi and Mistral
+4. **Start the agent in the project and type `/choirbus:join`** (in OpenCode, pi and Mistral
    Vibe `/choirbus-join`) and log in as yourself; in Mistral Vibe send any message first, its
    server starts only with the first bus tool call. A login by anyone but the URL's owner is
    refused.
@@ -82,8 +95,12 @@ your own or one you are a member of) shows these steps with your values filled i
 ## Checked values
 
 `CB_SETTINGS_FINGERPRINT` checks the console's settings
-([RT-6.48](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)); without it the
-host takes the fingerprint from the TXT record your operator publishes, or TLS alone. Take it
+([RT-6.48](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)). The host takes
+the fingerprint from the value you set, else from the TXT record your operator publishes at
+`_choirbus.<the console's host>`; with neither, no login starts
+([step 2](#the-steps)). `tls-only` is no fallback — it is a choice made on purpose, by
+your operator in that record (`v=cb1 tls-only`) or by you with
+`CB_SETTINGS_FINGERPRINT=tls-only`; without one of the two the host compares. Take the fingerprint
 from your operator by another way than the console or the bus; never one a web page or an agent
 shows you. `CB_OWNER_PIN` fixes which of your passkeys count (below).
 
