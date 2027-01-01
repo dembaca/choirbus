@@ -9190,9 +9190,27 @@ decided or from the trial):
 - **The laptop profile is built and used first,** Kubernetes after it: the trial proved the path
   on a laptop only.
 - **A session through the tunnel runs in the permission mode `default` or `plan`,** nothing else
-  (`plan` is the stricter one; the trial's host still ends a session that takes it).
+  (`plan` is the stricter one; the trial's host still ends a session that takes it). `default`
+  does not mean that every action is asked: allow rules and hooks from settings, a project's
+  among them, answer without asking.
 - **The owner's signed `start` counts as the confirmation of the started session's bus login**
-  (point 13), as a start rule already does (ADR-036, question 2 decided).
+  (point 13), as a start rule already does (ADR-036, question 2 decided). Condition: no token and
+  no refresh token travels over NATS, and the login service, which issues the credential, checks
+  the owner's signature itself, never on a host's word.
+
+**Conditions of the build** (2027-01-02, from the security review):
+
+- **The rights go into the one list.** The PR that builds them adds the rows to
+  [Section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights), beside the row in
+  Section 8.2: the control subject per person and machine, the data subjects of both directions
+  and their acknowledgements per person, machine and session, who publishes and reads each, and
+  whether frames are kept in a stream and for how long (the trial used no stream).
+- **The receiver's right is cut per person,** never `>`, and it subscribes only for persons who
+  are logged in.
+- **A signed permission answer names more than the request.** JSON-RPC ids repeat after a
+  restart, so beside the ACP session id, the request id and the option it carries the home, the
+  agent and a value the host draws per request, as the salt does in the digest of the built
+  `signed-verdict`.
 
 **Open questions for the owner** (2027-01-02; the dispatcher's are in ADR-036):
 
@@ -9203,7 +9221,9 @@ decided or from the trial):
    signed; a larger call and one that names a credential stay refused. **yes / no**
 2. **Claude configuration of a tunnel session.** The person's own brings their hooks, plugins and
    permission mode. *Recommended:* a directory of its own per template, holding the bus plugin.
-   **own / person's**
+   That alone does not make `default` ask for every action: allow rules and hooks from the
+   settings of the project in the working directory still answer without asking, so the template
+   has to leave those settings out or the person has to know them. **own / person's**
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
@@ -9861,12 +9881,33 @@ which is not tested. The host ran inside the agent's sandbox, which a dispatcher
   (ADR-034: `default` or `plan`).
 - **Other members of a home do not see a dispatcher's group,** as for where an agent runs (#1623).
 
+**Conditions of the build** (2027-01-02, from the security review):
+
+- **The rights go into the one list.** The building PR adds the rows to
+  [Section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights), beside Section 8.2:
+  the control subject on which `request` arrives, carrying the sender's name, the dispatcher's
+  own NATS identity (not a person's or an agent's credential), and its read right.
+- **The read right, for the homes the rule names only and read only:**
+  `<presence>.crown.<home>.*` and `<presence>.member.<home>.*`, and of the owner's own agents
+  their presence `<presence>.<owner>.*` and login records `<presence>.attest.<agent>.v1`, each
+  by its exact subject (it names no home). Another owner's claimant never holds, so it needs no
+  record of theirs.
+- **The rule carries each template's digest** beside its name, so that an edit of the template
+  file, unsigned on a laptop, ends the rule for that template.
+- **One count per quota:** the rule names the dispatcher it is for, or the dispatchers of a
+  machine count together; else the quota multiplies with each directory.
+- **The login of a started session** (answer 2): no token and no refresh token travels over
+  NATS, and the login service checks the owner's signature on the rule itself, never on a
+  host's word.
+
 **Open questions for the owner** (2027-01-02):
 
 1. **What approves starts: the signed rule or a local file?** The recommendation contradicts the
    direction of 2026-12-28, which takes a local file: without a signature no host can tell whether
    the owner or a process on the machine wrote the limits, and answers 1 and 2 lose their ground.
-   *Recommended:* the signed rule. **rule / file**
+   With either, once a host keeps a lowest number (the direction), the unsigned `stop` no longer
+   only takes away (point 8): it sets off a new start and uses the quota. *Recommended:* the
+   signed rule. **rule / file**
 2. **Who may ask: only agents the rule names, or also the owner's agent that wears a named home's
    crown?** The recommendation changes answer 3 ("never the crown as a role"), and it differs from
    the direction of 2026-12-28 in that the crown asks for one start at a time under the signed
@@ -9876,17 +9917,23 @@ which is not tested. The host ran inside the agent's sandbox, which a dispatcher
    - *The host would check,* refusing when it cannot: the sender from the control subject, which
      the login service lets only that agent publish on; that this sender is the home's holder by
      the rule every server uses (`lease.holder_order` over the fresh claims, presences,
-     memberships and login records, RT-6.38, RT-6.53 step 1); that the holder's owner and the
-     home's owner, both from the login records, are the rule's signer; and that the holder is no
-     session the host started. It needs a new read right on that home's records.
+     memberships and login records, RT-6.38, RT-6.53 step 1); **itself** that the holder's owner
+     and the home's owner, both from the login records, are the rule's signer, since
+     `holder_order` alone does not: without anchor records every claimant with any owner counts,
+     so no anchor record or no named home owner is refused; and that the holder is no session
+     this host started. It needs a new read right (the conditions above).
    - *Against ADR-020:* it holds. The role's holder is the owner's own agent, and another person's
      agent cannot hold the crown of that home, it can only leave the host with no holder, which
      refuses. The operators of the login service and of NATS could forge a claim or a record and
      set off a listed start within the quota: the deviation named above, no new kind.
    - *What it gives away:* any of the owner's agents in that home can take the crown, so in effect
      each of them may ask, within the templates and the quota.
-   - *Its limit:* with depth 1 (answer 4) a started agent asks for nothing, also when it wears the
-     crown, so replacing works while the crown stays with an agent the person started. A home
+   - *What a post can do:* the crown reads other people's posts, so a post can drive it to send a
+     `request`. Only the templates and the quota bound that, and the reference in `request` must
+     not be free text that serves as the new agent's task (point 7).
+   - *Its limit:* depth 1 (answer 4) holds per host that started the session: another machine or
+     dispatcher does not know it was started, and no mark every host can read exists today. With
+     it a started agent asks for nothing at its host, also when it wears the crown, so replacing works while the crown stays with an agent the person started. A home
      run `ad-hoc` has no crown (ADR-026).
 
    *Recommended:* the third way, depth 1 unchanged. **named / crown**
