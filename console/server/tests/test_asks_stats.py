@@ -1230,3 +1230,66 @@ def test_an_older_hosts_record_at_its_bye_shows_its_asks_as_gone_for_30_minutes_
     assert f.release_of(A) == "0.133.0"  # the field the console checks before it keeps the record longer
     f._see(NOW + 1801)
     assert f.asks("dion") == []
+
+
+def test_24h_leaves_out_an_hour_key_in_the_future() -> None:
+    """#290: the 24 h bars skip an hour key at or past the window's end (a skewed clock's
+    post hour), as they skip one before its start; the past half is pinned above."""
+    hour = int(NOW) // 3600
+    mine = LINE | {"post_words": {"ACK": [2, 10]},
+                   "post_hours": {str(hour): {"ACK": 2}, str(hour + 1): {"ACK": 9}}}
+    act = book_with((A, mine, NOW - 60)).reports("24h")[0]["activity"]
+    assert act["hours"] == {"lines": 1, "of": 1}
+    assert sum(sum(b["groups"].values()) for b in act["bars"]) == 2   # the future hour's 9 out
+    assert act["bars"][-1]["words"] == {"ACK": 2}
+
+
+def test_a_word_with_a_zero_count_counts_nothing_in_the_bars() -> None:
+    """#284: a post_words pair whose count is 0 (the strict decoder lets it in) adds no word
+    and no group count; the word stays out of the hover too."""
+    book = book_with((A, LINE | {"post_words": {"ACK": [0, 5], "DONE": [2, 10]}}, NOW - 600))
+    last = book.reports("7d")[0]["activity"]["bars"][-1]
+    assert last["words"] == {"DONE": 2}
+    assert last["groups"] == {"working": 0, "finished": 2, "asking": 0, "organising": 0}
+
+
+def test_the_range_before_counts_only_its_own_window() -> None:
+    """A review's row, the one that matters most: the "previous range" card holds the window from two
+    ranges back to one range back and nothing else — the current range never fills it, a line on
+    the window's own first second still counts, and a line on its last second is the current
+    range's alone. The clock stands still at `NOW`: a read of the book, not a run of deliveries."""
+    old = LINE | {"sid": "aaaaaaaaaaaa", "asks": 5, "asks_answered": 5}
+    edge = LINE | {"sid": "bbbbbbbbbbbb", "asks": 2, "asks_answered": 1}
+    new = LINE | {"sid": "cccccccccccc", "asks": 9}
+    book = book_with((A, old, NOW - 14 * 86400), (B, edge, NOW - 7 * 86400), (C, new, NOW))
+    book._server_now, book._seen_at = NOW, None
+    _activity, _share, week, before, _traffic, _split = book.reports("7d")
+    assert (week["window"], before["window"]) == ("7 d", "the 7 d before")
+    assert "unavailable" not in before
+    assert fields(week)["asks"] == 2 + 9      # the line on the boundary is this range's
+    assert fields(before)["asks"] == 5        # the line two ranges back, and no other
+    assert fields(before)["answered"] == 5
+
+
+def test_the_oldest_lines_age_is_the_oldest_line_in_the_range() -> None:
+    """A review's row: a line from before the range does not count for its age, and a range that
+    holds no line at all says n/a, never 0."""
+    book = book_with((A, LINE, NOW - 2 * 86400), (B, LINE, NOW - 600))
+    book._server_now, book._seen_at = NOW, None
+    assert fields(book.reports("7d")[1])["age of the oldest line"] == 2 * 86400
+    assert fields(book.reports("24h")[1])["age of the oldest line"] == 600
+    stale = book_with((A, LINE, NOW - 40 * 86400))
+    stale._server_now, stale._seen_at = NOW, None
+    assert fields(stale.reports("7d")[1])["age of the oldest line"] is None
+
+
+def test_the_range_before_stops_at_its_far_end() -> None:
+    """The window before holds nothing older than two ranges back: a line from further back
+    is outside it, so the far end of the window is held and not only its near end."""
+    far = LINE | {"sid": "dddddddddddd", "asks": 7}
+    old = LINE | {"sid": "aaaaaaaaaaaa", "asks": 5, "asks_answered": 5}
+    book = book_with((A, far, NOW - 15 * 86400), (B, old, NOW - 14 * 86400))
+    book._server_now, book._seen_at = NOW, None
+    _activity, _share, _week, before, _traffic, _split = book.reports("7d")
+    assert "unavailable" not in before
+    assert fields(before)["asks"] == 5     # the far line is outside the window: 12 were the bound gone

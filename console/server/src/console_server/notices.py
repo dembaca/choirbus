@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from choirbus import natsbus
 from choirbus.natsbus import agent_ok
@@ -75,11 +76,28 @@ def decode_record(data: bytes, key: str) -> NoticeRecord:
     life within its verdict's, a confirmed one with its time and login; else ValueError."""
     if len(data) > RECORD_MAX:
         raise ValueError("record too big")
+    doc = _fields(data)
+    v, iat, exp, state = doc["v"], doc["iat"], doc["exp"], doc["state"]
+    kind, verdict, agent = doc["kind"], doc["verdict"], doc.get("agent", "")
+    _check_head(v, doc, key, kind, verdict, agent)
+    life = COPIED_LIFE_SEC if verdict == "copied" else MOVED_LIFE_SEC
+    _check_times(iat, exp, life)
+    _check_state(doc, state, iat)
+    return NoticeRecord(key=key, kind=kind, verdict=verdict, agent=agent, iat=iat, exp=exp,
+                        state=state)
+
+
+def _fields(data: bytes) -> dict[str, Any]:
+    """The record read, and exactly the login service's fields."""
     doc = json.loads(data)
     if not isinstance(doc, dict) or not _REQUIRED <= set(doc) <= _REQUIRED | _OPTIONAL:
         raise ValueError("not the record's fields")
-    v, iat, exp, state = doc["v"], doc["iat"], doc["exp"], doc["state"]
-    kind, verdict, agent = doc["kind"], doc["verdict"], doc.get("agent", "")
+    return doc
+
+
+def _check_head(v: Any, doc: dict[str, Any], key: str, kind: Any, verdict: Any,
+                agent: Any) -> None:
+    """v, the subject's key, the kind and verdict words, the agent's name."""
     if not (_int(v) and v == 1):
         raise ValueError("v is not 1")
     if doc["key"] != key:
@@ -88,16 +106,26 @@ def decode_record(data: bytes, key: str) -> NoticeRecord:
         raise ValueError("kind or verdict")
     if not isinstance(agent, str) or (agent and not agent_ok(agent)):
         raise ValueError("agent is not an agent name")
-    life = COPIED_LIFE_SEC if verdict == "copied" else MOVED_LIFE_SEC
+
+
+def _check_times(iat: Any, exp: Any, life: int) -> None:
+    """The record's life within its verdict's."""
     if not (_int(iat) and _int(exp) and iat < exp <= iat + life):
         raise ValueError("times")
+
+
+def _check_state(doc: dict[str, Any], state: Any, iat: Any) -> None:
+    """The state, and what a confirmation needs."""
     if state not in STATES:
         raise ValueError("state")
     if state == "open" and ("confirmed_at" in doc or "confirmed_by" in doc):
         raise ValueError("an open record names a confirmation")
     if state == "confirmed":
-        at, by = doc.get("confirmed_at"), doc.get("confirmed_by")
-        if not (_int(at) and at >= iat and isinstance(by, str) and LOGIN_RE.fullmatch(by)):
-            raise ValueError("a confirmation without its time or login")
-    return NoticeRecord(key=key, kind=kind, verdict=verdict, agent=agent, iat=iat, exp=exp,
-                        state=state)
+        _check_confirmed(doc, iat)
+
+
+def _check_confirmed(doc: dict[str, Any], iat: Any) -> None:
+    """A confirmed record carries its time (not before iat) and its login."""
+    at, by = doc.get("confirmed_at"), doc.get("confirmed_by")
+    if not (_int(at) and at >= iat and isinstance(by, str) and LOGIN_RE.fullmatch(by)):
+        raise ValueError("a confirmation without its time or login")
