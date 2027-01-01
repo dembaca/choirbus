@@ -1850,10 +1850,16 @@ def _leave_or_join() -> asyncio.Lock:
     return _leave_lock
 
 
+# How long a leave waits for the hand-overs under way, so the read mark of what it pushed is written (#1879):
+# short and fixed, as the bye's flush (natsbus.STOP_BYE_FLUSH_SEC); what is missing by then comes again.
+MARK_WAIT_SEC = 0.3
+
+
 async def _close_inbox() -> None:
     """RT-6.59 step 2: the read under way ends (WebSocketInbox.close). Before the bus stops, so that the port
     keeps a person's post that comes in meanwhile for the inbox of the join. Dropped after the close, whatever
-    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post again."""
+    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post
+    again (#1879) — a wait of a short, fixed time, no longer."""
     global _inbox
     if _inbox is None:
         return
@@ -1864,6 +1870,7 @@ async def _close_inbox() -> None:
     finally:
         _inbox = None
         _pusher.drop_bundle()  # not handed over yet: the inbox of the join reads it again
+    await _pusher.settled(MARK_WAIT_SEC)  # the read mark of what was pushed before the close (#1879)
 
 
 # A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
@@ -6513,6 +6520,9 @@ class _PushItem(dict[str, Any]):
     """An item for the pusher with the inbox event it came from."""
 
     event: Any
+    # The inbox that took it (#1879): a leave may drop `_inbox` before the item is acknowledged, and the read
+    # mark belongs to that inbox, not to the one the join brings.
+    inbox: Any = None
 
 
 async def _push_wait(timeout: float) -> list[dict[str, Any]]:
@@ -6535,6 +6545,7 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     for e, plain in zip(events, items, strict=True):
         item = _PushItem(plain)
         item.event = e
+        item.inbox = inbox  # its read mark moves there, also once a leave closed it (#1879)
         # For the digest's "+N more" line (RT-6.12 step 3); never pushed.
         item[channel.CHANNEL_ID], item[channel.CREATE_AT] = e.post.channel_id, e.post.create_at
         item[statuspost.MARK], item[channel.QUEUED_AT] = e.status, e.queued_at
@@ -6545,15 +6556,27 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
 async def _push_delivered(*dealt: dict[str, Any]) -> None:
     """The pusher dealt with an item (pushed, held for the digest, dropped), or with those of a bundle
     it sent: they count as delivered now (RT-6.12 step 3, RT-6.2 step 2): handed over to the
-    read watermark first, all in one step, then the bookkeeping of each (_push_noted)."""
+    read watermark first, all in one step, then the bookkeeping of each (_push_noted). The inbox is
+    the one the item came from (#1879): a leave may have dropped `_inbox` by now, and this inbox still
+    moves its own read mark for what it pushed."""
     items = [i for i in dealt if isinstance(i, _PushItem)]
     if not items:
         return
-    inbox = _get_inbox()
-    await inbox.ack([i.event for i in items])
+    for inbox, events in _by_inbox(items):
+        await inbox.ack(events)
     with _reads_in_time():
         for item in items:
             await _push_noted(item)
+
+
+def _by_inbox(items: list[_PushItem]) -> list[tuple[Any, list[Any]]]:
+    """The items' events, grouped by the inbox that took them (#1879); those of an item without one by the
+    inbox of this session, as before."""
+    out: dict[int, tuple[Any, list[Any]]] = {}
+    for i in items:
+        inbox = i.inbox if i.inbox is not None else _get_inbox()
+        out.setdefault(id(inbox), (inbox, []))[1].append(i.event)
+    return list(out.values())
 
 
 async def _push_noted(item: _PushItem) -> None:
@@ -6589,10 +6612,16 @@ _pusher.stale = _push_stale
 def _push_give_back(items: list[dict[str, Any]]) -> None:
     """Items the pusher did not deal with before its connection ended or a push
     failed: back into the inbox, unhandled, for the next connection or
-    wait_for_events."""
-    events = [i.event for i in items if isinstance(i, _PushItem)]
-    if events:
-        _get_inbox().nack(events)
+    wait_for_events. A post or a reaction goes back into the inbox it came from
+    (#1879), which keeps it after the leave, so the join brings it once; the
+    server's own events — a stall, a crown moved, a home that came or went — go
+    to the inbox of this session as before, since the join re-makes none of them."""
+    own = [i for i in items if isinstance(i, _PushItem) and i.event.kind in OWN_EVENTS]
+    posts = [i for i in items if isinstance(i, _PushItem) and i.event.kind not in OWN_EVENTS]
+    for inbox, events in _by_inbox(posts):
+        inbox.nack(events)
+    if own:
+        _get_inbox().nack([i.event for i in own])
 
 
 promptrelay.hand_over(lambda: _get_client(), _pusher, _in_background)
