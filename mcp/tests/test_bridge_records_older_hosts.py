@@ -489,6 +489,8 @@ PROVEN = {
         # #1892 (0.135.0): the history cache split into its helpers and the cold range that ended
         # as an error without a cursor is not kept, both in the modules this walk reaches through
         # history_cache; no reader of a bridge record changed: the tags pass again
+        # #1892 (0.135.0): _set_status split into its helpers, which this walk reaches through
+        # lease.py; no reader of a bridge record changed: the tags pass again
         "bf78e5bfdafd81a40e028046d1f1c70a87ce06b99c89a798d587ecbfe2fcaeed",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
