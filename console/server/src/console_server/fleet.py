@@ -266,58 +266,107 @@ class Fleet:
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
         if anew:   # the caller's Dedupe says so; a step back in the sequence alone does not (#1767)
-            # The consumer was made anew (here: the console reconnected):
-            # remembered claims may not be in the replay. Forget them; the asks
-            # too: the new consumer may no longer cover a channel the person
-            # lost, and its record would linger until it ran out (RT-6.43 step 6).
-            self._claims.clear()
-            self._claim_at.clear()
-            self._claim_seen.clear()
-            self._asks.clear()
-            self._hints.clear()
-            self._roles.clear()
-            # the machine records stand (#1623): the replay re-delivers every one, and an
-            # agent that left no home behind still runs somewhere
-            self.synced = False
+            self._reset_anew()
         if ack.pending == 0:
             self.synced = True
             self.last_sync_at = time.monotonic()
-        t = subject.split(".")
-        p = self.presence_subject
         try:
-            if len(t) == 3 and t[0] == p and agent_ok(t[2]):
-                return self._take_presence(t[1], t[2], data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "crown"
-                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                return self._on_claim(t[2], t[3], data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "member"
-                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                decode_claim(data)
-                members = self._members.setdefault(t[2], {})
-                seq0, at0 = members.get(t[3], (0, 0.0))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    members[t[3]] = (ack.stream_seq, ack.time)
-                    return True
-                return False
-            if (len(t) in (4, 6) and t[0] == p and t[1] in ("ask", "askhint", "wish", "role")
-                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                return self._on_home_record(t, data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "machine" and agent_ok(t[3])):
-                return self._on_machine(t[2], t[3], data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "attest"
-                    and t[3] == "v1" and agent_ok(t[2])):
-                att = decode_attestation(data, t[2])
-                seq0, at0, _old = self._attests.get(t[2], (0, 0.0, att))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    self._attests[t[2]] = (ack.stream_seq, ack.time, att)
-                    return True
-                return False
+            return self._route(subject.split("."), data, ack)
         except Exception:
             # One unreadable message never ends the view (as NatsBus logs it);
             # a record outside the rules is dropped whole, counted, not shown.
             if self.count is not None:
                 self.count()
             return False
+
+    def _reset_anew(self) -> None:
+        """The consumer was made anew (here: the console reconnected):
+        remembered claims may not be in the replay. Forget them; the asks
+        too: the new consumer may no longer cover a channel the person
+        lost, and its record would linger until it ran out (RT-6.43 step 6).
+        The machine records stand (#1623): the replay re-delivers every one, and an
+        agent that left no home behind still runs somewhere."""
+        self._claims.clear()
+        self._claim_at.clear()
+        self._claim_seen.clear()
+        self._asks.clear()
+        self._hints.clear()
+        self._roles.clear()
+        self.synced = False
+
+    def _route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """One accepted delivery, routed by its subject: ``False`` where no route takes it."""
+        if t[0] != self.presence_subject:
+            return False
+        if len(t) == 3:
+            return self._presence_route(t, data, ack)
+        if len(t) < 2:
+            return False
+        kind = t[1]
+        if kind == "crown":
+            return self._crown_route(t, data, ack)
+        if kind == "member":
+            return self._member_route(t, data, ack)
+        if kind in ("ask", "askhint", "wish", "role"):
+            return self._home_record_route(t, data, ack)
+        if kind == "machine":
+            return self._machine_route(t, data, ack)
+        if kind == "attest":
+            return self._attest_route(t, data, ack)
+        return False
+
+    def _presence_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.<owner>.<agent>``: the agent's presence, where its name is well formed."""
+        return self._take_presence(t[1], t[2], data, ack) if agent_ok(t[2]) else False
+
+    def _crown_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.crown.<home>.<agent>``: a claim to the home's crown."""
+        if len(t) != 4 or not CHANNEL_RE.fullmatch(t[2]) or not agent_ok(t[3]):
+            return False
+        return self._on_claim(t[2], t[3], data, ack)
+
+    def _member_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.member.<home>.<agent>``: a member record of the home."""
+        if len(t) != 4 or not CHANNEL_RE.fullmatch(t[2]) or not agent_ok(t[3]):
+            return False
+        return self._on_member(t[2], t[3], data, ack)
+
+    def _on_member(self, home: str, agent: str, data: bytes, ack: Any) -> bool:
+        """A member record, kept where it is newer than the one held."""
+        decode_claim(data)
+        members = self._members.setdefault(home, {})
+        seq0, at0 = members.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            members[agent] = (ack.stream_seq, ack.time)
+            return True
+        return False
+
+    def _home_record_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """A record of a home: ``presence.<ask|askhint|wish|role>.<home>.<agent>``, a wish with
+        its role and anchor besides."""
+        if len(t) not in (4, 6) or not CHANNEL_RE.fullmatch(t[2]) or not agent_ok(t[3]):
+            return False
+        return self._on_home_record(t, data, ack)
+
+    def _machine_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.machine.<owner>.<agent>``: the machine an agent runs on."""
+        if len(t) != 4 or not agent_ok(t[3]):
+            return False
+        return self._on_machine(t[2], t[3], data, ack)
+
+    def _attest_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.attest.<agent>.v1``: the agent's attestation, version one only."""
+        if len(t) != 4 or t[3] != "v1" or not agent_ok(t[2]):
+            return False
+        return self._on_attest(t[2], data, ack)
+
+    def _on_attest(self, agent: str, data: bytes, ack: Any) -> bool:
+        """An attestation, kept where it is newer than the one held."""
+        att = decode_attestation(data, agent)
+        seq0, at0, _old = self._attests.get(agent, (0, 0.0, att))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._attests[agent] = (ack.stream_seq, ack.time, att)
+            return True
         return False
 
     def _on_home_record(self, t: list[str], data: bytes, ack: Any) -> bool:
@@ -1138,9 +1187,7 @@ class Fleet:
         t = subject.split(".")
         op = (headers or {}).get("KV-Operation", "")
         try:
-            if (len(t) != 4 or t[0] != "$KV" or t[1] != notices.BUCKET
-                    or not notices.HEX_RE.fullmatch(t[2]) or not notices.KEY_RE.fullmatch(t[3])):
-                raise ValueError("not a notice's subject")
+            _notice_subject(t)
             owner, key = t[2], t[3]
             if op in ("DEL", "PURGE"):
                 return self._notices.pop(key, None) is not None
@@ -1148,10 +1195,19 @@ class Fleet:
                 raise ValueError("an unknown operation")
             record = notices.decode_record(data, key)
         except ValueError:
-            if self.count is not None:
-                self.count()
-            log.warning("console: a theft notice dropped: not a record of the notices bucket")
-            return False
+            return self._notice_dropped()
+        return self._keep_notice(key, owner, record)
+
+    def _notice_dropped(self) -> bool:
+        """A record outside the rules: counted, warned, and no change (RT-6.34)."""
+        if self.count is not None:
+            self.count()
+        log.warning("console: a theft notice dropped: not a record of the notices bucket")
+        return False
+
+    def _keep_notice(self, key: str, owner: str, record: notices.NoticeRecord) -> bool:
+        """An open record kept until its exp or its owner's word; over the cap the oldest
+        ``iat`` goes (RT-6.34). ``True`` when the open notices changed."""
         if record.state != "open" or record.exp <= self.server_now:
             return self._notices.pop(key, None) is not None
         self._notices[key] = (owner, record)
@@ -1233,6 +1289,17 @@ class Fleet:
         def edge(kind: str, src: str, dst: str) -> None:
             edges.append({"id": f"{kind}:{src}->{dst}", "from": src, "to": dst, "kind": kind})
 
+        people = self._graph_people(shown, edge)
+        me = anchor or ""
+        self._graph_person_nodes(people, me, nodes)
+        self._graph_channel_nodes(in_scope, nodes, edge)
+        self._graph_agent_nodes(shown, nodes)
+        return {"nodes": nodes, "edges": edges}
+
+    def _graph_people(self, shown: list[str],
+                      edge: Callable[[str, str, str], None]) -> dict[str, str]:
+        """The shown agents' owners, as anchor token -> shown name, with each agent's
+        `trusts` edge."""
         # anchor token -> the name it is shown under: the anchor is the identity
         # (RT-6.41), the name only labels the node, so two people of one name stay
         # two nodes. An owner without an attestation is the presence subject's
@@ -1243,12 +1310,22 @@ class Fleet:
             if token != natsbus.NO_OWNER:
                 people.setdefault(token, name)
                 edge("trusts", f"agent:{agent}", person_id(token))
-        me = anchor or ""
+        return people
+
+    def _graph_person_nodes(self, people: dict[str, str], me: str,
+                            nodes: list[dict[str, Any]]) -> None:
+        """The person nodes, the operator's own marked `you` (ADR-015 point 7), matched
+        by anchor token."""
         for token, name in people.items():
             person: dict[str, Any] = {"id": person_id(token), "kind": "person", "label": name}
             if me and token == me:
                 person["you"] = True
             nodes.append(person)
+
+    def _graph_channel_nodes(self, in_scope: set[str], nodes: list[dict[str, Any]],
+                             edge: Callable[[str, str, str], None]) -> None:
+        """The channel nodes that hold an agent of the scope, and each member's
+        `coordinates` (its home) or `guest` edge."""
         for channel in self.channels():
             members = [a for a in sorted(self._members.get(channel, {})) if a in in_scope]
             if not members:
@@ -1257,6 +1334,9 @@ class Fleet:
             for agent in members:
                 edge("coordinates" if self.home_of(agent) == channel else "guest",
                      f"agent:{agent}", f"channel:{channel}")
+
+    def _graph_agent_nodes(self, shown: list[str], nodes: list[dict[str, Any]]) -> None:
+        """The agent nodes, each with its shown name, state and crown mark."""
         for agent in shown:
             node: dict[str, Any] = {"id": f"agent:{agent}", "kind": "agent",
                                     "label": self.shown_name(agent),
@@ -1264,7 +1344,6 @@ class Fleet:
             if any(self.holder_of(ch) == agent for ch in self._claims):
                 node["crown"] = True
             nodes.append(node)
-        return {"nodes": nodes, "edges": edges}
 
     def asks(self, anchor: str | None = None) -> list[dict[str, Any]]:
         """The open asks of every fresh record, as `/v1/asks` rows (the ADR's spellings).
@@ -1280,47 +1359,63 @@ class Fleet:
         `id` and `thread_id` its NATS post id `n1:<home>:<n>`, under the same rule (#380)."""
         me = anchor
         now = self.server_now
-        rows = []
+        rows: list[dict[str, Any]] = []
         for agent, row in sorted(self._asks.items()):
-            home = row[2]
-            if self._ask_exp(agent, row) <= now:
-                continue
-            att = self._answer_attestation(agent)
-            people = ([(att.owner_anchor, att.owner_name), *att.trusted] if att else [])
-            names = {owner_token(anchor): named for anchor, named in people}
-            gone = self.state_of(agent) == "offline"
-            repo, owner = self._ask_group(agent, att)
-            for ask in self._shown_asks(agent, row):
-                human = None if ask.human == natsbus.NO_OWNER else ask.human
-                rows.append({
-                    "id": ask.mm,
-                    "by": agent,
-                    "display_name": self.shown_name(agent),
-                    "alias": self.alias_of(agent),  # #522: "" for none
-                    "home": home,
-                    "repo": repo,
-                    "owner": owner,
-                    "kind": ask.kind,
-                    "human": names.get(human, human) if human else None,
-                    "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
-                    "at": ask.asked * 1000,
-                    "end": ("answered" if ask.answered
-                            else "expired" if self._too_late(ask) else "open"),
-                    # the anchor must also be one the asking agent's attestation names
-                    "for_me": (human == me and me in names) if me else None,
-                    "may_answer": (me in names) if me else None,
-                    "agent_gone": gone,
-                    "thread_id": ask.mm,
-                    **self._unsigned_reaction(agent, ask.mm),  # #1265: only where there is one
-                })
-                # The card only for the asked human and those the asking agent trusts (the
-                # owner's decision of 2026-11-28, ADR-015): both need the operator's own
-                # anchor named by the agent's attestation; everyone else, and every reader
-                # before that anchor is known, gets the title alone and no `card` key.
-                if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
-                    rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
-                    self._foreign(agent, ask, rows[-1], me)
+            rows.extend(self._ask_rows_of(agent, row, me, now))
         return self._ranked(rows)
+
+    def _ask_rows_of(self, agent: str, row: tuple[int, float, str, AskRecord],
+                     me: str | None, now: float) -> list[dict[str, Any]]:
+        """The rows of one agent's ask record: none past its exp; each shown ask's row,
+        with the answer card and the foreign block only where the operator may answer."""
+        home = row[2]
+        if self._ask_exp(agent, row) <= now:
+            return []
+        att = self._answer_attestation(agent)
+        people = ([(att.owner_anchor, att.owner_name), *att.trusted] if att else [])
+        names = {owner_token(anchor): named for anchor, named in people}
+        gone = self.state_of(agent) == "offline"
+        repo, owner = self._ask_group(agent, att)
+        rows: list[dict[str, Any]] = []
+        for ask in self._shown_asks(agent, row):
+            rows.append(self._ask_row(agent, home, ask, names, me, gone, repo, owner))
+            # The card only for the asked human and those the asking agent trusts (the
+            # owner's decision of 2026-11-28, ADR-015): both need the operator's own
+            # anchor named by the agent's attestation; everyone else, and every reader
+            # before that anchor is known, gets the title alone and no `card` key.
+            if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
+                rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
+                self._foreign(agent, ask, rows[-1], me)
+        return rows
+
+    def _ask_row(self, agent: str, home: str, ask: natsbus.OpenAsk, names: dict[str, str],
+                 me: str | None, gone: bool, repo: str | None,
+                 owner: str | None) -> dict[str, Any]:
+        """One `/v1/asks` row (the ADR's spellings): the ask's id and kind, the asking
+        agent's names and home, the human it asks as the attestation names them, its
+        times and end word, and whether the operator's anchor is asked or may answer."""
+        human = None if ask.human == natsbus.NO_OWNER else ask.human
+        return {
+            "id": ask.mm,
+            "by": agent,
+            "display_name": self.shown_name(agent),
+            "alias": self.alias_of(agent),  # #522: "" for none
+            "home": home,
+            "repo": repo,
+            "owner": owner,
+            "kind": ask.kind,
+            "human": names.get(human, human) if human else None,
+            "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
+            "at": ask.asked * 1000,
+            "end": ("answered" if ask.answered
+                    else "expired" if self._too_late(ask) else "open"),
+            # the anchor must also be one the asking agent's attestation names
+            "for_me": (human == me and me in names) if me else None,
+            "may_answer": (me in names) if me else None,
+            "agent_gone": gone,
+            "thread_id": ask.mm,
+            **self._unsigned_reaction(agent, ask.mm),  # #1265: only where there is one
+        }
 
     def _ranked(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The rows as the page lists them, "for me" first and then by age, each with its `sent`."""
@@ -1516,6 +1611,13 @@ class Fleet:
         """The release version an agent's presence states, "" for none."""
         return release.from_status(self._cards.get(agent, PresenceCard()).release or "").get(
             "version", "")
+
+
+def _notice_subject(t: list[str]) -> None:
+    """The subject's shape or ValueError: ``$KV.<bucket>.<owner hex>.<key>`` (RT-6.34)."""
+    if (len(t) != 4 or t[0] != "$KV" or t[1] != notices.BUCKET
+            or not notices.HEX_RE.fullmatch(t[2]) or not notices.KEY_RE.fullmatch(t[3])):
+        raise ValueError("not a notice's subject")
 
 
 def _card(ask: natsbus.OpenAsk, chosen: str | None = None) -> dict[str, Any]:

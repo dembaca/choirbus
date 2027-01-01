@@ -11,7 +11,7 @@ import json
 from typing import Any
 
 from console_server import notices
-from console_server.fleet import Fleet
+from console_server.fleet import NOTICE_MAX, Fleet
 from console_server.nats_read import View
 
 NOW = 1764061800.0
@@ -183,3 +183,48 @@ def test_seen_waits_for_the_confirmed_record() -> None:
         assert await view.confirm_notice(KEY, wait=0.05) == "unknown"
 
     asyncio.run(run())
+
+
+def test_the_cap_drops_the_oldest_iat_and_keeps_the_rest() -> None:
+    """`NOTICE_MAX` records are kept: the 65th open record drops the one with the oldest
+    `iat` — not the first delivered, not the oldest key — and the cap holds there."""
+    f = Fleet()
+    keys = [f"c{i:015d}" for i in range(NOTICE_MAX + 1)]
+    for i, key in enumerate(keys, 1):
+        # the first delivered carries the newest iat, a middle one the oldest: the drop
+        # must follow the iat, not the delivery order or the key
+        iat = int(NOW) + (1000 if i == 1 else -1000 if i == 33 else i)
+        assert deliver(f, i, record(key=key, iat=iat, exp=iat + 86400), key=key) is True
+    assert len(f._notices) == NOTICE_MAX
+    assert set(f._notices) == set(keys) - {keys[32]}     # the oldest iat goes, nothing else
+    assert keys[0] in f._notices                          # the first delivered stays
+    rows = f.notices("alice~example")
+    assert len(rows) == NOTICE_MAX and {r["id"] for r in rows} == set(keys) - {keys[32]}
+
+
+def test_a_delete_of_a_key_that_is_not_there_changes_nothing() -> None:
+    """DEL and PURGE on a key that is not held say False, count nothing and warn nothing;
+    only a delete of a held key says True, and PURGE removes like DEL."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    assert deliver(f, 1, b"", headers={"KV-Operation": "DEL"}) is False
+    assert deliver(f, 2, b"", key=MOVED, headers={"KV-Operation": "PURGE"}) is False
+    assert deliver(f, 3, record()) is True                                    # held now
+    assert deliver(f, 4, b"", headers={"KV-Operation": "PURGE"}) is True     # PURGE removes like DEL
+    assert f.notices("alice~example") == []
+    assert deliver(f, 5, b"", headers={"KV-Operation": "DEL"}) is False      # gone again
+    assert counted == []
+
+
+def test_an_expired_record_on_delivery_removes_what_it_names() -> None:
+    """A record already past its exp when it is delivered is not kept: it removes the key it
+    names — a held record goes with it — and says False when it named nothing. A refusal
+    would count, so the empty count also pins that the record itself was read as valid."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    stale = record(iat=int(NOW) - 100000, exp=int(NOW) - 1)
+    assert deliver(f, 1, stale) is False        # valid, past its exp, nothing held under the key
+    assert deliver(f, 2, record()) is True      # a fresh one is held under the same key
+    assert deliver(f, 3, stale) is True         # the stale one removes it
+    assert f.notices("alice~example") == []
+    assert counted == []

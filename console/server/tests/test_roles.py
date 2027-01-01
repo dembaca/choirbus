@@ -93,6 +93,20 @@ def test_a_wished_role_is_dim_until_the_holder_lists_it_and_the_host_echoes_it()
     assert marks(f)["reviewer"] == {"state": "ending", "until": (int(NOW) + 500) * 1000}
 
 
+def test_a_consumer_made_anew_forgets_the_role_records() -> None:
+    """The roles go with the claims: after the consumer is made anew only what the new consumer
+    replays stands — a role record it may never re-deliver leaves no mark."""
+    f, feed = fleet(wish())
+    assert "until" in marks(f)["reviewer"]                 # the wish's own dim state
+    feed(*record(reviewers=(ACTIVE,), outcomes=(roles.Outcome(A, "reviewer", int(NOW) - 60, "done"),)))
+    assert marks(f)["reviewer"] == {"state": "wanted"}     # the record's outcome ends the dim until
+    # the consumer is made anew and replays the wish, but not the record
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int((NOW + 1) * 1e9)}.0"
+    f.on_delivery(*wish(), anew, "PRESENCE", "console", anew=True)
+    mark = marks(f)["reviewer"]
+    assert mark["state"] == "wanted" and "until" in mark   # back to the wish's dim state: the record is gone
+
+
 @pytest.mark.parametrize("card,why", [({"release": "v0.133.0"}, "old_host"), ({"state": "idle"}, "agent_idle"),
                                       ({}, "")])
 def test_why_a_wanted_reviewer_waits(card: dict[str, Any], why: str) -> None:
