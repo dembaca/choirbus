@@ -1174,7 +1174,7 @@ describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
 describe("The host refused the signature (#1881, RT-6.56 step 5b)", () => {
   const refused = (rule: string): Ask => ({ ...base, refused: rule, refusedAt: 1_767_000_000 })
   const unfolded = (ask: Ask) =>
-    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={() => {}} />)
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
 
   it("says under the answer buttons, in one sentence by rule, what the person can do next", () => {
     const card = (rule: string) => unfolded(refused(rule))
