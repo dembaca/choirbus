@@ -305,3 +305,18 @@ test("RT-6.9 step 2: OpenCode usage: a text with no step is split by the context
   assert.deepEqual(tr.ctx.sums.at(-1), [330, 110, 0])
   assert.deepEqual(tr.ctx.fresh, [300, 100, 0])
 })
+
+test("RT-6.9 step 2: OpenCode usage: a step that starts while compacting is no step", () => {
+  const tr = new Tracker()
+  tr.user("u".repeat(400))                              // 100 tokens of known task work
+  tr.event("session.compaction.started", { sessionID: "s1", reason: "auto" })
+  tr.event("session.step.started", { sessionID: "s1" })   // ignored: compacting
+  tr.event("session.compaction.failed", { sessionID: "s1", reason: "auto" })
+  tr.injected("i".repeat(400))                           // 100 more, overhead, after the start
+  tr.event("session.step.ended", { sessionID: "s1", tokens: tok(900, 0, 50) })
+  const s = tr.take()!
+  // A stale step would hold its `known` from before the flush's own text: the uncovered front
+  // grows by it and the overhead is no longer known.
+  assert.equal(s.h_in, 700)
+  assert.equal(s.o_in, 100)
+})
