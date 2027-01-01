@@ -5882,6 +5882,28 @@ def _remark_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Ma
 
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
+    posts, trusted, agents, foreign_of = await _event_authors(client, events)
+    roots, marked, lean = await _event_thread_marks(client, events, posts, trusted, agents, foreign_of, raw)
+    uid, questions = await _event_own_id(client, events)
+    payload = []
+    for e in events:
+        if (apart := _apart_item(uid, e, trusted, questions, raw, lean)) is not None:
+            payload.append(apart)
+            continue
+        item, cls = await _event_item_class(client, e, trusted, foreign_of, roots, agents)
+        await _event_item_marks(client, uid, e, item, cls, trusted, questions, marked)
+        if raw:
+            item |= {"post": e.post.json(), "channel": e.channel.json() if e.channel else None}
+        else:
+            item["post"] = next(lean)
+        payload.append(item)
+    await _debug_items(events, payload)  # RT-6.31
+    return payload
+
+
+async def _event_authors(client: ChatPort, events: list[Any]) -> tuple[list[Any], dict[str, str], set[str], Callable[[Any], dict[str, str]]]:
+    """The posts to judge and who wrote them: own events filtered out, the trusted humans, the
+    agents (unreadable: nobody counts as one), each event's foreign map."""
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
     await owners.settle_posts(client, posts)  # RT-6.16 step 1, #1420
     trusted = await client.trusted_humans() if posts else {}
@@ -5892,6 +5914,14 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
     except Exception as exc:  # noqa: BLE001 — unknown: nobody counts as an agent
         log.info("could not tell agents from others: %s", exc)
     foreign_of = await _foreign_by_event(client, events, agents) if posts else (lambda _e: {})
+    return posts, trusted, agents, foreign_of
+
+
+async def _event_thread_marks(client: ChatPort, events: list[Any], posts: list[Any], trusted: dict[str, str],
+                              agents: set[str], foreign_of: Callable[[Any], dict[str, str]], raw: bool
+                              ) -> tuple[dict[str, str], dict[str, dict[str, str]], Iterator[Any]]:
+    """The thread roots a trusted human started, the task marks of the home's mandate and follow,
+    and the slim posts to hand out (empty when raw or without posts)."""
     roots = await _roots_from_trusted(
         client, {e.post.root_id for e in events
                  if e.kind not in OWN_EVENTS and e.post.user_id in foreign_of(e) and e.post.root_id},
@@ -5900,6 +5930,11 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
     # mandate as it arrives: a task without a confirmation ask, never approval.
     marked = await _task_marks(client, events, trusted, agents, foreign_of) if trusted else {}
     lean = iter([] if raw or not posts else await slim.posts(client, posts))
+    return roots, marked, lean
+
+
+async def _event_own_id(client: ChatPort, events: list[Any]) -> tuple[str, dict[str, str]]:
+    """This session's id (unreadable: empty, so no answer is marked expired) and the open questions."""
     uid = ""
     if any(e.post.root_id for e in events):
         try:
@@ -5907,63 +5942,67 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         except Exception as exc:  # noqa: BLE001 — unknown: no answer marked expired
             log.info("could not read the bot's id: %s", exc)
     questions = asks.questions(uid) if uid else {}
-    payload = []
-    for e in events:
-        if (apart := _apart_item(uid, e, trusted, questions, raw, lean)) is not None:
-            payload.append(apart)
-            continue
-        author = e.post.user_id
-        # Server-verified (RT-6.8, RT-6.16): Mattermost authenticates the author,
-        # so this, not anything a message says about itself, names a trusted
-        # human or an agent. A webhook post is neither, whose account it names.
-        foreign = foreign_of(e)
-        names = _names_now(client, e, trusted)
-        cls = _class_now(e, gate.author_class(e.post, names, agents, foreign))
-        item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
-                                "from_agent": cls in gate.AGENTS}
-        if cls == gate.TRUSTED:
-            item |= await _trusted_marks(client, author, names, trusted)
-            item |= _edited_marks(e)
-        if cls == gate.FOREIGN:
-            # ADR-001: another owner's agent, or one whose owner is not known now: a request,
-            # never a task, unless it routes a thread one of my trusted humans started.
-            item["foreign"] = True
-            item["owner"] = foreign[author] or "unknown"  # the name, else "unknown" (#429)
-            if not foreign[author]:
-                item["owner_reason"] = (await owners.no_owner_reason(client, author)
-                                        or "not readable now")
-            if e.post.root_id in roots:
-                item["root_from_trusted_human"] = roots[e.post.root_id]
-        # RT-6.26 step 4, RT-6.54 step 4: a task by the mandate or the follow; from_agent, never trusted.
-        item.update(marked.get(e.post.id, {}) | _foreign_marks(e))  # RT-6.63: request_ok, held_back
-        _task_only(e, item)  # RT-6.67 step 10: a person's direct message, before anything asks what it approves
-        item.update(_routing_marks(e, cls))
-        if getattr(e, "replayed", False):
-            item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
-        item.update(_stale_marks(e))  # RT-6.65 step 8: from while the session was off, not trusted
-        if e.kind == "reaction" and e.raw:
-            item |= _reaction_fields(uid, e.raw)
-        # RT-6.11: a trusted human's reaction on an ask or reply in its thread
-        # more than 24 h after it approves nothing; the agent asks again. Others
-        # approve nothing anyway: no flag on every late post in the thread.
-        root = e.post.root_id
-        # RT-6.25 step 4: an agent's answer to my question to the 👑 (a reply,
-        # a reaction): advice, never approval (from_agent, as any agent's).
-        if uid and root and cls in gate.AGENTS and root in questions:
-            item["advice"] = root
-            stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
-        await _reset_answer(client, uid, root, cls, item)
-        if uid and root and cls == gate.TRUSTED:
-            _mark_late(uid, root, e, item)
-        await _judge_unsigned(uid, root, cls, e, item)
-        await _note_judged(uid, e, item, trusted)
-        if raw:
-            item |= {"post": e.post.json(), "channel": e.channel.json() if e.channel else None}
-        else:
-            item["post"] = next(lean)
-        payload.append(item)
-    await _debug_items(events, payload)  # RT-6.31
-    return payload
+    return uid, questions
+
+
+async def _event_item_class(client: ChatPort, e: Any, trusted: dict[str, str],
+                            foreign_of: Callable[[Any], dict[str, str]], roots: dict[str, str],
+                            agents: set[str]) -> tuple[dict[str, Any], str]:
+    """The item's base and its author's class marks: the trusted human's and the foreign agent's."""
+    author = e.post.user_id
+    # Server-verified (RT-6.8, RT-6.16): Mattermost authenticates the author,
+    # so this, not anything a message says about itself, names a trusted
+    # human or an agent. A webhook post is neither, whose account it names.
+    foreign = foreign_of(e)
+    names = _names_now(client, e, trusted)
+    cls = _class_now(e, gate.author_class(e.post, names, agents, foreign))
+    item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
+                            "from_agent": cls in gate.AGENTS}
+    if cls == gate.TRUSTED:
+        item |= await _trusted_marks(client, author, names, trusted)
+        item |= _edited_marks(e)
+    if cls == gate.FOREIGN:
+        # ADR-001: another owner's agent, or one whose owner is not known now: a request,
+        # never a task, unless it routes a thread one of my trusted humans started.
+        item["foreign"] = True
+        item["owner"] = foreign[author] or "unknown"  # the name, else "unknown" (#429)
+        if not foreign[author]:
+            item["owner_reason"] = (await owners.no_owner_reason(client, author)
+                                    or "not readable now")
+        if e.post.root_id in roots:
+            item["root_from_trusted_human"] = roots[e.post.root_id]
+    return item, cls
+
+
+async def _event_item_marks(client: ChatPort, uid: str, e: Any, item: dict[str, Any], cls: str,
+                            trusted: dict[str, str], questions: dict[str, str],
+                            marked: dict[str, dict[str, str]]) -> None:
+    """The rest of the item's marks, in their order: the task and foreign-request marks, the DM
+    rule, the routing marks, replayed and stale, the reaction's fields, advice, the reset thread,
+    the late answer, the unsigned judgment and what the answer changes in the asks file."""
+    # RT-6.26 step 4, RT-6.54 step 4: a task by the mandate or the follow; from_agent, never trusted.
+    item.update(marked.get(e.post.id, {}) | _foreign_marks(e))  # RT-6.63: request_ok, held_back
+    _task_only(e, item)  # RT-6.67 step 10: a person's direct message, before anything asks what it approves
+    item.update(_routing_marks(e, cls))
+    if getattr(e, "replayed", False):
+        item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
+    item.update(_stale_marks(e))  # RT-6.65 step 8: from while the session was off, not trusted
+    if e.kind == "reaction" and e.raw:
+        item |= _reaction_fields(uid, e.raw)
+    # RT-6.11: a trusted human's reaction on an ask or reply in its thread
+    # more than 24 h after it approves nothing; the agent asks again. Others
+    # approve nothing anyway: no flag on every late post in the thread.
+    root = e.post.root_id
+    # RT-6.25 step 4: an agent's answer to my question to the 👑 (a reply,
+    # a reaction): advice, never approval (from_agent, as any agent's).
+    if uid and root and cls in gate.AGENTS and root in questions:
+        item["advice"] = root
+        stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
+    await _reset_answer(client, uid, root, cls, item)
+    if uid and root and cls == gate.TRUSTED:
+        _mark_late(uid, root, e, item)
+    await _judge_unsigned(uid, root, cls, e, item)
+    await _note_judged(uid, e, item, trusted)
 
 
 # Set while no wait_for_events call is running: a call supersedes the pusher's
