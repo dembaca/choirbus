@@ -7446,25 +7446,32 @@ class NatsBus:
         """One agent's presence (RT-6.37): its card's data, its bot, its lanes and flags, and
         the owner as the login service pinned it. False when an older message never overrides
         a newer one — ordered by the server's time, then the sequence (a PRESENCE stream made
-        anew starts at 1) — so the caller reads nothing else of it either."""
+        anew starts at 1) — so the caller reads nothing else of it either. A record that does
+        not decode is dropped before its number is noted, so it blocks no later one, as a bot
+        record does (RT-6.44 step 3)."""
         seq, at = self._presence_seq.get(agent, (0, 0.0))
         if (ack.time, ack.stream_seq) <= (at, seq):
             return False
+        presence = decode_presence(msg.data)
+        card = decode_presence_card(msg.data, ack.time)  # RT-6.70 step 6: `review` too
+        bot = decode_presence_bot(msg.data)
+        dm = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
+        lane = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
+        trust = decode_presence_trust(msg.data)  # RT-6.54 step 8
         self._presence_seq[agent] = (ack.stream_seq, ack.time)
-        self._presence[agent] = (ack.time, decode_presence(msg.data))
+        self._presence[agent] = (ack.time, presence)
         if agent == self.name:
             self._own_echo = time.monotonic()
             self._own_echo_wall = time.time()
             self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
-        self._cards[agent] = decode_presence_card(msg.data, ack.time)  # RT-6.70 step 6: `review` too
-        bot = decode_presence_bot(msg.data)
+        self._cards[agent] = card
         if bot:
             self._bots[agent] = bot
         else:
             self._bots.pop(agent, None)
-        self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
-        self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
-        self._trust_flags[agent] = decode_presence_trust(msg.data)  # RT-6.54 step 8
+        self._dm[agent] = dm
+        self._dm_lane[agent] = lane
+        self._trust_flags[agent] = trust
         owner = owner_of_token(token)
         if owner:
             self._owners[agent] = owner

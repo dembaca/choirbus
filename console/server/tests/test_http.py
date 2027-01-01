@@ -1183,6 +1183,24 @@ async def test_a_pending_delivery_stamps_no_sync() -> None:
     assert f.synced is True and f.last_sync_at is not None
 
 
+async def test_a_broken_presence_blocks_no_later_lower_record() -> None:
+    """A presence that does not decode is dropped before its number is noted
+    (fleet._take_presence), so a good record with a lower number still reaches the
+    view, as a bot record does (RT-6.44 step 3)."""
+    from console_server.fleet import Fleet
+    f = Fleet(presence_subject="presence")
+
+    def ack(sseq: int, cseq: int, ts: float, pending: int = 0) -> str:
+        return f"$JS.ACK.PRESENCE.console.{sseq}.{sseq}.{cseq}.{int(ts * 1e9)}.{pending}"
+
+    assert f.on_delivery("presence.dion.a", b'{"v": 1, "status": "nope"}',
+                         ack(9, 9, 1009.0), "PRESENCE", "console") is False
+    assert "a" not in f._presence_seq and "a" not in f._presence
+    assert f.on_delivery("presence.dion.a", b'{"v": 1, "status": "online"}',
+                         ack(1, 1, 1000.0), "PRESENCE", "console")
+    assert f._presence["a"] == (1000.0, "online")
+
+
 async def test_an_aged_card_reaches_the_stream_on_the_beat() -> None:
     """The keep-alive beat carries aging: a presence that the floored
     clock ages out (no delivery for it) goes to the operator as a `card`

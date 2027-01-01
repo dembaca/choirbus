@@ -478,6 +478,9 @@ PROVEN = {
         # record changed: the tags pass again
         # A person's post waits for no read made for other posts: the walk reaches what that changed; no reader
         # of a bridge record changed: the tags pass again
+        # 0.135.0 (#1908's neighbour, presence decode order): `_take_presence` decodes the body before it
+        # notes the number, which this walk reaches through natsbus; no reader of a bridge record changed:
+        # the tags pass, only the digest moves (from 8cde9b18…)
         "bf78e5bfdafd81a40e028046d1f1c70a87ce06b99c89a798d587ecbfe2fcaeed",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

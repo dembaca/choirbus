@@ -1963,6 +1963,9 @@ that front end: it is the operators' view of the bus itself.
    renewal keeping its place, step 1, #1416), the login service's
    attestation of owner and trusted list (RT-6.41), the ask records and cards (RT-6.43 steps 5 to 6), `STATS`
    (RT-6.43 step 7) and the goal record (RT-6.46). A field the presence does not state is left out, never invented.
+   A record is taken by the hosts' rule — the newest by server time, then sequence (RT-6.37 step 3) — and one that
+   does not decode is dropped before its number is counted, so a broken record never keeps an older good one off
+   the page, as in the host (`fleet._take_presence`).
    - **The state** (`Fleet.state_of`, the owner's observation of 2026-12-04), the first that holds: `offline` (a
      `bye`, or no presence fresher than 90 s); `waiting` while the agent's ask record holds an ask no trusted human
      answered; `silent`, shown as "no response · <time it has waited>", while the presence
