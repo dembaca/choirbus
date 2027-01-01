@@ -117,14 +117,20 @@ class StackSession(ScriptedAgent):
             info = await client.call("bus_info")
             if isinstance(info, dict) and info.get("on_bus"):
                 return info
-            if not asked and stack.LINK.search(client.log()):
-                asked = True
-                if not await client.approve():  # the device login answered as alice; its link is never read out
-                    raise RuntimeError(f"{self.label}: the login link was not answered")
-                print("STEP login approved", flush=True)  # fixed words for a red run's log (7dw7, 76549)
+            asked = await self._answer_login(client, asked)
             if time.monotonic() >= end:
                 return info if isinstance(info, dict) else {}
             await asyncio.sleep(0.5)
+
+    async def _answer_login(self, client: _StackAgent, asked: bool) -> bool:
+        """Whether the login was answered: once only, and only when the process asks for one. `asked` comes in as it
+        stands, so a resumed process - which prints no link - is never waited for."""
+        if asked or not stack.LINK.search(client.log()):
+            return asked
+        if not await client.approve():  # the device login answered as alice; its link is never read out
+            raise RuntimeError(f"{self.label}: the login link was not answered")
+        print("STEP login approved", flush=True)  # fixed words, so a red run's log names no link
+        return True
 
     async def end(self) -> None:
         client, self._client, self.proc = self._client, None, None
