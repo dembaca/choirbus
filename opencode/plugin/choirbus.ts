@@ -1665,35 +1665,67 @@ export async function setup(ctx: Plugin.Context) {
     const name = modelName(d?.model)
     if (name) await bus("POST", "/v1/usage", { model: name })
   }
-  const onEvent = async (ev: any) => {
+  // A session was created: a top-level one of ours binds its bus, so its start sees the
+  // login line (#469); its parent, if any, is remembered for the sub-session rule.
+  const born = (d: any, id: string): Promise<void> | void => {
+    if (!id) return
+    tops.set(id, !d.parentID && ours(d.location))
+    parents.set(id, String(d.parentID || ""))
+    if (d.parentID || !ours(d.location)) return
+    // The location's first top-level session binds
+    // its bus when it is created, so its start sees the login line (#469).
+    return (async () => {
+      if (!bound()) await bind(id)
+      void loginLine(id) // a waiting grant (#198)
+    })()
+  }
+
+  // A session was deleted: its tracker and its turn go, and `last` with it.
+  // True when a turn went with it: the caller saves.
+  const gone = (id: string): boolean => {
+    trackers.delete(id)
+    if (!turns.delete(id)) return false
+    if (last === id) last = ""
+    return true
+  }
+
+  const started = (id: string) => {
+    if (turns.has(id) && carries(id)) turn(id).busy = true
+  }
+
+  // Asked for between turns (/compact): its execution ends no turn.
+  const compactingStarted = (id: string) => {
+    if (turns.has(id) && carries(id) && !turns.get(id)!.turn) turn(id).compactOnly = true
+  }
+
+  // An event as its three parts: its data, and the session and type as strings.
+  const eventOf = (ev: any): { d: any; id: string; type: string } => {
     const d = ev?.data ?? {}
-    const id = String(d.sessionID || "")
-    const type = String(ev?.type || "")
+    return { d, id: String(d.sessionID || ""), type: String(ev?.type || "") }
+  }
+
+  // The token split sees every tracked event of a session of ours (RT-6.9 step 2).
+  const trackEvent = async (type: string, id: string, d: any) => {
+    if (split && TRACKED.test(type) && (await mine(id))) counting(() => track(id)?.event(type, d))
+  }
+
+  const onEvent = async (ev: any) => {
+    const { d, id, type } = eventOf(ev)
     await kidEvent(type, id, d)
     await modelEvent(type, id, d)
-    if (split && TRACKED.test(type) && (await mine(id))) counting(() => track(id)?.event(type, d))
+    await trackEvent(type, id, d)
     switch (type) {
-      case "session.created":
-        if (id) {
-          tops.set(id, !d.parentID && ours(d.location))
-          parents.set(id, String(d.parentID || ""))
-          if (!d.parentID && ours(d.location)) {
-            // The location's first top-level session binds
-            // its bus when it is created, so its start sees the login line (#469).
-            if (!bound()) await bind(id)
-            void loginLine(id) // a waiting grant (#198)
-          }
-        }
+      case "session.created": {
+        // No tick of its own when there is nothing to bind: the session's own events follow.
+        const binding = born(d, id)
+        if (binding) await binding
         break
+      }
       case "session.deleted":
-        trackers.delete(id)
-        if (turns.delete(id)) {
-          if (last === id) last = ""
-          await save()
-        }
+        if (gone(id)) await save()
         break
       case "session.execution.started":
-        if (turns.has(id) && carries(id)) turn(id).busy = true
+        started(id)
         break
       case "session.execution.succeeded":
       case "session.execution.failed":
@@ -1704,8 +1736,7 @@ export async function setup(ctx: Plugin.Context) {
         if (d.reason !== "superseded") await interrupted(id)
         break
       case "session.compaction.started":
-        // Asked for between turns (/compact): its execution ends no turn.
-        if (turns.has(id) && carries(id) && !turns.get(id)!.turn) turn(id).compactOnly = true
+        compactingStarted(id)
         break
       case "session.compaction.ended":
         await compacted(id)
