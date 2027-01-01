@@ -476,7 +476,9 @@ PROVEN = {
         # #1862 (ADR-047) merged with #1643: history_cache's reading window and the steering roles together
         # in the modules this walk reaches, and mandate's docstrings name no agent; no reader of a bridge
         # record changed: the tags pass again
-        "374434d44142d53fa474691ba8e0ef76add1ec8d37faffda65cc7142b0095ebf",
+        # #1892 (0.135.0): _set_status split into its helpers, which this walk reaches through
+        # lease.py; no reader of a bridge record changed: the tags pass again
+        "a7be79d47c107bab39c2a790aa3a3a481b8615f287095cfafdbd6b0304565401",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
