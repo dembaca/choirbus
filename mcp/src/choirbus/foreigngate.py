@@ -868,13 +868,16 @@ class Gate:
             _ENDED.add(self.me)
 
     async def for_model(self, ask: str, user: str, emoji: str,
-                        again: Callable[[], Awaitable[Any]] | None = None) -> bool:
+                        again: Callable[[], Awaitable[Any]] | None = None, *, notice: bool = False) -> bool:
         """Whether a reaction goes on to the model: one to an open ask of the agent, never to the server's ask
         for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask. Where the store
         cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so no answer is lost, to the agent's own
-        ask or to the server's; on the server's ask only the owner's newest answer is taken anew (`_newest`)."""
+        ask or to the server's; on the server's ask only the owner's newest answer is taken anew (`_newest`).
+        `notice`: no answer at all (`_notice_for_model`), decided here before anything takes it."""
         if not asks.is_open(self.me, ask):
             return False
+        if notice:
+            return self._notice_for_model(ask)
         if asks.is_reset(self.me, ask):  # RT-6.68: the server's, never the model's
             await contextreset.reaction(self.client, self.me, ask, user, emoji)
             return False
@@ -888,6 +891,21 @@ class Gate:
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
+
+    def _notice_for_model(self, ask: str) -> bool:
+        """A notice answers no question of the server (RT-6.56 steps 5a and 5b): a console answer whose signed
+        approval ran out or was refused is told for the agent's own ask and is nothing for the server's, the one for
+        `/clear` (RT-6.68) and the one for a held post (RT-6.63), by its card or by an entry that names it. Nothing
+        of it waits or counts as the owner's newest answer (`_newest`), so it displaces none; where the store cannot
+        tell whose ask it is (Busy) it is the server's in doubt, and the notice is not told."""
+        try:
+            own = (not asks.is_reset(self.me, ask) and not asks.is_foreign(self.me, ask)
+                   and foreignopenask.entry_of_ask(self.me, ask) is None)
+        except foreignhold.Busy:
+            own = False
+        if not own:
+            log.info("a notice on the ask %s is not told: no answer, and the ask is not the agent's own for sure", ask)
+        return own
 
     async def _judged(self, r: foreignanswer.Reaction) -> bool:
         """True: the agent's own ask, no entry names it. Busy where the store cannot tell. An ask an entry names is the

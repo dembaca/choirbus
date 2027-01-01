@@ -1041,7 +1041,9 @@ class WebSocketInbox:
         backlog.judging(event.mark)
         asks.must_read(self._bot_user_id)
         again = backlog.Retry(lambda: self._on_reaction(event), event.mark)  # RT-6.65: its pin waits with it
-        if not await self._foreign.for_model(r.post_id, r.user_id, r.emoji_name, again):
+        # a notice (`expired`, `refused`) is no answer: it reaches no ask the server put itself
+        if not await self._foreign.for_model(r.post_id, r.user_id, r.emoji_name, again,
+                                             notice=bool(event.expired or event.refused)):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
         if event.refused and event.answer_seq:  # #1881: a refused answer's notice, under a key of its own
