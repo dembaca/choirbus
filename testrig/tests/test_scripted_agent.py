@@ -117,7 +117,7 @@ def _live() -> None:
 
 def _step(name: str) -> None:
     """A fixed word for a point a row reached: where a row of the stack fails, its log is read by people, and
-    pytest shows this capture with the failure. The word carries no value (7dw7, n1:ai-agent-bus-dev:76549)."""
+    pytest shows this capture with the failure. The word carries no value."""
     print(f"STEP {name}", flush=True)
 
 
@@ -1374,8 +1374,8 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start(lab_provider: An
         _step("chosen read")
         assert entry.get("answered") is True and entry.get("chosen") == GO_HOLD[0], entry
         # The same person answers an ask of the running session: the time it takes says whether the ten
-        # seconds of the first one are the start's first seconds or the bridge's every reaction (7dw7,
-        # n1:ai-agent-bus-dev:77038). The first ask is closed first, as an agent does (`resolve_ask`,
+        # seconds of the first one are the start's first seconds or the bridge's every reaction. The first
+        # ask is closed first, as an agent does (`resolve_ask`,
         # RT-6.11): a second ask waits behind an open one and would never be posted. Only the time is
         # printed, nothing is asserted about it; a second ask queued even so is a finding, not a wait.
         await a.call("resolve_ask", post_id=asked["id"])

@@ -49,7 +49,7 @@ class _StackAgent(stack.Agent):
     is the session's own, so it keeps what the first process left (a resume reads it, where `Agent.__aenter__`
     clears the home it is given), and it is not under `secrets/`, where `logcheck.py` reads every line as one of
     the stack's own values - a server's log has lines shorter than it can look for, and one of them withholds a
-    whole run's log (sxti, n1:ai-agent-bus-dev:76150). Every other line of `Agent` stands as it is.
+    whole run's log. Every other line of `Agent` stands as it is.
     """
 
     def __init__(self, label: str, home: Path, fresh: bool) -> None:
@@ -91,7 +91,7 @@ class StackSession(ScriptedAgent):
             info = await self._up(client)
             if not info.get("on_bus"):
                 # `bus_info` carries the login's link and code while the login waits: a runner's log is public,
-                # so its field names alone may stand here (jm53, n1:ai-agent-bus-dev:76376)
+                # so its field names alone may stand here
                 fields = sorted(info) if isinstance(info, dict) else []
                 raise RuntimeError(f"{self.label}: not on the bus after its start; bus_info answered with the "
                                    f"fields {fields}")
@@ -165,7 +165,7 @@ class StackBridge:
             since = int((time.time() - 600) * 1000)
             for post in stack.mm_posts(HOME, since):
                 if wanted in str((post.get("props") or {}).get("x_nats_id") or ""):
-                    print("STEP copy found", flush=True)  # fixed words for a red run's log (7dw7, 76549)
+                    print("STEP copy found", flush=True)  # fixed words, so a red run's log names no link
                     return post
             if time.monotonic() >= end:
                 raise AssertionError(f"the bridge's copy of {wanted} did not come within {wait_sec:.0f} s")
@@ -206,7 +206,7 @@ class StackLab:
         # reaction on an ask is no answer the bridge carries, and the row waits for one that never comes.
         # One login per lab, as the person herself would make it.
         await asyncio.to_thread(stack.console_browser, self.bridge.user)
-        print("STEP person logged in", flush=True)  # fixed words for a red run's log (7dw7, 76549)
+        print("STEP person logged in", flush=True)  # fixed words, so a red run's log names no link
         return self
 
     async def __aexit__(self, *_exc: Any) -> None:
