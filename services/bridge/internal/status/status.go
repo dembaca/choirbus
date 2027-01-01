@@ -161,6 +161,19 @@ func (m *Mirror) Pass(ctx context.Context) int {
 		m.applied, m.failed = map[string]view{}, map[string]bool{}
 	}
 	now := m.Claims.Now()
+	want := m.desired(now)
+	writes := m.writeChanged(ctx, want)
+	writes += m.clearGone(ctx, want)
+	// a name whose presence is gone or stale is forgotten: its next presence
+	// states its status again
+	m.Shown.Prune(now.Add(-m.window()))
+	return writes
+}
+
+// desired is what every bot should show now: one view per agent, in the first
+// home that shows it, for the agents of a home that claim there, are members
+// and state a status in the home their presence names.
+func (m *Mirror) desired(now time.Time) map[string]view {
 	want := map[string]view{}
 	for _, home := range m.Homes.List() {
 		holder := m.holders().Holder(home, m.Presence, m.window(), m.Member)
@@ -179,6 +192,13 @@ func (m *Mirror) Pass(ctx context.Context) int {
 			want[name] = m.compose(home, shown, info, holder == name && shown.Crown, now)
 		}
 	}
+	return want
+}
+
+// writeChanged writes the views that differ from what this process set, and
+// returns how many it wrote: a write Mattermost or the missing bot refused
+// counts for nothing, and the next pass tries it again.
+func (m *Mirror) writeChanged(ctx context.Context, want map[string]view) int {
 	writes := 0
 	for name, v := range want {
 		if old, ok := m.applied[name]; ok && old == v {
@@ -188,6 +208,14 @@ func (m *Mirror) Pass(ctx context.Context) int {
 			writes++
 		}
 	}
+	return writes
+}
+
+// clearGone sets the bots of the names no longer shown offline and clears their
+// status, and forgets them: a bot already cleared is dropped without a write,
+// one whose clear is refused stays on the record for the next pass.
+func (m *Mirror) clearGone(ctx context.Context, want map[string]view) int {
+	writes := 0
 	for name, old := range m.applied {
 		if _, ok := want[name]; ok {
 			continue
@@ -201,9 +229,6 @@ func (m *Mirror) Pass(ctx context.Context) int {
 			delete(m.applied, name)
 		}
 	}
-	// a name whose presence is gone or stale is forgotten: its next presence
-	// states its status again
-	m.Shown.Prune(now.Add(-m.window()))
 	return writes
 }
 
