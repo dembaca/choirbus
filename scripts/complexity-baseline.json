@@ -130,16 +130,12 @@
   "services/auth/internal/notices/notices.go::keep": [18],
   "services/auth/internal/token/config.go::withDefaults": [17],
   "services/bridge/cmd/bridged/main.go::run": [24],
-  "services/bridge/internal/header/header.go::Piece": [16],
   "services/bridge/internal/history/history.go::Piece": [26],
   "services/bridge/internal/history/history.go::parts": [30],
   "services/bridge/internal/history/history.go::threadRead": [20],
   "services/bridge/internal/message/message.go::noDuplicateKeys": [20],
-  "services/bridge/internal/mirror/files.go::copyFiles": [17],
   "services/bridge/internal/mirror/mirror.go::Handle": [35],
   "services/bridge/internal/permission/permission.go::prompt": [16],
-  "services/bridge/internal/presence/attest.go::DecodeAttestation": [20],
-  "services/bridge/internal/presence/crownview.go::Of": [16],
-  "services/bridge/internal/store/store.go::Reaction": [17]
+  "services/bridge/internal/presence/attest.go::DecodeAttestation": [20]
  }
 }
