@@ -486,7 +486,7 @@ each component's pull request renames its own reads.
 | `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before; since 0.114.0 a notice at every start names the join (ADR-028 point 1), and a join URL beside it wins; still read today (`hostsettings.py`), no release that removes it is named |
 | `CB_HOST` | `CB_HOST` | no | `config.py` (`REMOVED`) | new with release 0.112.0 (#653), removed in 0.114.0 (ADR-028, RT-6.49): set, also empty, it refuses the start in one line that names `CB_JOIN_URL` (before 0.130.0 also the host's join command), never its value; still a known name, so it is never reported as unknown |
 | `CB_JOIN_URL` | `CB_JOIN_URL` | no | `hostjoin.py`, `joinfile.py` | new with release 0.114.0 (ADR-028, RT-6.51): no old spelling; the join URL `https://<console>/join[/<home>][?owner=<username>]`, since 0.130.0 the only source of the join: the join file (`~/.config/choirbus/join.json`) is no longer read (RT-6.57; before, the file won where it was there); its `?owner=` is the expected owner where the harness keeps the login's code from the model (since 0.116.0, ADR-028's amendment of 2026-12-11), else the responsible human is set by hand beside it (a cloud session, Cursor, Codex, Vibe). From the person's shell profile or corral's environment grant: it protects only where the agent cannot write it (under corral its global configuration's fixed environment); no fragment |
-| `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; from 0.114.0 also `tls-only` alone, the person's choice to follow the console without a fingerprint (RT-6.48 step 19); anything else refuses. Set, it comes before the operator's TXT record at `_choirbus.<host>` (RT-6.48 step 18, ADR-028); unset, the record gives the fingerprint. Never the computed value `bus_info` shows |
+| `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; from 0.114.0 also `tls-only` alone, the person's choice to follow the console without a fingerprint (RT-6.48 step 19); anything else refuses. Set, it comes before the operator's TXT record at `_choirbus.<host>` (RT-6.48 step 18, ADR-028); unset, the record gives the fingerprint; with neither, the session stays off the bus and starts no login. Never the computed value `bus_info` shows |
 | `CB_OWNER_PIN` | `CB_OWNER_PIN` | no | `ownerpin.py`, `ownerkeys.py` | new with release 0.125.0 (RT-6.55): no old spelling; the owner's fixed pin, the line `cbpin1-…` the console shows on the page "Manage", under "Your Passkeys" (anchor, relying party id, origin and the keys in their shortest form). Always the intersection with the login service's key list record. Never served by a console and never in a join file; a line that does not parse, or set together with `CB_OWNER_PIN_FILE`, refuses the start |
 | `CB_OWNER_PIN_FILE` | `CB_OWNER_PIN_FILE` | no | `ownerpin.py` | new with release 0.125.0 (RT-6.55): no old spelling; a path to a file holding the same pin line, at most 16 KiB; this user's own plain file, no link, not writable by group or others; under corral the process may neither write it or its folder nor make itself able to (RT-6.55 step 8; folders further up are not checked). A file that is refused leaves no key counting. Never served and never in a join file |
 | `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `pins.py`, `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`; a checkout's entry sets it empty. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13), and the start check (`pins.check`) refuses a server whose installed commit is another and treats a server without an install record as a package |
@@ -535,7 +535,7 @@ piece 14d step 4a).
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 | `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 
-#### Keys in the session files (19)
+#### Keys in the session files (21)
 
 These are keys in the files the bus writes into the host's state directory
 (`KEY=value` lines), not variables a person sets. A kept session file lives
@@ -560,6 +560,8 @@ either (see [Values the bus writes for itself](#values-the-bus-writes-for-itself
 | `MM_KEPT_WORKDIR` | `CB_KEPT_WORKDIR` | no | `cli/choirbus-lib.sh` | |
 | `MM_SERVER_ENDED` | `CB_SERVER_ENDED` | no | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | no server writes it since 0.121.0: only the sweep reads it, for files of older releases |
 | `CB_SESSION_NONCE` | `CB_SESSION_NONCE` | no | `session_file.py` | new in 0.103.0: no old spelling, in `nonce-<uid>.env` (#163) |
+| `CB_VIBE_SESSION` | `CB_VIBE_SESSION` | no | `vibe/hooks/session_start.py` | new with #1908, no old spelling; in `session-vibe-<folder key>-<pid>.env`, the first 16 hex of the sha1 of the Vibe session id that process ran, as `keyed_path` hashes a session id: a resume hands that session's part to the new process by it, and nothing of the id itself is kept (RT-6.10 step 2, RT-6.69 step 9) |
+| `CB_AT` | `CB_AT` | no | `vibe/hooks/session_start.py` | new with #1908, no old spelling; in `session-vibe-<folder key>-<pid>.env`, the epoch second the hook wrote it: a resume takes no part handed on at or after that second, so a record another process wrote meanwhile is never its predecessor (RT-6.69 step 9) |
 | `MM_AGENT_ALIAS` | `CB_AGENT_ALIAS` | no | `hookapi.py`; `cli/choirbus-lib.sh` (`cb_agent_alias`), `cli/choirbus-statusline.sh` | new with #413 (ADR-018): in the endpoint file, the readable name the session's own record states, shown beside the NATS name by the status line; never a key of anything |
 | `CB_STATE_KEY` | `CB_STATE_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | new with plan B piece 14 gate 8: no old spelling, in the endpoint file, the NATS name the server keys its kept state by (RT-6.2 step 9); the sweep keeps that name's files while `CB_BUS_PID` lives (RT-6.1 step 7); since piece 14c-1 `cb_state_key` keys the scripts' per-bot files by it, else by the `state_key` of `/v1/me`, else by the bot id |
 | `MM_SESSION_PID` | `CB_SESSION_PID` | no | `session_file.py`; `cli/choirbus-sweep.sh` | |
@@ -687,7 +689,7 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (40)
+### The bridge (41)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -712,6 +714,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_METRICS_LISTEN_ADDR` | `CB_BRIDGE_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/bridged/metrics.go` | new with 0.133.0: no old spelling; the metrics page's listener (ADR-044), empty = off |
 | `BRIDGE_MM_ALLOW_HTTP` | `CB_BRIDGE_MM_ALLOW_HTTP` | yes | `internal/config/config.go`, `cmd/bridged/main.go`, `internal/mmws/mmws.go`, `internal/registrar/mattermost/adapter.go` | |
 | `BRIDGE_MM_TEAM` | `CB_BRIDGE_MM_TEAM` | yes | `internal/config/config.go` | |
+| `CB_BRIDGE_MM_SITE` | `CB_BRIDGE_MM_SITE` | yes | `internal/config/config.go`, `cmd/bridged/requests.go` | new with 0.134.0: no old spelling; the Mattermost site's own address, the one people open, for the console's chat links (#796), https or http to a loopback host; empty = the bridge answers no chat link request |
 | `BRIDGE_MM_TOKEN_FILE` | `CB_BRIDGE_MM_TOKEN_FILE` | yes | `internal/config/config.go` | |
 | `BRIDGE_MM_URL` | `CB_BRIDGE_MM_URL` | yes | `internal/config/config.go`, `cmd/bridged/main.go` | |
 | `BRIDGE_NATS_SEED_FILE` | `CB_BRIDGE_NATS_SEED_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |
@@ -744,7 +747,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (46)
+### The console (48)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -766,6 +769,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
 | `CB_CONSOLE_BUS_SUBJECT` | `CB_CONSOLE_BUS_SUBJECT` | no | same | new with #285 (RT-6.43 step 14): no old spelling; the bus's subject prefix for a person's answer, the login service's `CB_AUTH_SUBJECT_PREFIX`, default `bus` |
 | `CB_CONSOLE_TRUST_SUBJECT` | `CB_CONSOLE_TRUST_SUBJECT` | no | same | new with #817 slice 5 (RT-6.52 step 10c): no old spelling; the trust carrier's subject prefix for a person's signed object, the login service's `CB_AUTH_TRUST_PREFIX`, which it must equal (another one makes every send a `refused` one), default `trust` |
+| `CB_CONSOLE_REQ_PREFIX` | `CB_CONSOLE_REQ_PREFIX` | no | same | new with #796: no old spelling; the request scaffold's subject prefix for the console's chat link request, the login service's `CB_AUTH_REQ_PREFIX`, default `req` |
 | `CB_CONSOLE_NAME_PREFIXES` | `CB_CONSOLE_NAME_PREFIXES` | no | same, `fleet.py` | new with #467: no old spelling; the bot username prefixes the agent list strips |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
 | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character in any served value |
@@ -790,6 +794,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_DIRECTORY_API` | `CB_CONSOLE_DIRECTORY_API` | no | same, `config.py`, `homes.py` | new with 0.114.0 (RT-6.50 step 10): the login service's admin API, `https://` or `http://` on loopback, no path; the Manage page's calls go there as the person; unset: the page is off (501) |
 | `CB_CONSOLE_DIRECTORY_CA_FILE` | `CB_CONSOLE_DIRECTORY_CA_FILE` | no | same | new with 0.114.0: the admin listener's CA; only beside `CB_CONSOLE_DIRECTORY_API` |
 | `CB_CONSOLE_GRAFANA_URL` | `CB_CONSOLE_GRAFANA_URL` | no | same, `config.py` | new with 0.133.0 (ADR-044): the dashboard the Stats page's service tiles link to, `https://` or `http://` with a host and no user, else the start fails; unset: no link |
+| `CB_CONSOLE_CHAT_SITE` | `CB_CONSOLE_CHAT_SITE` | no | same, `config.py`, `threads.py` | new with 0.134.0 (#796): the one chat site the bridge's chat links may lead to, `https://` with a host, no user and no path, else the start fails; a link to any other site is never shown; unset: no chat link |
 | `CB_CONSOLE_NATS_TLS_NAME` | `CB_CONSOLE_NATS_TLS_NAME` | no | same; `nats_read.py`, `metrics_service.py` | new with 0.127.0: the name the NATS server's certificate is checked against and sent as SNI, in the readers, the metrics reading and the readiness check, so the console can dial the cluster's internal address of a server whose certificate names only its public name; empty: the URL's host; only beside a `tls://` `CB_CONSOLE_NATS_URL` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
@@ -823,7 +828,7 @@ starts.
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0 |
 | `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode, the commit of the package's `build-info.json`; empty in checkout mode, so an inherited one never reaches a checkout's server (RT-6.27 step 1) |
 
-### Tests and CI (6)
+### Tests and CI (9)
 
 The test suites read these; the workflows in `.github/workflows/` set them.
 They need no fallback: the tests and the workflows change in one pull request. One
@@ -840,6 +845,9 @@ sets `CB_TEST_KEYCLOAK`, which the test reads (#703).
 | `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/hook_rig.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |
+| `CB_SMOKE_NO_DETAIL` | `CB_SMOKE_NO_DETAIL` | no | `dev/compose/smoke_common.py`, `dev/compose/ci.sh` | new with [#1810](https://github.com/dembaca/choirbus/issues/1810), no old spelling: `1` makes a run drop a failed check's detail, since a runner's job log is public |
+| `CB_SMOKE_RESULTS` | `CB_SMOKE_RESULTS` | no | `dev/compose/smoke_common.py`, `dev/compose/ci.sh` | new with #1810, no old spelling: the path of the run's record, each result a row number, a check number and a boolean, so a part whose log is withheld still says where it stood |
+| `CB_STACK_LAB` | `CB_STACK_LAB` | no | `testrig/tests/test_scripted_agent.py`, `dev/compose/ci.sh` | new with #1810, no old spelling: `1` gives the scripted rows the compose stack as their lab (`dev/compose/stack_lab.py`) instead of the testrig's `LocalLab` |
 
 ### Goes with the registrar (9)
 

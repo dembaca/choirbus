@@ -251,7 +251,8 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 		t.Fatalf("name %q, iat %d, exp %d (check %d), subject %s, audience %s",
 			uc.Name, uc.IssuedAt, uc.Expires, now.Unix(), uc.Subject, uc.Audience)
 	}
-	if !slices.Equal(p.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login}) || len(p.Pub.Deny) != 0 ||
+	if !slices.Equal(p.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login, "req.chatlinks.ann~k." + login}) ||
+		len(p.Pub.Deny) != 0 ||
 		!slices.Equal(p.Sub.Allow, natsjwt.StringList{"deliver.person." + login + ".>"}) || len(p.Sub.Deny) != 0 || p.Resp != nil {
 		t.Fatalf("permissions %+v", p)
 	}
@@ -371,7 +372,8 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	want := []string{"presence.person." + login + ".v1", "presence.*.*", "presence.attest.*.v1",
 		"presence.service.*.v1", // the central services' status records (RT-6.66)
 		"presence.machine.*.*",  // every agent's machine record (#1623)
-		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*"}
+		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*",
+		"presence.wish.home.>", "presence.role.home.*"} // the steering roles (RT-6.70 step 3)
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.InactiveThreshold != 15*time.Minute ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||
 		ci.Config.DeliverSubject != "deliver.person."+login+".presence" || ci.Config.Metadata["agent"] != "" {

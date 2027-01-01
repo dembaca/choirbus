@@ -19,6 +19,28 @@ and issue [#439](https://github.com/dembaca/ai-agent-bus/issues/439).
 `./seed.sh --up` builds and seeds the stack from nothing, `./smoke.sh` runs the
 rows; what fails or does not run, and why, is at the end of this file.
 
+**On Linux** the login service, the bridge and the console cannot read `secrets/` as
+`seed.sh` writes it: they run as their image's own user (uid 65532) and every file there
+is 0600 of yours. Docker Desktop hides that, so the stack has never failed on a Mac; a
+Linux machine needs the browser test's overlay for the run, as `ci.sh` does, in the shell
+that runs `./seed.sh` and `./smoke.sh`. The plain profile:
+
+```bash
+export BROWSER_RUN_AS="$(id -u):$(id -g)"
+export COMPOSE_FILE=compose.yml:browser/compose.runner.yml
+```
+
+The quick start profile, whose `COMPOSE_FILE` line stands in `.env` already, names all
+three files:
+
+```bash
+export COMPOSE_FILE=compose.yml:compose.quickstart.yml:browser/compose.runner.yml
+```
+
+The overlay runs those three services as you and changes nothing else; opening the files
+instead is no way, since the bridge refuses a signing key that others can read or own. It
+is proven on GitHub's runners only (`ci.sh`); a Mac needs none of it.
+
 ## Start
 
 ```bash
@@ -74,16 +96,17 @@ DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up     # project choirbus-dev-b, eve
   follow it) and its console client are made for them. `seed.sh` refuses another name or
   offset until `./seed.sh --down`.
 
-People: Mattermost's `admin` (system admin), `alice`, `bob`, `carol` and `dana`; Keycloak's `alice` and
+People: Mattermost's `admin` (system admin), `alice`, `bob`, `carol`, `dana` and `frank`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's
-own passwords, and `bob`, `carol` and `dana`, made by `seed.sh` in the realm: it generates every password into
-`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`, `DEV_KC_DANA_PASSWORD`, `DEV_KC_ERIN_PASSWORD`
+own passwords, and `bob`, `carol`, `dana` and `frank`, made by `seed.sh` in the realm: it generates every password into
+`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`, `DEV_KC_DANA_PASSWORD`, `DEV_KC_ERIN_PASSWORD`, `DEV_KC_FRANK_PASSWORD`
 among them, git-ignored) and renders the realm with them into `secrets/realm.json`, which Keycloak
 imports. alice is in `approvers` (approves devices, administers the directory) and `/ops`
 (operates the console); bob is in `/ops` only: a second operator. mallory has no Mattermost
 account and is no operator (row 5 needs her so), and is in the `members` group (row 10). carol is no operator and a member of the `members` group only (`CB_AUTH_MEMBER_GROUP`, ADR-032 point 3):
 she makes her own homes on the console's Homes page (row 14). dana is as carol, for rows 22 to 24 alone: she registers a
-passkey there, and once she has, each host of hers trusts nobody while she has none (RT-6.55), so no other row may use her. erin is a realm user in no group: she gets no
+passkey there, and once she has, each host of hers trusts nobody while she has none (RT-6.55), so no other row may use her. frank is as carol, for the
+browser test of the steering roles alone ([`browser/browser_roles.py`](browser/browser_roles.py)). erin is a realm user in no group: she gets no
 credential, as an agent or at the console (row 5).
 
 The Homes page is on (RT-6.50 step 10): the console calls the login service's admin API at
@@ -92,7 +115,7 @@ stack's CA), and the login service offers Mattermost as a home's bridge (`CB_AUT
 allows 50 homes per person (`CB_AUTH_HOMES_PER_PERSON`; each run of row 14
 retires one of carol's, which counts for the retired term).
 
-The Mattermost accounts of alice, bob, carol and dana are OpenID accounts bound to their Keycloak ids
+The Mattermost accounts of alice, bob, carol, dana and frank are OpenID accounts bound to their Keycloak ids
 (`seed_accounts`: `PUT /users/{id}/auth`, which Team Edition accepts): the bridge binds a
 Mattermost account to a person only when its OpenID `auth_data` is the person's Keycloak `sub`
 (ADR-032 point 4), and an agent of alice's is a peer of her other agents, not `foreign`.
@@ -195,14 +218,17 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
 - `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
   admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`.
 - `seed.sh --stack` is the second phase alone, on a running stack.
+- [`browser/`](browser/README.md) tests the console in a real browser with a passkey and an agent, on a
+  GitHub runner only (#1810).
 
 ## The smoke test
 
 `./smoke.sh` runs `smoke.py`'s rows (`docs/smoke-test.md`, "Over NATS"): one module per group of
 rows (`smoke_rows_*.py`), what they share in `smoke_common.py`. Each agent
-is a real MCP server of this checkout in a home of its own under
-`secrets/run/<name>` with a clean environment (nothing of the calling session's
-settings or state), its device login answered as alice; it runs without a Mattermost bot.
+is a real MCP server of this checkout in a home of its own, in a folder of the run
+under the temporary directory, with a clean environment (nothing of the calling
+session's settings or state), its device login answered as alice; it runs without
+a Mattermost bot.
 
 | Row | What it checks | Last run |
 | --- | --- | --- |
@@ -335,8 +361,16 @@ Still open:
    reads the bridge's signed record in a session.
 3. **The console's unattended metrics page**: the scrape token is not seeded. The stats
    channel is gone from the stack with ADR-032: stats go on NATS alone.
-4. **CI.** A workflow (`testrig.yml` or its own) needs the image builds, an amd64
-   runner for Mattermost and a timeout that fits a cold `seed.sh --up`: 39 s
-   here with the images pulled and built, several minutes more for the first
-   pull and the three builds; `smoke.sh` takes about four minutes (each row's
-   agents log in anew).
+4. **CI.** The smoke rows run in the `compose` job of
+   [`.github/workflows/testrig.yml`](../../.github/workflows/testrig.yml), by dispatch only (nightly-dev.yml on
+   `main` starts it on `dev` every night) and once per part, each on its own runner: [`ci.sh`](ci.sh) takes
+   `plain` (rows 1-12, 15-20, 25), `long` (22, 23, 24, 26), `quickstart` (13, 14, 21, its own stack under that
+   profile) and the browser test's two parts, which [`browser/run.sh`](browser/run.sh) runs with its own stack.
+   For its three parts ci.sh lays [`browser/compose.runner.yml`](browser/compose.runner.yml) over the stack and
+   sets `BROWSER_RUN_AS`, as `run.sh` does: on Linux a mounted `secrets/` file keeps its owner and mode, and the
+   three services' own user could not read it.
+   The job needs the image builds, an amd64 runner for Mattermost (ubuntu-latest is amd64; on an arm64 machine
+   the image is emulated) and a timeout that fits a cold `seed.sh --up`: 39 s here with the images pulled and
+   built, several minutes more for the first pull and the three builds. The parts' own limits are guesses and
+   stand beside each phase in `ci.sh`; row 24 takes about 22 minutes and row 26 about 10, which is why they are
+   a part of their own, and the note that `smoke.sh` "takes about four minutes" was the 13 rows of 0.108.0.

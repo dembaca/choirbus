@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
@@ -45,9 +46,29 @@ type Persons interface {
 	Self(ctx context.Context) error
 }
 
+// The brake's causes the admin API tells apart and the text it refuses with: the callout's
+// (callout.ByAll, callout.ByUnreadable, callout.ErrStopped), which this package does not import,
+// since the callout's tests import it; TestTheBrakesWordsAreTheCallouts holds them equal.
+const (
+	brakeByAll        = "all"
+	brakeByUnreadable = "unreadable"
+	brakeStopped      = "stopped by the emergency brake"
+)
+
+// Brake is the emergency brake as the admin API asks it (callout.Brake, RT-6.39 step 4): Keyed
+// says whether it may hold anyone, Cause why it holds an identity (callout.ByUnreadable,
+// callout.BySub, callout.ByAnchor, callout.ByAll or "").
+type Brake interface {
+	Keyed() bool
+	Cause(sub, anchor string) string
+}
+
 // Config configures the handler.
 type Config struct {
 	AdminGroup string // the token group that makes an admin; required
+	// Brake is the login service's emergency brake (RT-6.39 step 4); required: every route asks
+	// it after the token and the rate limit per identity (unbraked).
+	Brake Brake
 	// MemberGroup is the token group of the bus's members (CB_AUTH_MEMBER_GROUP); required:
 	// a console person outside it is outside the login rule (outsideRule).
 	MemberGroup string
@@ -84,9 +105,20 @@ type Config struct {
 	// point 5); nil: nothing is swept, the consumers end by their inactive
 	// threshold.
 	Rooms RoomSweeper
+	// Reads and PersonPrefix are the console's read of a home's posts (#796, ADR-015's
+	// amendment of 2026-12-11): the consumers manager makes the login's one short-lived
+	// consumer per read, and the person's NATS name is PersonPrefix + the anchor's token.
+	// Reads nil or PersonPrefix "": `POST /v1/post-read` answers 501.
+	Reads        PostReads
+	PersonPrefix string
 	// Presence reads what the caller's own agents state in their presence about the follow
 	// (RT-6.54 step 8) and signed approvals (RT-6.52 step 13) for `GET /v1/my-agents`; nil: the rows say nothing about it.
 	Presence PresenceReads
+	// TrustHomes reads the homes a credential of who would name for the trust right (the callout's
+	// TrustHomes over the directory's Persons, RT-6.52 step 10a), for `trust_homes` of
+	// `GET /v1/my-agents`; who is the caller as the token presents them, its group claim included.
+	// nil: nothing reads the list and `trust_homes` is null.
+	TrustHomes func(ctx context.Context, who directory.Who) (homes []string, err error)
 	// KeysChanged writes the person's key list record after a change (RT-6.55 step 4; the callout's
 	// KeysRecordFor): skipped says why none was written. nil: the routes change the list and the
 	// record follows at the person's next login or the next refresh.
@@ -112,6 +144,14 @@ type RoomSweeper interface {
 	SweepChannel(ctx context.Context, channel string) error
 }
 
+// PostReads is the consumers manager's part in the console's read of a home's posts (#796,
+// ADR-015's amendment of 2026-12-11): one short-lived consumer per read on BUS, delivering the
+// home's posts onto the login's own subject. It checks the login too (its own record: a live
+// login of this person), so a read is made only for a login that is reading right now.
+type PostReads interface {
+	EnsureRead(ctx context.Context, person, login string, id consumers.Identity, want consumers.ReadWant) (consumers.ReadMade, error)
+}
+
 const maxLimiters = 10000
 
 type handler struct {
@@ -126,6 +166,7 @@ type handler struct {
 	mu     sync.Mutex
 	byAddr map[string]*rate.Limiter
 	bySub  map[string]*rate.Limiter
+	byRead map[string]*rate.Limiter // the reads of a home's posts, 30 a minute per person (#796)
 }
 
 // New returns the API's handler.
@@ -166,7 +207,10 @@ func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, e
 	if verifier == nil || store == nil {
 		return nil, errors.New("admin: verifier and store are required")
 	}
-	h := &handler{cfg: cfg, verifier: verifier, store: store, byAddr: map[string]*rate.Limiter{}, bySub: map[string]*rate.Limiter{}}
+	if cfg.Brake == nil {
+		return nil, errors.New("admin: the emergency brake is required")
+	}
+	h := &handler{cfg: cfg, verifier: verifier, store: store, byAddr: map[string]*rate.Limiter{}, bySub: map[string]*rate.Limiter{}, byRead: map[string]*rate.Limiter{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/directory/channels", h.auth(anyPerson, h.listChannels))
 	mux.HandleFunc("GET /v1/directory/channels/{name}", h.auth(anyPerson, h.getChannel))
@@ -272,7 +316,11 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 			h.refuse(w, r, http.StatusTooManyRequests, "too many requests", "rate limit per identity", &id)
 			return
 		}
-		// the login rule's store reads come after the rate limit per identity
+		// the brake before the login rule, which may enrol (write) an identity the directory
+		// does not know yet; both read the store only after the rate limit per identity
+		if !h.unbraked(w, r, id, h.viaPerson(raw)) {
+			return
+		}
 		if h.viaPerson(raw) && !h.underRule(w, r, id) {
 			return
 		}
@@ -282,6 +330,71 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 		}
 		next(w, r, id)
 	}
+}
+
+// brakeAnchor is the anchor the brake compares for the caller: the one the directory holds, and
+// for an identity the directory does not know yet its username, the anchor its first login would
+// write when the name is free (not checked here: a taken name holds it too, the safe side), so a
+// line of that name holds it before any login (RT-6.39 step 4).
+// An identity the directory knows is compared by its own anchor alone (#336). A read that fails is
+// an error, never an unknown identity.
+func (h *handler) brakeAnchor(ctx context.Context, id token.Identity) (string, error) {
+	ident, _, ok, err := h.store.Identity(ctx, id.Subject)
+	switch {
+	case err != nil:
+		return "", err
+	case !ok:
+		return id.Owner, nil
+	}
+	return ident.Anchor, nil
+}
+
+// cleanupRoutes are the routes an administrator's bus client token keeps under a line "*" of the
+// emergency brake (RT-6.39 step 4): halting a home, taking away an account or a claim, and the
+// directory reads that find them. Nothing that adds, lifts a halt, retires (it cannot be undone),
+// hands a home on or reads a post; not the members route either, which takes only a home's owner
+// and adds as well as removes.
+var cleanupRoutes = map[string]bool{
+	"POST /v1/admin/homes/{name}/halt":                true, // stops a home
+	"DELETE /v1/directory/accounts/mattermost/{name}": true, // takes a chat account off its identity
+	"DELETE /v1/directory/pending/{name}":             true, // drops a claim not yet confirmed
+	"GET /v1/admin/homes/orphaned":                    true, // finds the homes whose owner is gone
+	"GET /v1/directory/channels":                      true, // `authd dir show`
+	"GET /v1/directory/channels/{name}":               true, // one home's record
+	"GET /v1/directory/pending":                       true, // the claims to drop
+	"GET /v1/directory/accounts/mattermost/{name}":    true, // the account to take off
+}
+
+// unbraked answers and returns false when the emergency brake holds the caller (RT-6.39 step 4),
+// on every route kind: a key line of theirs (`sub:` or their anchor, brakeAnchor) 403,
+// administrators included; a line "*" 403 too, except for a bus client token of an administrator
+// (a console token carries no groups) on a route of cleanupRoutes; a configured brake file that
+// cannot be read 503 for everyone. The directory is read only when
+// the brake has a line, and a read that fails answers 503, never a yes.
+func (h *handler) unbraked(w http.ResponseWriter, r *http.Request, id token.Identity, viaPerson bool) bool {
+	if !h.cfg.Brake.Keyed() {
+		return true
+	}
+	anchor, err := h.brakeAnchor(r.Context(), id)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "the directory could not be asked; try again later")
+		return false
+	}
+	by := h.cfg.Brake.Cause(id.Subject, anchor)
+	switch {
+	case by == "":
+		return true
+	case by == brakeByAll && !viaPerson && h.isAdmin(id) && cleanupRoutes[r.Pattern]:
+		h.cfg.Log.Info("emergency brake", "event", "administrator passes", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor, "route", r.Pattern)
+		return true
+	}
+	h.cfg.Log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor, "route", r.Pattern)
+	if by == brakeByUnreadable {
+		fail(w, http.StatusServiceUnavailable, "the emergency brake cannot be read")
+		return false
+	}
+	h.refuse(w, r, http.StatusForbidden, brakeStopped, "emergency brake: "+by, &id)
+	return false
 }
 
 // verify checks the token with the verifier of its client. An identity that

@@ -40,7 +40,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from . import gate, hostjoin, lease, pinning, trust, unsigned, unsignedfollow, workspace_project
+from . import gate, hostjoin, lease, pinning, threadread, trust, unsigned, unsignedfollow, workspace_project
 from .everpinned import NEVER, UNSURE
 from .ids import NATS_POST
 from .model import Post
@@ -595,7 +595,7 @@ async def _in_task(ask: _Ask, post: Post, home_id: str, holder: str) -> bool:
         return post.kind == TASK
     if _followed(post.root_id, ask.basis):
         return True
-    root = next((q for q in (await ask.client.thread(post.root_id)).posts if q.id == post.root_id), None)
+    root = next((q for q in (await threadread.read(ask.client, post.root_id)).posts if q.id == post.root_id), None)
     if root is None or not _is_home_task(root, home_id):
         return False
     if root.user_id == holder:
@@ -616,7 +616,7 @@ async def _judge(ask: _Ask, posts: Sequence[Post]) -> dict[str, tuple[str, str]]
     out: dict[str, tuple[str, str]] = {}
     mark = (rec.id, _by(ask.client, rec))
     for p in posts:
-        if _holders_post(p, holder, home_id, rec) and await _in_task(ask, p, home_id, holder):
+        if _holders_post(p, holder, home_id, rec) and await threadread.told(_in_task(ask, p, home_id, holder)):
             out[p.id] = mark
     return out
 

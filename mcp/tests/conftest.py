@@ -115,6 +115,18 @@ def _own_owner_forgotten(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_thread_kept(monkeypatch):
+    """The threads read (threadread._reads, kept for a minute) and the places for reads are process-wide: a test
+    starts with none kept and every place free."""
+    import asyncio
+
+    from choirbus import threadread
+
+    monkeypatch.setattr(threadread, "_reads", {})
+    monkeypatch.setattr(threadread, "_places", asyncio.Semaphore(threadread.MAX_READS))
+
+
+@pytest.fixture(autouse=True)
 def _forget_the_no_bot_decision():
     """A test that decides its session runs without a bot (`identity.settle`) must not make the
     next one bot-less: the decision is process-wide state."""
@@ -389,15 +401,19 @@ TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
 @pytest.fixture(autouse=True)
 def _signed_approvals_forgotten() -> Iterator[None]:
     """The signed approvals records and the bound home of one test never reach the next (RT-6.52 step 12)."""
-    from choirbus import approvallevel, foreignrecord, pattern
+    from choirbus import approvallevel, foreignrecord, pattern, reviewhost, roleholder
 
     approvallevel.reset()
     foreignrecord.reset()
     pattern.reset()  # the pattern records, the bound attestation and the start's wait (ADR-026 point 3)
+    roleholder.reset()  # the wishes, role records and the holder's tenure (RT-6.70)
+    reviewhost.reset()  # the reviewer's role held in memory (RT-6.70 step 6)
     yield
     approvallevel.reset()
     foreignrecord.reset()
     pattern.reset()
+    roleholder.reset()
+    reviewhost.reset()
 
 
 @pytest.fixture(autouse=True)

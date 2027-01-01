@@ -122,8 +122,8 @@ from urllib.parse import parse_qs, urlsplit
 from . import config
 from . import (
     a2a, asklapse, asks, attach, channel, consoleid, contextreset, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
-    rebind, release,
-    session_file, stall, startstage, stats, statuspost, tasks, turnend, unanswered, unread, usage,
+    rebind, release, rolewake,
+    session_file, stall, startstage, stats, statuspost, tasks, threadread, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
 from .ids import NATS_DM, NATS_POST, InvalidId, mm_name, post_id_arg
@@ -969,11 +969,14 @@ async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str,
     # A stall the server noticed waits in the inbox like a message (RT-6.19).
     waits = 1 if stall.waiting() else 0
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
-    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits + _home_waits()}
+    role_waits = 1 if rolewake.waiting() else 0  # a role or the owner's wish (RT-6.70 steps 4 and 6)
+    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits + role_waits + _home_waits()}
     if waits:
         result["stall"] = waits
     if ctx_waits:
         result["crown_ctx"] = ctx_waits
+    if role_waits:
+        result["role"] = role_waits
     if rows and query.get("detail") == "1":
         result["channels"] = await unread.detail(client, rows)
     return 200, result
@@ -1840,12 +1843,13 @@ def _wake_query(query: Mapping[str, str]) -> tuple[int, int | None]:
 
 
 async def worked_on(client: ChatPort, pid: str, root: str = "") -> bool:
-    """Whether an agent of this owner's has dealt with the post (tasks.answerers), by a fresh read
-    of its thread; False where it cannot be read: a post is handed over once too often rather than
+    """Whether an agent of this owner's has dealt with the post (tasks.answerers), by a read of its
+    thread, which may be one up to threadread.KEEP_SEC old (a newer post drops it, a reaction
+    does not); False where it cannot be read: a post is handed over once too often rather than
     lost. Owners are read only where the thread shows an answer to judge, and only for its
     authors: a read for nothing would change what is remembered of them (owners.mine)."""
     try:
-        by = tasks.answerers(pid, (await client.thread(root or pid)).posts)
+        by = tasks.answerers(pid, (await threadread.read(client, root or pid)).posts)
         if not by:
             return False
         agents = tasks.agents_of(by, await client.usernames(by))
@@ -1923,12 +1927,15 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     judged = await judge_waiting()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
-    if pending_now := await _wake_messages(client, judged, waits + ctx_waits):
+    role_waits = 1 if rolewake.waiting() else 0  # a role or the owner's wish (RT-6.70 steps 4 and 6)
+    if pending_now := await _wake_messages(client, judged, waits + ctx_waits + role_waits):
         return 200, pending_now
     if waits:
         return 200, turnend.wake_stall()
     if ctx_waits:
         return 200, turnend.wake_crown_ctx()
+    if role_waits:
+        return 200, turnend.wake_role()
     if back_waits():
         return 200, turnend.wake_back()
     _, fresh = await ask_reactions(client, query, body)

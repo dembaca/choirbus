@@ -1,9 +1,11 @@
 package directory
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -77,7 +79,7 @@ func (p Persons) Readable(ctx context.Context, sub string) ([]string, error) {
 // ReadableOf is Readable for who as the token presents them: a home its group claim gives is a
 // membership (ADR-043 point 5, RT-6.61).
 func (p Persons) ReadableOf(ctx context.Context, who Who) ([]string, error) {
-	return p.homesOf(ctx, who, func(c Channel) bool { return c.Public || slices.Contains(c.Members, who.Sub) })
+	return p.homesOf(ctx, who, who.reads)
 }
 
 // homesOf lists, sorted, the open homes that in says who belongs to, or that one of the token's
@@ -96,7 +98,7 @@ func (p Persons) homesOf(ctx context.Context, who Who, in func(Channel) bool) ([
 	}
 	var out []string
 	for _, c := range all {
-		if openHome(c) && (in(c) || via[c.Name] != nil) {
+		if belongs(c, in, via[c.Name] != nil) {
 			out = append(out, c.Name)
 		}
 	}
@@ -122,12 +124,12 @@ func (p Persons) Answerable(ctx context.Context, sub string) ([]string, error) {
 	return p.open(ctx, homes)
 }
 
-// TrustHomes lists, sorted, the homes where the identity `sub` may publish trust objects to
-// the agent's host (ADR-024, RT-6.52): the homes of the agents that are the person's own, by
-// the trust index (the owner's anchor the login service recorded itself, never the host's
-// trust list). Halted and retired channels are not among them, and a membership of a home
-// gives no right (inviting other persons is gone since 0.123.0). Only a coarse filter: the
-// host checks every object by its own pin. Fails closed like Answerable.
+// TrustHomes lists, sorted, the homes of the running agents that are the person's own (ADR-024,
+// RT-6.52), by the trust index (the owner's anchor the login service recorded itself, never the
+// host's trust list): the first part of the homes where the identity `sub` may publish trust
+// objects, and all of them until 0.133.x. Halted and retired channels are not among them. The
+// homes the person owns or belongs to are TrustHomesOf's, from 0.134.0. Only a coarse filter:
+// the host checks every object by its own pin. Fails closed like Answerable.
 func (p Persons) TrustHomes(ctx context.Context, sub string) ([]string, error) {
 	if err := checkKey(sub); err != nil {
 		return nil, err
@@ -159,13 +161,143 @@ func (p Persons) ownedHomes(ctx context.Context, anchor string) ([]string, error
 	return p.open(ctx, slices.Compact(homes))
 }
 
+// WishTarget is one agent a person may wish a steering role for (RT-6.70 step 2): one of the
+// person's own running agents, Agent, in Home, a home the person owns.
+type WishTarget struct {
+	Home  string
+	Agent string
+}
+
+// WishTargetsMax bounds a person's wish targets (RT-6.70 step 2): each takes two subjects of the
+// credential, so a login never fails because of the number of agents. The agents with the newest
+// credentials are kept; the others get no wish right until a newer one is cut instead.
+const WishTargetsMax = 256
+
+// WishTargets lists, sorted by home and agent, the person's own running agents whose attested home
+// is an open home the identity `sub` owns (the channel record's owner, as the owned homes of
+// /v1/homes; halted and retired homes are not among them): the agents the person's console login
+// may publish a role wish for (RT-6.70 step 2, ADR-026's amendment of 2026-12-30). An agent of
+// another person in the owned home is not in it, nor an own agent whose home is another person's.
+// At most WishTargetsMax, those with the newest credentials (the trust index's issue time); cut
+// counts the ones left out. Both from the directory and the trust index the login service writes
+// itself, never from a request. Without an anchor it is empty. Fails closed: a read that fails is
+// an error, no partial list.
+func (p Persons) WishTargets(ctx context.Context, sub string) (targets []WishTarget, cut int, err error) {
+	if err := checkKey(sub); err != nil {
+		return nil, 0, err
+	}
+	id, _, ok, err := p.Store.Identity(ctx, sub)
+	if err != nil || !ok || id.Anchor == "" {
+		return nil, 0, err
+	}
+	all, err := p.Store.ListChannels(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	owned := map[string]bool{}
+	for _, c := range all {
+		if c.Owner == sub && openHome(c) {
+			owned[c.Name] = true
+		}
+	}
+	if len(owned) == 0 {
+		return nil, 0, nil
+	}
+	now := time.Now()
+	if p.Now != nil {
+		now = p.Now()
+	}
+	agents, err := p.Store.AgentsOf(ctx, id.Anchor, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	targets, cut = newestWishTargets(agents, owned, WishTargetsMax)
+	slices.SortFunc(targets, func(a, b WishTarget) int {
+		return cmp.Or(strings.Compare(a.Home, b.Home), strings.Compare(a.Agent, b.Agent))
+	})
+	return targets, cut, nil
+}
+
+// newestWishTargets takes from agents, newest credential first as AgentsOf gives them, the targets
+// whose home is owned, each once, at most room; cut counts the distinct ones left out.
+func newestWishTargets(agents []AgentTrust, owned map[string]bool, room int) (out []WishTarget, cut int) {
+	seen := map[WishTarget]bool{}
+	for _, a := range agents {
+		t := WishTarget{Home: a.Home, Agent: a.Agent}
+		if !owned[a.Home] || seen[t] {
+			continue
+		}
+		seen[t] = true
+		if len(out) < room {
+			out = append(out, t)
+		} else {
+			cut++
+		}
+	}
+	return out, cut
+}
+
+// TrustHomesMax bounds the homes of a person's trust right (TrustHomesOf): each is one exact
+// publish subject in the person's credential, and the login service hands that credential to the
+// server in one message, so the server's `max_payload` (1 MiB unless set lower) bounds it. A
+// credential with 64 homes of the longest names, an answer and a remark subject for each as
+// well, is about 37 KB (a test in the callout measures it against a real server). Nothing asks
+// for a smaller number, so it is the sphere's (SphereHomesMax): the homes a person sees in the
+// console and the homes they can send to are bounded alike.
+const TrustHomesMax = SphereHomesMax
+
+// TrustHomesOf lists the homes where who may publish trust objects on their own subject
+// (the amendment of 2026-12-31 to ADR-024, RT-6.52 step 10a, from 0.134.0): first the homes of
+// their own running agents, exactly TrustHomes, whoever owns the home; then the open homes they
+// own or are a member of, a home the token's group claim gives included (ADR-043 point 5), also
+// with no agent of theirs there, so that a signed setting waits on the carrier for an agent that
+// starts later. Each part sorted, a home once. Open is homesOf's: neither halted nor retired; a
+// home offered for a handover stays its owner's and its members', while its groups give nobody
+// anything (GroupsOpen). At most TrustHomesMax, which bounds only the homes without an agent:
+// the homes of the agents are never cut, also when they alone are more (they had the right
+// before 0.134.0, without a bound, and each has an answer subject in the credential anyway),
+// and cut says that some of the others were left out, which get no right. Without an anchor in
+// the directory there is no right at all, as in TrustHomes. Read at every issue, so a member
+// who was removed has no right in the next credential. Fails closed: a read that fails is an
+// error, no partial list.
+func (p Persons) TrustHomesOf(ctx context.Context, who Who) (homes []string, cut bool, err error) {
+	if err := checkKey(who.Sub); err != nil {
+		return nil, false, err
+	}
+	id, _, ok, err := p.Store.Identity(ctx, who.Sub)
+	if err != nil || !ok || id.Anchor == "" {
+		return nil, false, err
+	}
+	homes, err = p.ownedHomes(ctx, id.Anchor)
+	if err != nil {
+		return nil, false, err
+	}
+	belongs, err := p.homesOf(ctx, who, func(c Channel) bool {
+		return c.Owner == who.Sub || slices.Contains(c.Members, who.Sub)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	agents := len(homes)
+	for _, h := range belongs {
+		if _, found := slices.BinarySearch(homes[:agents], h); !found {
+			homes = append(homes, h)
+		}
+	}
+	if bound := max(TrustHomesMax, agents); len(homes) > bound {
+		return homes[:bound], true, nil
+	}
+	return homes, false, nil
+}
+
 // SphereAgentsMax bounds the agents of a member's sphere (ADR-035 point 2): each takes two filters
 // of the member's presence consumer.
 const SphereAgentsMax = 256
 
-// SphereHomesMax bounds the homes of a member's sphere: each takes three filters of the presence
-// consumer and one each of the goals and askcards consumers, so a member's presence consumer holds
-// at most 1 + 2*256 + 3*64 filters.
+// SphereHomesMax bounds the homes of a member's sphere: each takes six filters of the presence
+// consumer (crown claims, memberships, ask records, ask hints, role wishes and the role record,
+// RT-6.70) and one each of the goals and askcards consumers, so a member's presence consumer holds
+// at most 1 + 2*256 + 6*64 filters.
 const SphereHomesMax = 64
 
 // Sphere is what a member's reader may read (ADR-035 point 2), read by the login service at each
@@ -209,7 +341,7 @@ func (p Persons) Sphere(ctx context.Context, sub string) (Sphere, error) {
 // answer right of its own.
 func (p Persons) SphereOf(ctx context.Context, who Who) (Sphere, error) {
 	sub := who.Sub
-	homes, err := p.homesOf(ctx, who, func(c Channel) bool { return c.Owner == sub || slices.Contains(c.Members, sub) })
+	homes, err := p.homesOf(ctx, who, who.inSphere)
 	if err != nil {
 		return Sphere{}, err
 	}
@@ -277,18 +409,25 @@ func takeAgents(recs []AgentTrust, seen map[string]bool, room int) ([]SphereAgen
 // open drops, from names the trust index gave, the channels that are halted
 // or retired (ADR-023 point 5, RT-6.50 step 8); a channel the directory has no
 // record of stays, as before the import. A read that fails is an error.
+//
+// "As before the import": the trust index names an agent's home as the agent's
+// host gave it, and a home from before the directory's import (RT-6.40) has no
+// record yet; it stays until it gets one. Each name kept for want of a record is
+// noted for a login's second read (WithNoRecord).
 func (p Persons) open(ctx context.Context, names []string) ([]string, error) {
 	var out []string
 	for _, name := range names {
 		if checkChannel(name) != nil {
-			out = append(out, name)
+			out = append(out, noteNoRecord(ctx, name))
 			continue
 		}
 		c, _, ok, err := p.Store.Channel(ctx, name)
 		if err != nil {
 			return nil, err
 		}
-		if !ok || (c.Halt == nil && c.Retired == nil) {
+		if !ok {
+			out = append(out, noteNoRecord(ctx, name))
+		} else if openHome(c) {
 			out = append(out, name)
 		}
 	}
@@ -324,4 +463,19 @@ func (p Persons) trust(ctx context.Context, sub string, read func(context.Contex
 // openHome: a well-formed channel that is neither halted nor retired.
 func openHome(c Channel) bool {
 	return checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil
+}
+
+// belongs is the rule of a person's lists of homes for one home: open, and who belongs to it by
+// in (Who.reads, Who.inSphere) or through one of its groups (viaGroup, ADR-043 point 5).
+func belongs(c Channel, in func(Channel) bool, viaGroup bool) bool {
+	return openHome(c) && (in(c) || viaGroup)
+}
+
+// reads: who reads the channel's goal records without a group, as a member or since it is public
+// (Readable).
+func (who Who) reads(c Channel) bool { return c.Public || slices.Contains(c.Members, who.Sub) }
+
+// inSphere: who owns the home or is a member (Sphere); a public home alone is not of the sphere.
+func (who Who) inSphere(c Channel) bool {
+	return c.Owner == who.Sub || slices.Contains(c.Members, who.Sub)
 }

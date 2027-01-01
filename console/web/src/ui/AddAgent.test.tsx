@@ -2,7 +2,7 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentCard, HomesAnswer, Operator } from "../api/types"
-import { AddAgent, TabBody, WaitingLine, cloudBlock, copyText, envLines, homeChoices, joinBlock, waitingFor, type Choice, type TabId } from "./AddAgent"
+import { AddAgent, TabBody, WaitingLine, cloudBlock, copyText, envLines, homeChoices, joinBlock, waitingFor, vibeClone, vibeSettings, type Choice, type TabId } from "./AddAgent"
 
 const NOOP = () => {}
 const JOIN = {
@@ -75,13 +75,13 @@ describe("the drawer", () => {
     expect(d).toContain('role="dialog"')
     expect(d).toContain('aria-label="Add an agent"')
     expect(d).toContain("Choose the home and your harness, then follow the steps.")
-    for (const t of ["Claude Code", "OpenCode", ">pi<", "Cursor, Codex, Vibe", "Cloud agent"]) expect(d).toContain(t)
+    for (const t of ["Claude Code", "OpenCode", ">pi<", ">Vibe<", "Cursor, Codex", "Cloud agent"]) expect(d).toContain(t)
     expect(d).toContain('role="tab" aria-selected="true"')
     expect(d).toContain('aria-label="Close"')
     expect(d).toContain("More on joining →")
   })
   it("names no host command and no variants (ADR-038 point 3)", () => {
-    const tabs = (["claude", "opencode", "pi", "mcp", "cloud"] as const).map((t) => html(<TabBody tab={t} me={me()} entry={JOIN} />))
+    const tabs = (["claude", "opencode", "pi", "vibe", "mcp", "cloud"] as const).map((t) => html(<TabBody tab={t} me={me()} entry={JOIN} />))
     for (const d of [drawer(), ...tabs]) {
       for (const gone of ["choirbus join", "choirbus-trust", "--fingerprint", "uvx", "<details", "Quick try"]) {
         expect(d).not.toContain(gone)
@@ -147,20 +147,46 @@ describe("the tabs", () => {
     expect(p).toContain(`Both lines are needed without pi&#x27;s UI (print or RPC mode, a cloud session): add ${LINE}.`)
     for (const d of [o, p]) expect(d).toContain("with the URL alone the session stays off the bus")
   })
-  it("Cursor, Codex and Vibe, and a cloud agent: both values and why", () => {
+  it("Cursor, Codex, and a cloud agent: both values and why", () => {
     for (const d of [body("mcp"), body("cloud")]) {
       expect(d).toContain("<code>CB_JOIN_URL=https://c.example/join?owner=ann\nCB_RESPONSIBLE_HUMAN=ann</code>")
       expect(d).toContain("Set both: here the login&#x27;s link and code reach you through the model")
       expect(d).toContain("without CB_RESPONSIBLE_HUMAN the session stays off the bus")
     }
   })
-  it("Cursor, Codex and Vibe: their pages, the block's env, and no slash command", () => {
+  it("Cursor and Codex: their pages, the block's env, and no slash command", () => {
     const m = body("mcp")
     expect(steps(m)).toBe(3)
-    for (const page of ["cursor", "codex", "vibe"]) expect(m).toContain(`/adapters/${page}.md"`)
+    for (const page of ["cursor", "codex"]) expect(m).toContain(`/adapters/${page}.md"`)
+    expect(m).not.toContain("/adapters/vibe.md")   // #1905: Vibe has its own tab
     expect(m).toContain("never in a file of the project")
     expect(m).not.toContain("type /choirbus")
     expect(m).not.toContain("export ")
+  })
+  it("Vibe: its own tab, four steps, the plugin instead of an MCP block (#1905)", () => {
+    const v = body("vibe")
+    expect(steps(v)).toBe(4)
+    expect(v).toContain("git clone --branch v0.116.0 https://github.com/dembaca/choirbus /ABS/PATH/choirbus-vibe")
+    expect(body("vibe", me({ release: null }))).toContain("git clone https://github.com/dembaca/choirbus /ABS/PATH/choirbus-vibe")
+    expect(v).toContain("export CB_AGENT_HOMES=&#x27;&lt;home&gt;&#x27;")
+    expect(v).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;")
+    expect(v).toContain("export CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;")
+    expect(v).toContain(`/adapters/vibe.md"`)
+    expect(v).toContain("scripts/vibe-plugin-install.sh --checkout &quot;$PWD&quot; --workspace /ABS/PATH/project")
+    expect(v).toContain("cd /ABS/PATH/project &amp;&amp; vibe")
+    expect(v).toContain("Trust folder")
+    expect(v).toContain("Start vibe in the project, choose Trust folder and send a first message. If a login waits, type /choirbus-join")
+    expect(v).not.toContain("CB_JOIN_URL=https")   // no MCP block: the settings are exports here
+  })
+  it("Vibe: the home from the picker, and every value quoted for the shell", () => {
+    const v = html(<TabBody tab="vibe" me={me()} entry={homes().join.alpha} home="alpha" />)
+    expect(v).toContain("export CB_AGENT_HOMES=&#x27;alpha&#x27;")
+    const e = { url: "https://c/join/a", record: null, commands: [] }
+    expect(vibeSettings(e, "o'b", "h'x")).toBe(
+      "export CB_AGENT_HOMES='h'\\''x'\nexport CB_JOIN_URL='https://c/join/a'\nexport CB_RESPONSIBLE_HUMAN='o'\\''b'")
+    expect(vibeSettings({ ...e, commands: ["export CB_JOIN_URL='u'", "export CB_AGENT_HOMES='mine'"] }, "o", "h"))
+      .toBe("export CB_JOIN_URL='u'\nexport CB_AGENT_HOMES='mine'")
+    expect(vibeClone(me({ release: "v1.2.3" }))).toContain("--branch v1.2.3")
   })
   it("keeps the owner's line where the URL names no owner", () => {
     const e = { url: "https://c/join/a", record: null, commands: [] }

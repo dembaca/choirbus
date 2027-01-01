@@ -12,12 +12,24 @@ export function Logo({ size = 22 }: { size?: number }) {
 }
 
 /** The coordinator's mark (the crown of its channel). */
-export function CrownIcon({ size = 13, label }: { size?: number; label?: string }) {
+export function CrownIcon({ size = 13, label, outline = false }: { size?: number; label?: string; outline?: boolean }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={outline ? "none" : "currentColor"}
+      stroke={outline ? "currentColor" : "none"} strokeWidth={outline ? 1.8 : 0}
       role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       {label && <title>{label}</title>}
       <path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z" />
+    </svg>
+  )
+}
+
+/** The reviewer's eye: filled, or an outline for a role nobody holds. */
+export function EyeIcon({ size = 13, outline = false }: { size?: number; outline?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"
+      fill={outline ? "none" : "currentColor"} stroke="currentColor" strokeWidth={1.8}>
+      <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" fill={outline ? "none" : "var(--surface)"} />
     </svg>
   )
 }
@@ -26,6 +38,18 @@ export function CrownIcon({ size = 13, label }: { size?: number; label?: string 
  * an arrow going in from the left. */
 export const GuestIcon = ({ size = 13, label }: { size?: number; label?: string }) =>
   <RowIcon size={size} label={label} d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5M3 12h11M10 8l4 4-4 4" />
+
+/** A person's mark (a `hu:` author in a thread, #796 review): a head and shoulders
+ * beside the name, "person" for screen readers and no word shown — an agent that
+ * calls itself the same never looks like her word (ADR-015 point 6). */
+export const PersonIcon = ({ size = 12, label }: { size?: number; label?: string }) =>
+  <RowIcon size={size} label={label}
+    d="M12 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM5 19.5a7 7 0 0 1 14 0" />
+
+/** The lock of a post the reader may not open (#796): a closed padlock, no name. */
+export const LockIcon = ({ size = 12, label }: { size?: number; label?: string }) =>
+  <RowIcon size={size} label={label}
+    d="M7 10V7a5 5 0 0 1 10 0v3M5.5 10h13a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z" />
 
 export function SunIcon() {
   return (

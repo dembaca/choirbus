@@ -1,17 +1,21 @@
 # The login service
 
-The login service: agents log in with
+The login service gives an agent its identity on the bus: agents log in with
 Keycloak's device flow, and this service issues them short-lived NATS
-credentials (ADR-014, `docs/arc42/09-architecture-decisions.md`).
+credentials (ADR-014, `docs/arc42/09-architecture-decisions.md`). Go, because
+the NATS Go client brings the auth callout and user JWTs ready-made (the
+owner's decision, 2026-11-22).
 
 It reads its configuration from the environment, answers a health probe and,
 with `CB_AUTH_NATS_URL` set, answers the NATS server's auth callout: it checks
 the Keycloak token a host presents, issues the agent a user JWT for 15 minutes
-and names it. Not in it yet: the path over a pod's service-account token
-(TokenReview), and the durable consumers the agents read from.
-
-Go was chosen for the service: the NATS Go client brings auth callout and user
-JWTs ready-made (the owner's decision, 2026-11-22).
+and names it. What the service is and what the others are:
+[section 5.1](../../docs/arc42/05-building-block-view.md#51-whitebox-overall-system);
+the login and the consumers it makes:
+[RT-6.34](../../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
+[RT-6.35](../../docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers);
+the rights it hands out:
+[section 8.3](../../docs/arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
 Setting it up with NATS, Keycloak and the bridge (Mattermost is the bridge's), in order:
 [the setup guide](../../docs/operator-guide.md).
@@ -20,20 +24,32 @@ Setting it up with NATS, Keycloak and the bridge (Mattermost is the bridge's), i
 
 ```
 services/auth/
-  cmd/authd/          the program: configuration, start, wait for a signal, stop cleanly
-  internal/config/    configuration from the environment, validated
+  cmd/authd/          the program: configuration, start, wait for a signal, stop cleanly; `authd dir` too
+  internal/config/    configuration from the environment, validated (`internal/envname` reads the CB_ names)
   internal/httpserver/ the HTTP server and its health endpoint
+  internal/metrics/   the metrics page on a listener of its own (section 8.4)
   internal/token/     the check of the Keycloak access token
-  internal/callout/   the auth callout: request, nkey proof, channels, permissions, brake
-  internal/mattermost/ the chat lookups: the account behind a name, channel membership
   internal/app/       the callout's settings and wiring
+  internal/callout/   the auth callout: request, nkey proof, channels, permissions, brake
+  internal/consumers/ the streams and the agents' and people's consumers (RT-6.35)
+  internal/directory/ the channel directory on NATS (RT-6.39)
+  internal/admin/     the directory's HTTP API (RT-6.40)
+  internal/dircli/    the command line for it, `authd dir`
+  internal/homes/     which homes there are and what state they are in, for the bridge (RT-6.50)
+  internal/homegroups/ a home's Keycloak groups, beside the directory (RT-6.61)
+  internal/realm/     the bus's read right on Keycloak's users (RT-6.40)
+  internal/passkeys/  the rule of a person's key list (RT-6.55)
+  internal/theft/     the watch against a stolen token (RT-6.34)
+  internal/notices/   the theft notices of the operator console (RT-6.34)
+  internal/signedobj/ ADR-024's signed objects, read strictly
+  internal/kvlist/    listing a key-value bucket's keys
   internal/testrealm/ a Keycloak stand-in for tests (JWKS over httptest, real tokens)
   Dockerfile          static binary on a minimal image, base image pinned by digest
+  nats-server.example.conf  the server's side of the callout, placeholders instead of keys
 ```
 
 The module is separate from the rest of the repository: `go build ./...` here
-touches nothing outside `services/auth/`, and the plugin, hooks and MCP server
-are Python, TypeScript and shell.
+touches nothing outside `services/auth/`.
 
 ## Configuration
 
@@ -41,18 +57,13 @@ Read from the environment only. Nothing secret belongs in the repository, and
 no default carries a credential. Unknown variables are ignored, so one
 environment can serve several services.
 
-**Names (0.106.0).** Every name carries the `CB_` prefix
-([docs/env-names.md](../../docs/env-names.md)). The old names without it
-(`AUTH_…`, `AUTHD_…`, `MM_STATS_CHANNEL`, and `AUTH_MATTERMOST_URL`,
-`AUTH_MATTERMOST_TEAM`, `AUTH_MATTERMOST_TOKEN_FILE` for the three
-`CB_AUTH_MM_…` names) are no longer read since 0.106.0. An old name set
-without its new name refuses the start (authd: exits non-zero) and names
-both, `AUTH_BRAKE_FILE is no longer read since 0.106.0; set CB_AUTH_BRAKE_FILE
-instead`, never a value; ignored, it would drop a protection without a word.
-Both names set to different values refuse the start too; equal values pass,
-with a warning that the old name can go. Empty counts as set; a value that is
-exactly an unexpanded `${NAME}` placeholder refuses the start, naming the
-variable (no manifest fills it in here).
+**Names.** Every name carries the `CB_` prefix. A *former* name (`AUTH_…`,
+`AUTHD_…`, `MM_STATS_CHANNEL`) is refused, never ignored, since ignoring one
+would drop a protection without a word; so are a disagreement between an old and
+a new name, an unexpanded `${NAME}` placeholder, and a setting removed since
+(`CB_AUTH_MM_…`, `CB_AUTH_NAME_BINDING`, `CB_AUTH_HOMES_PLANB`). Any other name
+is unknown and ignored (above). Who refuses, and with which message:
+[docs/env-names.md](../../docs/env-names.md).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -71,54 +82,38 @@ and the tenant's, the two users of this service, `auth_callout`, TLS and
 JetStream, with placeholders instead of keys. A test starts a server from it.
 
 Over `tls://` the service connects with the TLS handshake first, before the
-server's INFO, as the agents' hosts do. The server therefore needs
-`handshake_first: true` in its `tls` block; without it neither the service nor
-a host gets in. To move a server whose older clients still connect in the
-classic order, set a duration instead (`handshake_first: "300ms"`): the server
-waits that long for a TLS handshake, then lets a classic client in. Set it
-to `true` once every client speaks TLS first. A loopback `nats://` stays
-plain. `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` are `tls://` throughout or not at
-all: a list that mixes `tls://` with another scheme is refused at the start,
-since it would reach a `handshake_first` server in the classic order.
-
-**Agents over the WebSocket listener** (#658, RT-6.36). An agent's credential
-allows a plain NATS connection and the server's WebSocket listener
-(`AllowedConnectionTypes = STANDARD, WEBSOCKET`, `service.go`), so a host in a
-cloud sandbox reaches the bus with `wss://` through the HTTPS gateway in front of
-that listener. The rights are the same on both: the sender suite
-(`internal/callout/native_sender_test.go`) runs every test once per listener. A
-person's credential (the console's server) allows the standard listener only, and
-so does the service's own connection: `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` refuse
-`ws://` and `wss://` at the start, since the service runs beside NATS and its
-TLS-first rule has no meaning inside a WebSocket handshake. Behind a gateway,
-NATS hands the callout the gateway's address as the client's (the TCP peer;
-`X-Forwarded-For` goes only into NATS's own connection name), so the theft guard
-sees every WebSocket login from that one network (RISK-26, the setup guide's
-chapter 2).
+server's INFO, as the agents' hosts do: the server needs `handshake_first` in
+its `tls` block. For a server whose older clients still connect in the classic
+order, give it a duration instead of `true` (`handshake_first: "300ms"`): it
+waits that long for a TLS handshake, then lets a classic client in; set it to
+`true` once every client speaks TLS first. A `tls://` list that mixes in another
+scheme is refused at the start. A loopback `nats://` stays plain, and `CB_AUTH_NATS_URL` and
+`CB_AUTH_JS_URL` refuse `ws://` and `wss://`: the service runs beside NATS, and
+its own connection stays on the standard listener, as a person's credential
+does (RT-6.36).
 
 **The limit per source** (#652, `internal/callout/limit.go`). NATS turns every
 connect into a callout request, so once NATS faces the internet a flood of bad
-connects could fill the callout's slots (`MaxPending`) and keep real agents
-out (RISK-11). Each request first takes a token from its source's bucket: the
-client's address as NATS hands it (`client_info.host`), an IPv4 address alone,
-an IPv6 address by its /64. A source over its limit is refused with "too many
-logins from this address, try again later" before the host's signature, the
-token, the chat or the directory is touched; a refusal costs the request's
-decryption and its server signature only. A refused login takes 9 tokens more,
-unless the service caused the refusal itself (its own deadline, the chat not
-answering), so a source that only fails gets about one try per 10 s once its
-burst is spent, while an honest team is not held after an outage (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`: 1/s, 30 by default; a
-host with a few dozen sessions renews each every 15 minutes, far below). At
+connects could fill the callout's slots and keep real agents out (RISK-11).
+Each request first takes a token from its source's bucket, keyed by the
+client's address as NATS hands it (`client_info.host`): an IPv4 address alone,
+an IPv6 address by its /64. A source over its limit is refused before the host's
+signature, the token or the directory is touched; a refusal costs the
+request's decryption and its server signature only. A refused login takes 9
+tokens more, unless the service caused the refusal itself (its own deadline, the
+directory not answering), so a source that only fails gets about one try per 10 s
+once its burst is spent, while an honest team is not held after an outage. At
 most 10,000 buckets are kept; when that is reached the tenth with the most
 tokens go, the full ones first, so a source in debt is the last to go and a
 spray of new addresses never resets a flooder. A refusal is logged at info once
-per source and minute, with the number refused since, else at debug. Behind
-an HTTPS gateway every WebSocket login has the gateway's address, so all
-cloud agents share one bucket: name the gateway in `CB_AUTH_CALLOUT_GATEWAYS`,
-which gives it 20 times the rate and burst and a bucket that is never evicted,
-and let the gateway limit per source itself, since only it sees the clients'
-addresses (RISK-26). The limit holds per process, like the theft guard: a
-restart forgets it.
+per source and minute, with the number refused since, else at debug. Behind an
+HTTPS gateway every WebSocket login has the gateway's address: name the gateway
+in `CB_AUTH_CALLOUT_GATEWAYS`, which gives it 20 times the rate and burst and a
+bucket that is never evicted, and let the gateway limit per source itself, since
+only it sees the clients' addresses (RISK-26). The limit holds per process, like
+the theft guard: a restart forgets it. Rate, burst and gateways:
+`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`, `CB_AUTH_CALLOUT_GATEWAYS`
+below.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -133,25 +128,25 @@ restart forgets it.
 | `CB_AUTH_BRIDGE_NKEY` | unset | the central bridge's public user nkey (#318, RT-6.39 step 7): a connection with that key, its signature over the server's nonce and no token gets the bridge's credential, for an hour, with the rights of each home the directory binds to Mattermost and keeps open (`callout/bridge.go`). The bridge then needs no static user in the NATS configuration; the bridge connects again when its homes change. Only the bridge's default buckets and inbox prefix are covered |
 | `CB_AUTH_LOBBY` | unset | the lobby's channel name; granted only to its members, like any channel. Unset, the service warns once at its start (`CB_AUTH_LOBBY is unset: …`): no session then gets a lobby over NATS (#428) |
 | `CB_AUTH_SUBJECT_PREFIX`, `CB_AUTH_PRESENCE_PREFIX`, `CB_AUTH_STATS_PREFIX`, `CB_AUTH_GOALS_PREFIX`, `CB_AUTH_ASKCARDS_PREFIX`, `CB_AUTH_TRUST_PREFIX`, `CB_AUTH_PROMPTS_PREFIX`, `CB_AUTH_NAME_PREFIX` | `bus`, `presence`, `stats`, `goals`, `askcards`, `trust`, `prompt`, empty | subject prefix of channels and direct messages, of presence and crown claims, of the agents' `STATS` lines (stream `STATS`, RT-6.43; all of them must differ, and none may be `deliver` or `_INBOX`), of the homes' goal records (stream `GOALS`, RT-6.46), of the full ask cards (stream `ASKCARDS`, #667), of a person's signed trust objects (stream `TRUST`, ADR-024, RT-6.52 step 10a) and of the bridge's permission prompt records for the console (memory stream `PROMPTS`, RT-6.43 step 15), the start of agent names (none by default, #274: the bridge's `CB_BRIDGE_MM_BOT_PREFIX` makes the Mattermost bot's name; if set, a letter or digit first, and the MCP server's `name_prefix` must be the same) |
-| `CB_AUTH_JS_SEED_FILE`, `CB_AUTH_JS_URL` | —, `CB_AUTH_NATS_URL` | file with the user nkey seed of the service's own user in the tenant account, the only one with JetStream API rights, and its server; required with `CB_AUTH_NATS_URL`: the service makes the streams and every agent's consumers (RT-6.35) and does not start without them. That user needs only (`TestTheDocumentedMinimalRightsSuffice`): publish `$JS.API.STREAM.CREATE.<S>`, `$JS.API.STREAM.INFO.<S>`, `$JS.API.CONSUMER.*.<S>` and `$JS.API.CONSUMER.*.<S>.>` for `<S>` = `BUS`, `PRESENCE`; `$JS.FC.PRESENCE.*.*` and `$JS.FC.*.*.PRESENCE.*.*` (the bye watcher's ordered consumer answers flow control there; without it the server logs a `Publish Violation` every few seconds and the watcher stalls; the second is the form a server with the feature flag `js_ack_fc_v2` uses, `$JS.FC.<domain>.<account hash>.<stream>.…`, off in nats-server 2.15 and granted ahead of a server default that has not arrived yet); `$JS.API.STREAM.CREATE.STATS` and `$JS.API.STREAM.INFO.STATS` for the `STATS` lines (RT-6.43), and `$JS.API.CONSUMER.*.STATS` and `$JS.API.CONSUMER.*.STATS.>` for the operators' consumers on them, and `<presence>.person.*.v1` for each console login's own record (RT-6.43); for the channel directory (RT-6.39), which also holds the trust index an operator's consumers are filtered by (RT-6.43), `$JS.API.INFO`, `$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY`, `$JS.API.STREAM.INFO.KV_BUS_DIRECTORY`, `$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>`, `$KV.BUS_DIRECTORY.>`, and for its key listings `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY`, `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and `$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*` (the first, without name and filter, is the subject nats.go remakes the listing's ordered consumer on when the reset falls into a reconnect, #767) and, for that ordered consumer's flow control, `$JS.FC.KV_BUS_DIRECTORY.*.*` and `$JS.FC.*.*.KV_BUS_DIRECTORY.*.*` (with another `CB_AUTH_DIRECTORY_BUCKET`, its name in place of `BUS_DIRECTORY`); for the attestations (RT-6.41) `$JS.API.STREAM.MSG.GET.PRESENCE` and `<presence>.attest.*.v1`; for the identity and anchor records of people (RT-6.42) `<presence>.identity.*.v1` and `<presence>.anchor.*.v1`, and from 0.125.0 for the key list record of a person (RT-6.55) `<presence>_keys.*.v1`, on a stream of its own, `KEYS`, whose five rights `$JS.API.STREAM.CREATE.KEYS`, `$JS.API.STREAM.INFO.KEYS`, `$JS.API.CONSUMER.*.KEYS`, `$JS.API.CONSUMER.*.KEYS.>` and `$JS.API.STREAM.MSG.GET.KEYS` are the trust objects' kind (without them the service starts with the carrier off, no record is written and the stream is tried again until a reload grants them); for the homes' goal records (RT-6.46) `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`, `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (without them the service starts with the goal records off, one throttled line, and makes the stream once a reload grants them); for the full ask cards (#667) `$JS.API.STREAM.CREATE.ASKCARDS`, `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>` (each console login's consumer on them; without them the service starts with the ask cards off, as the goal records); for the trust objects' carrier (ADR-024) `$JS.API.STREAM.CREATE.TRUST`, `$JS.API.STREAM.INFO.TRUST`, `$JS.API.CONSUMER.*.TRUST` and `$JS.API.CONSUMER.*.TRUST.>` (each agent's trust consumer; without them the service starts with the carrier off); for the bridge's own buckets `$JS.API.STREAM.CREATE.<B>` and `$JS.API.STREAM.INFO.<B>` for `<B>` = `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` (0.120.0: the service makes the bridge's two buckets, 256 and 64 MiB, and its consumer `bridge_presence` at its start when they are missing, once, whether or not a bridge runs; without these four it starts all the same, logs one line naming them and the operator makes both buckets and the consumer by hand, the setup guide's appendix on installing without the chart, the bridge, and rights granted later take effect at the next start); for the permission prompts the console shows (RT-6.43 step 15) `$JS.API.STREAM.CREATE.PROMPTS`, `$JS.API.STREAM.INFO.PROMPTS`, `$JS.API.CONSUMER.*.PROMPTS` and `$JS.API.CONSUMER.*.PROMPTS.>` (a memory stream; without them the prompts stay off and no login is refused); for the STATS history (RT-6.45) `$JS.API.STREAM.UPDATE.STATS` (the in-place update of an existing stream's limits) and `<stats>.import.*` (the import's lines on `<stats>.import.<bot>`), granted before an upgrade starts the service, or the start stops with an error that names the update right; for the theft notices the console shows until their owner confirms them (RT-6.34) `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`, `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`, `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>` (its bucket and each console login's consumer on it) and `$JS.FC.KV_BUS_NOTICES.*.*` and `$JS.FC.*.*.KV_BUS_NOTICES.*.*` (the flow control of the listing that keeps an owner under the cap), granted before an upgrade starts the service; without them, or without an answer from JetStream, the service starts with the console's theft notices off, logs `theft notices for the console are off: <reason>; trying again` at most every five minutes, tries again in the background, at the latest every minute, and takes the bucket once they are granted, without a restart; meanwhile the agents' notices on PRESENCE go on, the skipped writes are counted, and a person logs in without the notices consumer, which their next login makes (RT-6.35 step 6); an existing bucket with unsafe settings found at the first try still stops the start, while one found only by a later try (JetStream gave the first no answer within five seconds) keeps the console's theft notices off, is never opened and is logged as an error, at once and then at most every five minutes; subscribe `_INBOX.>` and `notice.confirm.*.*` (the owners' "Seen", which the service takes and answers none; a subscription the server refuses keeps the console's theft notices off as a missing bucket right does, since no "Seen" would be taken). The service opens a third connection, `authd-notices`, as this user for those confirmations, beside `authd` (the callout's user) and `authd-js` (this user): a NATS server that limits connections per user or account must allow one more; no new right is needed. For a closed home and the bridge's homes (RT-6.50 steps 8 and 12, #318): publish `<presence>.homestate.*.v1` (an agent's home state record), `<presence>.home.*.v1` (each channel's home record) and `_INBOX_bridge.>` (the answers to the bridge's requests, in the bridge's own inbox prefix, `CB_BRIDGE_INBOX`), and subscribe `bridge.members.mattermost.*` and `bridge.chatid.mattermost.*` (the bridge's two requests, which only the bridge's user may publish), on a fourth connection, `authd-homes`; without them the logins go on, and the server logs the refused publishes and subscriptions |
-| `CB_AUTH_REQUEST_TIMEOUT` | `1.5s` | bound of one request (token check, chat lookups, answer), at most 1.8 s, or the service does not start (#1006): nats-server sends a client its first PING 2 s after its CONNECT, also during the login, and a Go client reads it before its PONG as a failed connect ("expected 'PONG', got 'PING'"); keep it below the server's callout timeout, and the server's `ping_interval` at 2 s or above |
+| `CB_AUTH_JS_SEED_FILE`, `CB_AUTH_JS_URL` | —, `CB_AUTH_NATS_URL` | file with the user nkey seed of the service's own user in the tenant account, the only one with JetStream API rights, and its server; required with `CB_AUTH_NATS_URL`: the service makes the streams and every agent's consumers (RT-6.35) and does not start without them. That user needs only (`TestTheDocumentedMinimalRightsSuffice`): publish `$JS.API.STREAM.CREATE.<S>`, `$JS.API.STREAM.INFO.<S>`, `$JS.API.CONSUMER.*.<S>` and `$JS.API.CONSUMER.*.<S>.>` for `<S>` = `BUS`, `PRESENCE`; `$JS.FC.PRESENCE.*.*` and `$JS.FC.*.*.PRESENCE.*.*` (the bye watcher's ordered consumer answers flow control there; without it the server logs a `Publish Violation` every few seconds and the watcher stalls; the second is the form a server with the feature flag `js_ack_fc_v2` uses, `$JS.FC.<domain>.<account hash>.<stream>.…`, off in nats-server 2.15 and granted ahead of a server default that has not arrived yet); `$JS.API.STREAM.CREATE.STATS` and `$JS.API.STREAM.INFO.STATS` for the `STATS` lines (RT-6.43), and `$JS.API.CONSUMER.*.STATS` and `$JS.API.CONSUMER.*.STATS.>` for the operators' consumers on them, and `<presence>.person.*.v1` for each console login's own record (RT-6.43); for the channel directory (RT-6.39), which also holds the trust index an operator's consumers are filtered by (RT-6.43), `$JS.API.INFO`, `$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY`, `$JS.API.STREAM.INFO.KV_BUS_DIRECTORY`, `$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>`, `$KV.BUS_DIRECTORY.>`, and for its key listings `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY`, `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and `$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*` (the first, without name and filter, is the subject nats.go remakes the listing's ordered consumer on when the reset falls into a reconnect, #767) and, for that ordered consumer's flow control, `$JS.FC.KV_BUS_DIRECTORY.*.*` and `$JS.FC.*.*.KV_BUS_DIRECTORY.*.*` (with another `CB_AUTH_DIRECTORY_BUCKET`, its name in place of `BUS_DIRECTORY`); for the attestations (RT-6.41) `$JS.API.STREAM.MSG.GET.PRESENCE` and `<presence>.attest.*.v1`; for the identity and anchor records of people (RT-6.42) `<presence>.identity.*.v1` and `<presence>.anchor.*.v1`, and for the key list record of a person (RT-6.55) `<presence>_keys.*.v1`, on a stream of its own, `KEYS`, whose five rights `$JS.API.STREAM.CREATE.KEYS`, `$JS.API.STREAM.INFO.KEYS`, `$JS.API.CONSUMER.*.KEYS`, `$JS.API.CONSUMER.*.KEYS.>` and `$JS.API.STREAM.MSG.GET.KEYS` are the trust objects' kind (without them the service starts with the carrier off, no record is written and the stream is tried again until a reload grants them); for the homes' goal records (RT-6.46) `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`, `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (without them the service starts with the goal records off, one throttled line, and makes the stream once a reload grants them); for the full ask cards (#667) `$JS.API.STREAM.CREATE.ASKCARDS`, `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>` (each console login's consumer on them; without them the service starts with the ask cards off, as the goal records); for the trust objects' carrier (ADR-024) `$JS.API.STREAM.CREATE.TRUST`, `$JS.API.STREAM.INFO.TRUST`, `$JS.API.CONSUMER.*.TRUST` and `$JS.API.CONSUMER.*.TRUST.>` (each agent's trust consumer; without them the service starts with the carrier off); for the bridge's own buckets `$JS.API.STREAM.CREATE.<B>` and `$JS.API.STREAM.INFO.<B>` for `<B>` = `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` (the service makes the bridge's two buckets, 256 and 64 MiB, and its consumer `bridge_presence` at its start when they are missing, once, whether or not a bridge runs; without these four it starts all the same, logs one line naming them and the operator makes both buckets and the consumer by hand, the setup guide's appendix on installing without the chart, the bridge, and rights granted later take effect at the next start); for the permission prompts the console shows (RT-6.43 step 15) `$JS.API.STREAM.CREATE.PROMPTS`, `$JS.API.STREAM.INFO.PROMPTS`, `$JS.API.CONSUMER.*.PROMPTS` and `$JS.API.CONSUMER.*.PROMPTS.>` (a memory stream; without them the prompts stay off and no login is refused); for the STATS history (RT-6.45) `$JS.API.STREAM.UPDATE.STATS` (the in-place update of an existing stream's limits) and `<stats>.import.*` (the import's lines on `<stats>.import.<bot>`), granted before an upgrade starts the service, or the start stops with an error that names the update right; for the theft notices the console shows until their owner confirms them (RT-6.34) `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`, `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`, `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>` (its bucket and each console login's consumer on it) and `$JS.FC.KV_BUS_NOTICES.*.*` and `$JS.FC.*.*.KV_BUS_NOTICES.*.*` (the flow control of the listing that keeps an owner under the cap), granted before an upgrade starts the service; without them, or without an answer from JetStream, the service starts with the console's theft notices off, logs `theft notices for the console are off: <reason>; trying again` at most every five minutes, tries again in the background, at the latest every minute, and takes the bucket once they are granted, without a restart; meanwhile the agents' notices on PRESENCE go on, the skipped writes are counted, and a person logs in without the notices consumer, which their next login makes (RT-6.35 step 6); an existing bucket with unsafe settings found at the first try still stops the start, while one found only by a later try (JetStream gave the first no answer within five seconds) keeps the console's theft notices off, is never opened and is logged as an error, at once and then at most every five minutes; subscribe `_INBOX.>` and `notice.confirm.*.*` (the owners' "Seen", which the service takes and answers none; a subscription the server refuses keeps the console's theft notices off as a missing bucket right does, since no "Seen" would be taken). The service opens a third connection, `authd-notices`, as this user for those confirmations, beside `authd` (the callout's user) and `authd-js` (this user): a NATS server that limits connections per user or account must allow one more; no new right is needed. For a closed home and the bridge's homes (RT-6.50 steps 8 and 12, #318): publish `<presence>.homestate.*.v1` (an agent's home state record), `<presence>.home.*.v1` (each channel's home record) and `_INBOX_bridge.>` (the answers to the bridge's requests, in the bridge's own inbox prefix, `CB_BRIDGE_INBOX`), and subscribe `bridge.members.mattermost.*` and `bridge.chatid.mattermost.*` (the bridge's two requests, which only the bridge's user may publish), on a fourth connection, `authd-homes`; without them the logins go on, and the server logs the refused publishes and subscriptions |
+| `CB_AUTH_REQUEST_TIMEOUT` | `1.5s` | bound of one request (the token check, the directory, the answer), at most 1.8 s, or the service does not start (#1006): nats-server sends a client its first PING 2 s after its CONNECT, also during the login, and a Go client reads it before its PONG as a failed connect ("expected 'PONG', got 'PING'"); keep it below the server's callout timeout, and the server's `ping_interval` at 2 s or above |
 | `CB_AUTH_CALLOUT_RATE` | `1` | the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), 0 to 1000; `0` turns the limit off, logged as a warning at the start (see "The limit per source") |
 | `CB_AUTH_CALLOUT_BURST` | `30` | the most requests a source may make at once, 1 to 10000 |
-| `CB_AUTH_CALLOUT_GATEWAYS` | — | IP addresses and CIDR prefixes, comma-separated, that carry many clients: the HTTPS gateway in front of the NATS WebSocket listener, a load balancer that source-NATs, a known NAT. Each gets 20 times the rate and burst, keyed by its own address, so list a gateway by its address: a listed IPv6 /64 would give each of its addresses such a bucket. A wrong entry refuses the start |
+| `CB_AUTH_CALLOUT_GATEWAYS` | — | IP addresses and CIDR prefixes, comma-separated, that carry many clients: the HTTPS gateway in front of the NATS WebSocket listener, a load balancer that source-NATs, a known NAT. Each gets 20 times the rate and burst, keyed by its own address, so list a gateway by its address: a listed IPv6 /64 would give each of its addresses such a bucket. A wrong entry refuses the start. Behind a gateway, NATS hands the callout the gateway's address as the client's (the TCP peer; `X-Forwarded-For` goes only into NATS's own connection name), so the theft guard sees every WebSocket login from that one network (RISK-26, the setup guide's chapter 2). |
 | `CB_AUTH_CALLOUT_SAME_NETWORKS` | — | Groups of IP addresses and CIDR prefixes, `;` between groups and `,` within one (`10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48`): each group counts as one network for the watch against a stolen token, for an installation reached from several networks that are one place (a LAN behind a hairpin NAT and its public address; a VPN, a LAN and public addresses). At most 16 groups of 16 entries, nothing wider than IPv4 /8 or IPv6 /32, no two groups overlapping, no group overlapping a gateway prefix (and never the range the service sees gateway or proxy clients under); anything else refuses the start. The limit per source does not read it ([RT-6.34](../../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), ADR-033 point 7, amended 2026-12-19). |
 | `CB_AUTH_BRAKE_FILE` | unset | the emergency brake (below) |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | — | the realm and the bus's client |
 | `CB_AUTH_KEYCLOAK_AUDIENCE`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_APPROVER_CLAIM`, `CB_AUTH_TOKEN_LEEWAY` | client id, unset, `groups`, `30s` | see the token check |
-| `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | unset | from 0.125.0 (RT-6.55 step 4) the relying party id and the web origin of the console's passkeys, both or neither (a mismatch or a value a browser would not make refuses the start); a person's first key is made for exactly this pair; unset: `PUT /v1/me/keys` answers 503 |
-| `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP`, `CB_AUTH_PERSON_PREFIX`, `CB_AUTH_PERSON_MAX_LOGINS` | unset, —, `person-`, `8` | the operator console's path (RT-6.43): the console's own Keycloak client (unset: no person's credential is issued; it must differ from the bus's client and audience), the group a token must list at every issue (required with the client; matched as `CB_AUTH_MEMBER_GROUP` is: a top-level group with or without its leading `/`, so `ops`, `/ops` or a client role mapped from an LDAP group, a subgroup only by its full path; `/` alone, a trailing `/` or white space refuses the start. Where the `groups` claim carries short names (the group mapper's full path off, or client roles mapped from LDAP groups), any group or role of that name counts, a subgroup's too, however the setting is written: for the operators' group that means reading the whole bus, so keep its name unique in the realm, or turn the mapper's full path on, where a subgroup matches only by its full path, RISK-49), and the start of a person's name (letters, digits, `-` and `_`, ending in `-`; it and `CB_AUTH_NAME_PREFIX` may not start each other), and how many logins one person holds consumers for at once (1 to 64). A console login whose Mattermost account is proven writes its account record too (RT-6.42 step 3): only a token that carries the group claim says whether its person is an approver and may lower the flag (an agent's login, or a console client with the group mapper); a console token without the claim keeps the flag of the same person's stored record and renews the binding's 30 days at every console login. So give the console's client the group mapper, writing the approvers' group as `CB_AUTH_APPROVER_GROUP` names it (a top-level group matches with or without its leading `/`, so the console's full path `/X` and a short `X` are the same group; a subgroup's path `/parent/X` matches only itself, which holds only for a client whose group mapper writes full paths: with full path off, Keycloak writes a subgroup as its bare name `X`, so any group named `X` counts; any other form lowers the flag at every console login, which fails closed). To remove an approver at once: deactivate their Mattermost account, or take their anchor off the trusted humans |
-| `CB_AUTH_LDAP_ID_CLAIM` | `ldap_id` | the token claim with the LDAP entry's id (a protocol mapper of the user attribute `LDAP_ID`): a Mattermost account that logs in over LDAP with that `auth_data` is proven to be the identity's (see the token check). `LDAP_ID` must be written by the LDAP federation alone: unmanaged attributes off or admin-only, no self-registration, no local accounts that could carry it, else a user could bind another person's Mattermost account to their own anchor |
-| `CB_AUTH_DIRECTORY_BUCKET` | `BUS_DIRECTORY` | the channel directory's key-value bucket in the tenant account (ADR-016, RT-6.39): letters, digits, `-` and `_`. Until the one-time import from Mattermost has written `meta.imported`, membership still comes from Mattermost and every identity's anchor is its name of today, so agents keep their names |
+| `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | unset | (RT-6.55 step 4) the relying party id and the web origin of the console's passkeys, both or neither (a mismatch or a value a browser would not make refuses the start); a person's first key is made for exactly this pair; unset: `PUT /v1/me/keys` answers 503 |
+| `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP`, `CB_AUTH_PERSON_PREFIX`, `CB_AUTH_PERSON_MAX_LOGINS` | unset, —, `person-`, `8` | the operator console's path (RT-6.43): the console's own Keycloak client (unset: no person's credential is issued; it must differ from the bus's client and audience), the group a token must list at every issue (required with the client; matched as `CB_AUTH_MEMBER_GROUP` is: a top-level group with or without its leading `/`, so `ops`, `/ops` or a client role mapped from an LDAP group, a subgroup only by its full path; `/` alone, a trailing `/` or white space refuses the start. Where the `groups` claim carries short names (the group mapper's full path off, or client roles mapped from LDAP groups), any group or role of that name counts, a subgroup's too, however the setting is written: for the operators' group that means reading the whole bus, so keep its name unique in the realm, or turn the mapper's full path on, where a subgroup matches only by its full path, RISK-49), and the start of a person's name (letters, digits, `-` and `_`, ending in `-`; it and `CB_AUTH_NAME_PREFIX` may not start each other), and how many logins one person holds consumers for at once (1 to 64). A console login writes the identity and anchor records too, as an agent's login does (RT-6.42 step 3, `callout/identity.go`): only a token that carries the group claim says whether its person is an approver and may lower the flag (an agent's login, or a console client with the group mapper); a console token without the claim keeps the flag of the same person's stored record. So give the console's client the group mapper, writing the approvers' group as `CB_AUTH_APPROVER_GROUP` names it (a top-level group matches with or without its leading `/`, so the console's full path `/X` and a short `X` are the same group; a subgroup's path `/parent/X` matches only itself, which holds only for a client whose group mapper writes full paths: with full path off, Keycloak writes a subgroup as its bare name `X`, so any group named `X` counts; any other form lowers the flag at every console login, which fails closed). To remove an approver at once: deactivate their Mattermost account, or take their anchor off the trusted humans |
+| `CB_AUTH_LDAP_ID_CLAIM` | `ldap_id` | the token claim with the LDAP entry's id (a protocol mapper of the user attribute `LDAP_ID`): a Mattermost account that logs in over LDAP with that `auth_data` is proven to be the identity's ([RT-6.42 step 3](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). `LDAP_ID` must be written by the LDAP federation alone: unmanaged attributes off or admin-only, no self-registration, no local accounts that could carry it, else a user could bind another person's Mattermost account to their own anchor |
+| `CB_AUTH_DIRECTORY_BUCKET` | `BUS_DIRECTORY` | the channel directory's key-value bucket in the tenant account (ADR-016, RT-6.39): letters, digits, `-` and `_`. Until the one-time import from Mattermost has written `meta.imported`, every identity's anchor is its name of today, so agents keep their names; from then on the directory says who is a member (RT-6.39) |
 | `CB_AUTH_ADMIN_LISTEN_ADDR` | — | where the directory's admin API listens (RT-6.40), `host:port`; empty: no admin API. Requires `CB_AUTH_DIRECTORY_ADMIN_GROUP`; without a certificate a loopback IP literal only (`127.0.0.1`, `::1`; `localhost` is not taken) |
 | `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | — | the admin API's certificate and key, together |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | — | the Keycloak group (as the group mapper writes it, with or without the leading `/`) whose members administer the directory; nothing in the directory makes anyone an admin |
-| `CB_AUTH_MEMBER_GROUP` | — | **required** (ADR-032 point 3, 0.118.0): the Keycloak group (as the group mapper writes it, with or without the leading `/`) whose members may use the bus; unset, the start refuses. The agents' callout refuses a token without it (`login: not a member of the bus's group`), and so does the admin API's person rule (a console token), the person's credential too |
+| `CB_AUTH_MEMBER_GROUP` | — | **required** (ADR-032 point 3): the Keycloak group (as the group mapper writes it, with or without the leading `/`) whose members may use the bus; unset, the start refuses. The agents' callout refuses a token without it (`login: not a member of the bus's group`), and so does the admin API's person rule (a console token), the person's credential too |
 | `CB_AUTH_HOME_GROUPS_FILE`, `CB_AUTH_HOME_GROUP_PARENT` | unset | the Keycloak groups a home's owner may name ([RT-6.61](../../docs/arc42/06-runtime-view.md#661-a-homes-keycloak-groups)): a file of full paths, one per line, and one parent whose subgroups are all allowed. Both unset: no home names a group. A bad line refuses the start naming its number; so does a group that is or holds one of the bus's own role groups. With groups allowed and no `CB_AUTH_REALM_CLIENT_ID`, the start warns: the groups grant, but the bridge adds no group people |
-| `CB_AUTH_DIRECTORY_IMPORTED` | `false` | set `true` once the one-time import has run: from then on a missing bucket is never made anew and a bucket without the import's mark refuses every login, instead of falling back to Mattermost (RT-6.39) |
+| `CB_AUTH_DIRECTORY_IMPORTED` | `false` | set `true` once the one-time import has run: from then on a missing bucket is never made anew and a bucket without the import's mark refuses every login, instead of the bucket being made anew (RT-6.39; `directory.Open`) |
 An invalid value stops the program at start with a message naming the variable.
 A service that starts with half its configuration is worse than one that refuses.
 A taken port is a start failure too, but exit code 1 rather than the
@@ -160,31 +155,16 @@ configuration's 2: the configuration was fine.
 ## Keys: making the static NATS keys
 
 The server's static users and the account key are made once, by hand, before
-the first start. Everything else — a person's and an agent's nkey — is made by
-the login service at runtime; nobody handles those.
+the first start. Which keys are static, and the rule that a seed goes straight
+into the secret store and is never printed: [the operator
+guide](../../docs/operator-guide.md#make-the-keys-and-secrets). Everything else
+— a person's and an agent's nkey — is made by the login service at runtime;
+nobody handles those. The service reads a seed file at start, never a variable
+that holds one.
 
 **Tool.** `nsc` from the `nats-io/nats-tools` Homebrew tap
 (`brew install nats-io/nats-tools/nsc`), or `nk` from `go install
 github.com/nats-io/nkeys/nk@latest`.
-
-**Which keys are static:**
-
-- the login service's four: its callout user (`CB_AUTH_NATS_SEED_FILE`), the
-  account key that signs the user JWTs and the answers (`CB_AUTH_ISSUER_SEED_FILE`),
-  the curve key of the handshake (`CB_AUTH_XKEY_SEED_FILE`) and its JetStream
-  user (`CB_AUTH_JS_SEED_FILE`);
-- the central bridge's user (`CB_BRIDGE_NATS_SEED_FILE`, `<BRIDGE_USER_PUBLIC_NKEY>`
-  in the example server configuration) and the console's `console-metrics` user
-  (`CB_CONSOLE_METRICS_NKEY_SEED_FILE`, `<CONSOLE_METRICS_PUBLIC_NKEY>`);
-- an operator's user, if the lab gives NATS itself one for administration — it
-  is the lab's, not this repository's.
-
-**The rule: the seed goes straight into the secret store and is never printed.**
-`nsc generate nkey` prints the seed first and the public key second; write only
-the first line to the file and copy only the second into the server
-configuration and the other users' records. A seed that reached a terminal, a
-chat line, a log or a commit is burned: generate a new one. The service reads
-the seed file at start, never a variable that holds it.
 
 ```bash
 # macOS: any directory only you can read, e.g. ~/.config/choirbus/secrets.
@@ -222,9 +202,8 @@ rm "$SEED_DIR"/{callout-user,issuer,xkey}.seed
 | `GET` or `HEAD /metrics`, on the listener of `CB_AUTH_METRICS_LISTEN_ADDR` only | `200`, Prometheus's text format 0.0.4, no token; the metrics and their labels are in [section 8.4](../../docs/arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components). Any other path there `404`, any other method `405` |
 
 `/healthz` is a liveness probe: it says the process is up and serving, not that
-a dependency is reachable. When the service learns to reach Keycloak, a separate
-readiness probe will say that; mixing the two makes a dependency outage look
-like a dead process.
+a dependency is reachable; mixing the two makes a dependency outage look like a
+dead process.
 
 Anything else, and any method other than `GET` and `HEAD`, gets `404` or `405`.
 
@@ -265,206 +244,79 @@ needed. It runs as `nonroot` (uid 65532).
 `token.Verifier` checks the Keycloak access token an agent presents (ADR-014,
 point 6). The auth callout calls it with the request's deadline.
 
-- **Signature and lifetime** against the realm's JWKS (`github.com/golang-jwt/jwt/v5`,
-  keys from `github.com/MicahParks/keyfunc/v3`). Only the configured asymmetric
-  methods pass (default RS256), also when the JWKS names no `alg`, so
-  `alg: none` and an HS256 token keyed with the public key fail. The token must
-  name a key id (`kid`) of a signing key: a key with `use: enc` or without
-  `use` is never taken. `iss` must be the realm
-  exactly; `exp` is required; `exp`, `nbf` and `iat` allow a clock skew of 30 s
-  by default, 60 s at most. A token over 16 KiB is refused unparsed.
+What is checked and what follows from it — the person from
+`preferred_username` bound to `sub` (`email` is never read), the approvers'
+group, the identity record: [section
+5.1](../../docs/arc42/05-building-block-view.md#51-whitebox-overall-system) and
+[RT-6.42 step
+3](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats). The two
+mappers the check needs in Keycloak (an audience mapper for `aud`, a group
+mapper for the claim): [the deployment
+view](../../docs/arc42/07-deployment-view.md#software-to-infrastructure-mapping).
+The audience mapper is not optional: Keycloak puts only `account` into `aud`
+by default, and a token whose `aud` lacks the bus's client is refused as one
+for another client.
+What only this section says:
+
+- **Signature and lifetime** against the realm's JWKS
+  (`github.com/golang-jwt/jwt/v5`, keys from `github.com/MicahParks/keyfunc/v3`).
+  Only the configured asymmetric methods pass (default RS256), also when the
+  JWKS names no `alg`, so `alg: none` and an HS256 token keyed with the public
+  key fail. The token must name a key id (`kid`) of a signing key: a key with
+  `use: enc` or without `use` is never taken. `iss` must be the realm exactly;
+  `exp` is required; `exp`, `nbf` and `iat` allow a clock skew of 30 s by
+  default, 60 s at most. A token over 16 KiB is refused unparsed.
 - **The bus's client:** `aud` (a string or a list) must contain the configured
   audience (default: the client id) and `azp` must be the client; `typ` must be
   `Bearer`, so no ID or refresh token passes.
-- **The owner** is `preferred_username`, bound to `sub`; `email` is never read.
-  Since 0.118.0 (ADR-032 point 3) the chat is not asked: the token the realm
-  vouches for is the identity, and the directory decides membership. The token's
-  LDAP id claim (`CB_AUTH_LDAP_ID_CLAIM`, default `ldap_id`, a single string) goes
-  into `Identity.LDAPID`. The identity record the login publishes (`<presence>.identity.<anchor>.v1`,
-  RT-6.42 step 3) carries `sub`, anchor, `ldap_id` and the approver flag; the bridge proves a
-  Mattermost account against it and keeps the binding itself.
-- **Approvers:** membership in the configured group of the configured claim
-  (default `groups`) sets `Identity.Approver`. It never refuses a start; the
-  session's trusted list selects within it.
 - **Keys:** the JWKS is fetched hourly, and when a token names an unknown key,
   at most once a minute. A token with an unknown key in between is refused at
   once when the next fetch is more than 10 s away, and otherwise waits for it;
-  the caller bounds `Verify` with a deadline of its own. Each fetch has 10 s, follows no redirect and reads at most 1 MiB. A
-  realm that is down at the start is fetched again on the first token. Failed
-  fetches go to `Config.KeyFetchError` for the caller to log.
-- Errors are one reason each (`ErrAudience`, `ErrExpired`, `ErrIdentity`, …),
-  without the token or a key id from it. The package
-  does not log.
-
-**Prerequisites in Keycloak**, on the bus's public client: an *audience mapper*
-that adds the client to `aud` (Keycloak puts only `account` there by default),
-and a *group mapper* that writes the user's groups into the configured claim.
-
-**Open points and known risks**
-
-- **Revocation:** the check holds up to the token's `exp` and learns of no
-  revocation before it. The user JWT issued from it lives 15 minutes (below).
-- **A name is the realm's word** (ADR-032 point 3): the login service no longer
-  compares it with a Mattermost account. The account index (name beside `sub`) follows
-  the token's `preferred_username` at every login, and a name now carried by another
-  `sub` moves only by the index's rules (RT-6.40 step 7). That holds only as far as the
-  realm's names can be trusted: no self-registration and no change of usernames in the
-  realm, no identity brokering or federation that takes names from outside, and realm
-  admins trusted as far as the chat's owners. Offboarding is Keycloak's and the
-  directory's (disable the identity, or remove it from the homes): a person deactivated
-  in Mattermost is no longer refused by the bus.
-- **Name:** 25 characters of lower-case base32, no prefix (#274; 125 bits of
-  SHA-256 over owner and host nkey; and, when the hello carries a `session`
-  part, over owner, key and that part). Never 26 characters, a Mattermost id's
-  length (RT-6.36 step 8). The host never chooses it; it stays the same for every
-  reconnect of one host process, and finding another owner's agent's name
-  would take 2^125 tries. A name that is a reserved subject token (`ch`, `dm`,
-  `crown`, `member`, `attest`, `bot`, `bridge`, `person`, … and the configured
-  prefixes: `reservedNames` in `internal/callout/names.go`) or starts with the
-  person prefix is never issued: the login is refused.
-  **The hello's `session`** (optional, #163): 26 lower-case base32 characters
-  (`^[a-z2-7]{26}$`), the session's own part. With one shared host key
-  (`CB_LOGIN_NKEY=host`) the host sends it so two sessions of one owner are two
-  names; without it the name is the owner and the key alone. A value that does
-  not fit refuses the login; it is self-stated and proves nothing.
-  The service keeps no state: name, owner and key follow from the request.
-  A store for the name binding on first login will be the first state.
-- **Tags:** `owner:<owner>`, `host-nkey:<nkey>`, and `approver` for a member
-  of the approvers' group.
-- **Permissions,** deny by default, the one model of ADR-014 point 16
-  (`internal/callout/perms.go` names every subject in one table, to be aligned
-  with the protocol description once it is pinned). Publish only with its own
-  name as the last token: in its channels (`bus.ch.<channel>.<agent>`), to
-  other agents' direct subjects (`bus.dm.<recipient>.<agent>`), its presence
-  (`presence.<owner>.<agent>`, the owner from the token with `.` as `~`, `-` when
-  it is no lower-case username: pinned like the name, RT-6.37) and its crown
-  claims only in its home, the hello's `home` (`presence.crown.<home>.<agent>`:
-  a claim in a guest channel is refused, RT-6.38) and its memberships
-  (`presence.member.<channel>.<agent>`, apart from the crown: four tokens, so an
-  owner named `crown` or `member` still gives a three-token presence); for
-  the operator console (RT-6.43) its one ask record, only in its home
-  (`presence.ask.<home>.<agent>`: one subject per agent, never one per ask,
-  so it cannot fill the presence stream), the full card of each of its open
-  asks, only in its home (`askcards.<home>.<agent>.<ask seq>`, #667: one
-  subject per ask, on a stream of its own, so a flood evicts only cards, never
-  a presence), and its `STATS` line (`stats.<agent>`).
-  Subscribe only to its own deliver subjects (`deliver.<agent>.>`), where the
-  push consumers the login service makes deliver; the agent subscribes to each
-  by its literal name. **No JetStream API, no key-value subject, no `$SYS`,
-  no `_INBOX`:** NATS checks a publish's subject, never its reply subject, so
-  any service an agent may call can be made to answer onto another agent's
-  subject, under that agent's name, into a channel it has no right to, and
-  into the stream. The streams must be created with `no_ack`, every `allow_*`
-  switch off, `deny_delete`, `deny_purge` and a size limit (`max_bytes`); presence and crowns are a stream
-  of their own, one message per subject, not a key-value bucket; the `STATS`
-  lines too (stream `STATS` on `stats.>`: 365 days, 1 GiB, 8 KiB per message,
-  at most 500 per subject, the oldest discarded; a stream that keeps more per
-  subject or longer, takes other than 8 KiB per message or is not on file is
-  refused at the start). The goal records are a stream of their own too
-  (`GOALS` on `<goals>.>`, RT-6.46: 90 days, 1 GiB, 32 KiB per message, at most
-  1000 per home, the oldest discarded; no agent publishes there, the bridge
-  writes one record per home and an agent reads its home's through a consumer
-  of its own). Without its four rights the service starts all the same with the
-  goal records off (`the goal records are off: …`, again at most every 5
-  minutes) and makes the stream once a reload grants them; a goals consumer that
-  cannot be made fails no login, its line throttled alike; an existing `GOALS`
-  with unsafe settings found at the first try stops the start, one found by a
-  later try keeps the goal records off and is logged as an error. A credential
-  may read `deliver.<agent>.goals` only when its login made or checked the goals
-  consumer for its home; otherwise the subject is denied, since a consumer the
-  service could not remove or update may carry another home's record (RT-6.46
-  steps 1 and 4). A console login gets its own goals consumer the same way
-  (`<name>_<login>_goals`, 90 days, the person's memberships and the public
-  channels, RT-6.43 step 3): its credential reads `deliver.person.<login>.goals`
-  only when that login made or checked it, a consumer of that name that is
-  another person's refuses the login, and one left with no channel is deleted.
-  The ask cards are a stream of their own (`ASKCARDS` on `<askcards>.>`, #667:
-  24 hours, 64 MiB, 20 KiB per message, one card per subject, the oldest
-  discarded; a stream that keeps more per subject or longer, takes other than
-  20 KiB per message or is not on file is refused). An agent publishes the card
-  of each open ask on `askcards.<home>.<agent>.<ask seq>` and reads none; a
-  console login reads the cards of the channels it sees through its own
-  consumer (`<name>_<login>_askcards`, filtered to `<askcards>.<channel>.*.*`
-  for the same channels whose ask records its presence consumer reads, RT-6.43
-  step 3), and its credential reads `deliver.person.<login>.askcards` only when
-  that login made or checked it. Its four rights, its start, its lines
-  (`the ask cards are off: …`) and its failures are the goal records'.
-
-  The trust objects' carrier is a stream of its own (`TRUST` on `<trust>.>`,
-  ADR-024, RT-6.52: 90 days, 256 MiB, 8 KiB per message, 32 messages per subject, the
-  oldest discarded; a stream that keeps more per subject or longer is refused). A
-  console login publishes on `<trust>.<home>.<own anchor>` in the homes of its own
-  agents (the trust index's owner; no halted or retired home, and since 0.123.0
-  nowhere for a home it is only a member of: `<trust>.in.<home>.<own anchor>` left
-  with the invitation of other persons), only from the fresh login of the answer right (RT-6.43 step 2), and
-  only while the stream is there. The stream's total is the one bound of a sender's flood (RT-6.52 step 10a: watch it, `nats stream info TRUST`). No agent and not the bridge publishes there; an
-  agent reads its home's subject (`<trust>.<home>.*`) through its own consumer
-  (`<agent>_trust`, from the start of the stream), and from 0.134.0 a console login reads
-  its own person's records alone (`<name>_<login>_trust`, filtered to `<trust>.*.<own anchor>`,
-  RT-6.52 step 10a), on `deliver.person.<login>.trust`. Its four rights, its start, its
-  lines (`the trust objects are off: …`) and its failures are the ask cards'.
-  The STATS history (RT-6.45): an existing `STATS`
-  made with other limits gets the age, the cap per subject and a smaller
-  size changed in place at the start, up or down (a larger size is kept;
-  a stream with an age up to 365 days and a cap up to 500 passes the check,
-  so a shorter one can be brought down), and the service warns
-  `stats stream over 80 % full` once per crossing (and
-  `consumers: stream limits lowered, older lines dropped` as a warning when
-  an update lowers the age or the cap), checked every hour. An
-  agent's right is its own two-token `stats.<name>`; the login service
-  publishes on no `stats` subject (the import of the stats channel, which
-  did on `stats.import.<bot>`, is gone with 0.118.0).
-  `CB_AUTH_SUBJECT_PREFIX`, `CB_AUTH_PRESENCE_PREFIX`, `CB_AUTH_STATS_PREFIX`, `CB_AUTH_GOALS_PREFIX`, `CB_AUTH_ASKCARDS_PREFIX`, `CB_AUTH_TRUST_PREFIX` and `CB_AUTH_PROMPTS_PREFIX` set the seven prefixes.
-  **The proof** is `internal/callout/native_sender_test.go`: an embedded
-  nats-server (the version in `go.mod`, 2.15.3) with this callout, attacked
-  on every subject and header, with controls that show the forgery succeeds
-  once acknowledgements, schedules or rollups are allowed. An update of the
-  NATS server is allowed only after this suite is green on it.
+  the caller bounds `Verify` with a deadline of its own. Each fetch has 10 s,
+  follows no redirect and reads at most 1 MiB. A realm that is down at the start
+  is fetched again on the first token. Failed fetches go to
+  `Config.KeyFetchError` for the caller to log.
+- **Errors** are one reason each (`ErrAudience`, `ErrExpired`, `ErrIdentity`, …),
+  without the token or a key id from it. The package does not log.
+- **Tags** on the credential: `owner:<owner>`, `host-nkey:<nkey>`, and
+  `approver` for a member of the approvers' group.
+- **What it keeps:** the anchor per identity and the account index in the
+  directory ([RT-6.39](../../docs/arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)),
+  the theft guard's networks and the limit per source in the process
+  (`internal/theft`, `internal/callout/limit.go`); the name itself is still
+  computed from the request, not stored.
 - **Limits:** 64 subscriptions, 1 MiB per message, plain NATS connections and
-  the WebSocket listener (#658), no leafnode or MQTT.
+  the WebSocket listener (#658), no leafnode or MQTT; no JetStream API, no
+  key-value subject, no `$SYS`, no `_INBOX` (the reasons: ADR-014 point 16, the
+  rights themselves: [section
+  8.3](../../docs/arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+- **The proof** is `internal/callout/native_sender_test.go`: an embedded
+  nats-server (the version in `go.mod`) with this callout, attacked on every
+  subject and header, with controls that show the forgery succeeds once
+  acknowledgements, schedules or rollups are allowed. An update of the NATS
+  server (2.15.3 today) is allowed only after this suite is green on it.
+- **Why 15 minutes from the check, not up to the token's `exp`** (decided,
+  ADR-014 point 7): every issue checks the Keycloak token and the person again,
+  and nothing issued can be used without the host's nkey seed.
 
-**Why 15 minutes from the check, not up to the token's `exp`** (decided,
-ADR-014 point 7): every issue checks the Keycloak token and the person again,
-and nothing issued can be used without the host's nkey seed. A Keycloak
-session that ends therefore takes effect within 15 minutes at the latest.
-
-**Emergency brake.** `CB_AUTH_BRAKE_FILE` names a file with one key per line,
-or `*` for everyone; `#` starts a comment. It holds a person by their Keycloak
-identity (#336, RT-6.39 step 4), which a rename in Keycloak does not change:
-
-- `sub:<sub>` holds the Keycloak identity with that `sub` (Keycloak's admin
-  console shows it as the user's ID; every `issued` and `refused` log line
-  names it), compared as it is.
-- Any other line holds the identity whose **anchor** it is, compared in lower
-  case. An identity's anchor is fixed at its first login: its username then
-  when that was free, else its `sub` in lower case, with a suffix `.1` to
-  `.8` when another identity already held that value. Before the directory's
-  import every anchor is the username, so a file of usernames keeps its
-  meaning. A person renamed later keeps the anchor of their old name, and a
-  new person who takes a name another identity held gets a different anchor:
-  hold the anchor (or the `sub`), never the name the person shows today.
-  An agent's `issued` log line names the `anchor` where it differs from the
-  username (`owner`); otherwise the username is the anchor.
-- Until 0.112.0 a line also held whoever logged in with that username that day,
-  the brake's old key, so nobody it held before 0.111.0 escaped while the keys
-  switched; such a hold was logged as `held by the username alone` with the
-  `sub:` line to write instead. Since 0.113.0 a line holds by the `sub` or the
-  anchor alone: a username line that is no anchor holds nobody. A new identity
-  is held once its first anchor (its username, when free) is written.
-
-The brake holds the person's agents and, from 0.111.0, their console logins
-(RT-6.43 step 1). **During the switch to 0.111.0**, write the anchor line too, not
-`sub:` alone: a consumer made before 0.111.0 carries no `sub` until its agent's
-next login, which a held agent never has, so the sweep finds it only by its
-owner, the anchor line; an agent already connected keeps reading until its
-credential runs out otherwise (at most 15 minutes). A line that is neither key is logged once when the file is
-read, with its line number (`line_no`), and holds nobody. It is read again
-when it changes, without a restart, and takes effect at the next issue, so
-within 15 minutes; the sweep removes the consumers every 10 s, by the anchor
-and the `sub` they carry (RT-6.35 step 5). Replace it atomically (write a new
-file, rename it over the old one). A configured brake file that cannot be read
-stops everyone. Ending a connection at once needs a disconnect through the
-server's system account; that is an open point, not this service's job.
+**The brake holds the admin API too** (RT-6.39 step 4), on every route, at
+the next request: a person a `sub:` or anchor line holds gets 403 `stopped by
+the emergency brake`, administrators included. An identity the directory
+does not know yet is compared by its username, the anchor its first login
+would write, so a line of that name holds it before any login; one the
+directory knows by its own anchor alone. A line `*` holds everyone the same
+way except a bus client token of an administrator (`authd dir`, and their
+agents' hosts too, never a console token), which keeps the routes that clean
+up during a bus-wide stop (`cleanupRoutes` in `internal/admin`: halt a home,
+remove a chat account or a claim, and the directory reads that find them);
+nothing that adds, lifts a halt, retires, changes members, hands a home on or
+reads a post; a key line of theirs holds them all the same, so add one for an
+administrator whose host is in doubt. A configured brake file that cannot be
+read answers 503 `the emergency brake cannot be read` to everyone who gets that
+far. The brake comes before the login rule, so a console person it holds is
+never enrolled. The API reads the caller's anchor only when the brake has a
+line; a directory that cannot be asked answers 503. Each hold is logged
+(`emergency brake`, `event` `held`, `by`, `sub`, `anchor`, the route).
 
 **Audit.** One JSON log line per issue and per refusal (`event` `issued` or
 `refused`) with the server id, the client's address, the connection's user
@@ -472,84 +324,60 @@ nkey, and once known the host nkey, owner, token `sub` and `jti`, agent name,
 granted channels and the reason; one line per refused channel; one line per
 request that is not answered. Never a token, a seed or a password.
 
-**The NATS server's side.** Accounts for the callout service (with its nkey
-user) and for each tenant; `authorization.auth_callout` with `issuer` (the
-account key's public key), `account` (the callout's account), `auth_users`
-(the service's nkey; at least one nkey user also makes the server send the
-nonce a host signs) and `xkey` (so requests and answers are encrypted). The
-bus's streams must be created with `no_ack`: a stream that acknowledges a post
-sends its ack to the post's reply subject, which the agent chose, with the
-stream's own rights (a test shows it). Only
-the users in `auth_users` bypass the callout. Rotating the issuer key means
-changing the server's `issuer` and the service's seed file together; the
-server knows one issuer at a time.
+**The NATS server's side** is
+[`nats-server.example.conf`](nats-server.example.conf): accounts for the callout
+service (with its nkey user) and for each tenant, and `authorization.auth_callout`
+with `issuer` (the account key's public key), `account` (the callout's account),
+`auth_users` (the service's nkey; at least one nkey user also makes the server
+send the nonce a host signs) and `xkey` (so requests and answers are encrypted).
+Only the users in `auth_users` bypass the callout. Rotating the issuer key means
+changing the server's `issuer` and the service's seed file together; the server
+knows one issuer at a time.
+
+**Emergency brake.** `CB_AUTH_BRAKE_FILE` names a file with one key per line,
+or `*` for everyone; `#` starts a comment. A line is a Keycloak identity by its
+anchor or `sub:<sub>` — the anchor fixed at the identity's first login (its
+username when that was free, else its `sub` in lower case, with a suffix `.1` to
+`.8` when another identity already held that value), so a rename in Keycloak
+does not change it: hold the anchor or the `sub`, never the name the person
+shows today ([RT-6.39 step
+4](../../docs/arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)).
+A `sub:` line holds the Keycloak identity with that `sub` (the admin console
+shows it as the user's ID; every `issued` and `refused` log line names it),
+compared as it is; any other line holds the identity whose anchor it is,
+compared in lower case.
+An agent's `issued` log line names the `anchor` where it differs from the
+username (`owner`); otherwise the username is the anchor
+(`callout/service.go`).
+A line that is neither key is logged once when the file is read, with its line
+number (`line_no`), and holds nobody. The file is read again when it changes,
+without a restart, and takes effect at the next issue, so within 15 minutes; the
+sweep removes the person's consumers every 10 s, an agent's and a console
+login's, by the anchor and the `sub` they carry ([RT-6.35 step
+5](../../docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
+Replace it atomically (write a new file, rename it over the old one). A
+configured brake file that cannot be read stops everyone. Ending a connection at
+once needs a disconnect through the server's system account; that is an open
+point, not this service's job (RISK-28).
 
 **Open points and known risks of the callout**
 
-- **A stolen access token:** the host's nkey proves only that the connecting
-  process holds some key, not that it is the host that made the device
-  approval. Whoever steals an access token (300 s in the lab) can connect
-  with a nkey of their own and gets an agent for up to 15 minutes. Before that
-  model the token never left the host process (ADR-014, point 9), so stealing it meant
-  breaking into that process. That changed with the one operating model
-  for the host login (the owner's decision 10, #154, the NATS decision's
-  amendment of 2026-11-26), built (unreleased): under corral the
-  MCP server keeps the refresh token and the nkey seed in the sandbox's
-  home, where an agent can read them. The refresh token is the owner's
-  offline token, so with a nkey of the thief's own it yields new agents of
-  that owner until it is revoked or idles out (RISK-26 and RISK-27 in
-  docs/arc42 Section 11). Binding the token to the nkey (a claim the host
-  adds at the device approval, or DPoP) would close it; that needs Keycloak's
-  side and is not built.
-- **Tenants:** one service instance issues into one account (`CB_AUTH_ACCOUNT`).
-  Accounts share no subjects; the test checks that another account's post does
-  not reach an agent. Rights inside a JetStream stream shared by tenants are
-  not built: each tenant has its own account and stream.
-- **Consumers** (built, RT-6.35): agents get no JetStream rights; the login service makes
-  and removes their push consumers (at login, on leaving a channel, at sign-off
-  and on the emergency brake; history from a sequence the hello names), and at
-  every issue of a credential to remove those of channels no longer in it: the
-  subscribe right `deliver.<agent>.>` does not depend on the channels. Crown
-  claims reach an agent only for its own channels, and the crown goes to the
-  earliest claim among agents with a fresh presence. `since` in the hello
-  (`{"since": {"<channel>": <sequence>}}` beside `token`, `home`, `guests`,
-  the last sequence the agent has seen) asks for history from the next one. The
-  design is in ADR-014 point 16; it is built with the NATS adapter.
-- **Message ids and a side channel:** a `Nats-Msg-Id` is checked across the
-  whole stream within its 100 ms duplicate window, so an agent that guesses
-  another's id suppresses that message: honest clients send none. With
-  expectation headers an agent learns whether and when a channel it cannot
-  read had posts, not what; only a stream per channel closes that.
-- **`auth_data` for admins:** whether Mattermost returns `auth_data` to a
-  system admin's token at all depends on its privacy settings; the lab checks
-  it. Without it an OpenID account's `sub` cannot be compared, and the check
-  refuses the login.
-- **A smaller Mattermost right than a system admin's** needs a license
-  with custom permission schemes. The lab checked it (2026-11-23): its Entry
-  license refuses the system role "User Manager" ("Custom Permission Schemes
-  not supported by current license"), and a bot without that role gets
-  `auth_service` back empty. The service itself also accepts only a token
-  with the role `system_admin` (`internal/mattermost/client.go`): any other
-  leaves `auth_service` unknown and refuses every login. A smaller role thus
-  needs a license with custom permission schemes and a code change; whether
-  "User Manager" then sees `auth_service` and `auth_data` is unverified.
-- **Who sent a post, as the receiver sees it:** the subject's last token
-  names the sender, and only the sender can publish there: agents talk to no
-  service, and the streams do not acknowledge (ADR-014 point 16). A receiver
-  takes the sender from the subject alone, never from a header or the body.
-  How a receiver learns the
-  sender's owner (ADR-001's foreign agents) is an open design question for
-  the protocol layer.
-- **A restart is a new agent with a bot:** the name follows from the host's
-  nkey, which a session with a bot makes anew at each start (`CB_LOGIN_NKEY`
-  defaults to `ephemeral` there), so a restarted session gets a new name and,
-  once consumers exist, a new durable consumer. A session without a bot keeps
-  its key on disk by default (`host`, #412) and the session's own part of the
-  name, so a restart keeps its name (RT-6.34 steps 1 and 7).
-- **Memberships are asked all at once,** one lookup per channel in parallel,
-  for at most 17 channels (home and 16 guests), within the request's
-  deadline.
-- **Immediate disconnect:** see the emergency brake.
+- **A stolen access token.** The host's nkey proves only that the connecting process holds some key, not that it is the host that made the device approval. Whoever steals an access token (300 s in the lab) can connect with a nkey of their own and gets an agent for up to 15 minutes (ADR-014 point 7); the watch against a copied one: [RT-6.34](../../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), RISK-26 and RISK-27 in [section 11](../../docs/arc42/11-risks-and-technical-debt.md). Binding the token to the nkey (a claim the host adds at the device approval, or DPoP) would close it; that needs Keycloak's side and is not built.
+- **A name is the realm's word** (ADR-032 point 3): the login service no longer
+  compares it with a Mattermost account. The account index (name beside `sub`)
+  follows the token's `preferred_username` at every login, and a name now
+  carried by another `sub` moves only by the index's rules (`AccountIndex`,
+  [RT-6.40 step
+  7](../../docs/arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
+  That holds only as far as the realm's names can be trusted: no
+  self-registration and no change of usernames in the realm, no identity
+  brokering or federation that takes names from outside, and realm admins
+  trusted as far as the chat's owners. Offboarding is Keycloak's and the
+  directory's (disable the identity, or remove it from the homes): a person
+  deactivated in Mattermost is no longer refused by the bus.
+- **One tenant per account:** one service instance issues into one account
+  (`CB_AUTH_ACCOUNT`), and rights inside a stream shared by tenants are not
+  built (ADR-014 point 4).
 
 ## The directory from the command line (`authd dir`)
 
@@ -597,9 +425,9 @@ the server (health answer, method and path handling, clean shutdown) and the
 token check: real JWTs signed with keys made in the test, a JWKS served by
 `httptest`, and every refusal (wrong `aud` or `azp`, expired, a stranger's key,
 `alg: none`, HS256, RS384 and PS256 when not configured, a key not for
-signing, another issuer, a bot, a guest, a mismatching `sub`, a lookup without
-auth data), a key rotation and a realm down at the start, both with a JWKS that
-answers in 50 ms, and a fetch that is redirected or too large. The callout's
+signing, another issuer), a key rotation and a realm down at the start, both
+with a JWKS that answers in 50 ms, and a fetch that is redirected or too large.
+The callout's
 tests run a real `nats-server` embedded with `auth_callout` and an xkey, and
 connect real clients: a granted and a refused channel, publishing under
 another name, an expired token, a nonce signed by another nkey, a

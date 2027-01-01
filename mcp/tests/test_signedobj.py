@@ -100,6 +100,33 @@ def test_a_pattern_names_exactly_the_patterns_and_partners_adr_026_gives() -> No
                                           "nonce"}
 
 
+def test_a_pattern_may_designate_reviewers_and_says_nothing_else_there() -> None:
+    """RT-6.70 step 8 (#1643, ADR-026's amendment of 2026-12-30, point 3): `reviewers` is optional, its one value
+    `designated`; absent is none. The vectors hold a record with it and records without it."""
+    assert so.REVIEWERS == ("designated",) and set(so.OPTIONAL) == {"pattern"}
+    assert set(so.OPTIONAL["pattern"]) == {"reviewers"}
+    good = [json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "pattern"]
+    assert {o.get("reviewers", "") for o in good} == {"", "designated"}
+    refused = [json.loads(c["raw"])["reviewers"] for c in VECTORS["bad_objects"] if '"reviewers"' in c["raw"]]
+    assert all(r in refused for r in ("yes", True, "none", None, "Designated", ["designated"]))
+
+
+@pytest.mark.parametrize("case", VECTORS["pattern_ties"], ids=lambda c: c["why"])
+def test_of_two_patterns_of_one_second_the_vectors_name_the_one_kept(case: dict[str, Any]) -> None:
+    """RT-6.70 step 8: of the same second reviewers none goes before `designated`, after the pattern and the partner
+    (pattern._newer, the host's one order); the digest decides only last."""
+    from types import SimpleNamespace
+
+    from choirbus import pattern
+
+    first, second = (SimpleNamespace(obj=so.parse(case[k].encode())[1], digest=so.digest(case[k].encode()))
+                     for k in ("first", "second"))
+    assert first.obj["iat"] == second.obj["iat"]
+    winner = first if case["wins"] == "first" else second
+    loser = second if winner is first else first
+    assert pattern._newer(winner, loser) and not pattern._newer(loser, winner)  # type: ignore[arg-type]
+
+
 def test_a_pattern_never_comes_unsigned() -> None:
     """Only the passkey sets a pattern (ADR-026 point 2): RT-6.64's unsigned form refuses the kind."""
     from choirbus import pinning, unsigned

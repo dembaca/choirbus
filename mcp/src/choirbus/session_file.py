@@ -1407,8 +1407,9 @@ def _unbound_nonce_path(*, wait: float = 0.0) -> Path | None:
     itself and its roots came (server._settle_session, RT-6.2 step 9). `wait`: how long the
     lock beside a session id's nonce file is waited for (NONCE_LOCK_WAIT_SEC). A Vibe session's
     file is named as keyed_path names everything of it, folder and process both (#532): the
-    plugin's session_start hook removes it by that name (vibe/hooks/session_start.py), without
-    this module, and a name of its own would let an old session's be adopted."""
+    plugin's session_start hook removes it by that name, or moves a resumed session's part to
+    the new process (#1908), without this module, and a name of its own would let an old
+    session's be adopted."""
     harness, _ = session_tie()
     if harness == "workspace":
         if unkeyed():

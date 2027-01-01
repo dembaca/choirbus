@@ -176,10 +176,13 @@ async def test_goals_answer_the_records_of_the_homes_in_view(console: Console) -
     assert doc["reading"]["records"] == 1 and "not reading" in doc["reading"]["reason"]
 
 
-async def test_threads_answer_an_empty_page(console: Console) -> None:
+async def test_threads_need_the_login_service(console: Console) -> None:
+    """#796: a thread's page is the session's own read of the login service's route
+    (ADR-015's amendment); without its address — the Manage page off — it answers 501,
+    never an empty page."""
     status, _headers, body = await get(console, "/v1/threads/anything")
-    assert status == 200
-    assert json.loads(body) == {"posts": [], "next": None}
+    assert status == 501
+    assert "off" in json.loads(body)["error"]
 
 
 async def test_fleet_streams_sse(console: Console) -> None:

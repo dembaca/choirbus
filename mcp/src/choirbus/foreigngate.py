@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import (a2a, asks, comeback, contextreset, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
-               foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate)
+               foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate, threadread)
 from .backlog import Retry
 from .foreignarrival import ADDRESSED, DECIDED, LATER, OLD, PASS, SKIP, TOLD, _Arrival, _Author, _Verdict
 from .foreignask import PERSON
@@ -116,7 +116,16 @@ class Gate:
                 self._waiting.pop(event.post.id, None)
                 self.let_go(event.post.id)
                 return False
+            event.unread = False
             await self.inbox._gate(event, channel_type)
+            if event.unread:
+                await self.wait(event, channel_type)
+                if _too_old(event.post):  # `wait` sets no timer for it, and it is no release: judged beside the inbox
+                    self._pin(event)
+                    self._wait_unkept(event, channel_type)
+                else:
+                    self._judged_later(event)
+                return False
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
             self._pin(event, entry=True)  # RT-6.65: a person's durable position waits for its ask's answer
@@ -156,6 +165,15 @@ class Gate:
         """RT-6.65: the held post `pid` is settled (its ask answered, or handed on before): its pins may go; that of
         an edit still to be judged (`behind`) only with `edits`."""
         for mark in self._pins.pop(pid, []) + (self._pins.pop(_EDIT + pid, []) if edits else []):
+            mark.held = False
+            mark.settle()
+
+    def let_go_upto(self, pid: str, seq: int) -> None:
+        """RT-6.65: the pins of `pid` up to `seq` go (an older edit's, and those before it); a newer one stays."""
+        pins = self._pins.pop(pid, [])
+        if stay := [m for m in pins if m.seq > seq]:
+            self._pins[pid] = stay
+        for mark in (m for m in pins if m.seq <= seq):
             mark.held = False
             mark.settle()
 
@@ -476,7 +494,7 @@ class Gate:
         came, event = event, self._not_older(event)
         if came is not None and event is None:
             self._edits_turn(came)  # a newer edit had its turn: this one's pin goes with that
-        held = await self._to_judge(pid, event, channel_type)
+        held = await self._to_judge(pid, event, channel_type, came)
         if held is None:
             return ""  # lapsed: an older one never comes through, nor asks
         tries = SWEEP_TRIES if start else 1
@@ -491,10 +509,10 @@ class Gate:
             self._edits_turn(event)
         return await self._held_again(held, post, start)
 
-    async def _to_judge(self, pid: str, event: Any, channel_type: str | None) -> Held | None:
+    async def _to_judge(self, pid: str, event: Any, channel_type: str | None, came: Any = None) -> Held | None:
         """The entry of `pid` to judge now: the open one, or the one `foreignsweep.recall` stands in for or deals with;
         None where there is nothing to judge — no open entry, or one whose hold lapsed."""
-        held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type)
+        held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type, came)
         return held if held is not None and foreignsweep.due(self, held) else None
 
     async def _pending_again(self, held: Held, event: Any, channel_type: str | None, start: bool) -> str:
@@ -1039,6 +1057,8 @@ async def _judged_now(a: _Arrival, kept: Held | None, copy: str) -> str:
     if kept is not None and kept.kind in ADDRESSED:
         a.event.kind = kept.kind  # it addressed the agent when it came; a name not read now does not undo that
     v = await (foreignnames.copy_verdict(a) if copy else foreignjudge.verdict(a))
+    if threadread.unread() and v.got not in (PASS, AS_TODAY, fr.OUTSIDE):
+        v = _Verdict(LATER)  # what its thread says may change it: judged again beside the inbox, which waits no longer
     if v.got == SKIP:
         if kept is not None:
             await _off_loop(foreignhold.drop, kept.key)  # a copy that waited for the names, and names the agent

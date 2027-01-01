@@ -25,7 +25,8 @@ import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan }
 import { forget, leave, pageGlobals, render, scoped } from "./hookTestHelper"
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { NO_RIGHT_TIP } from "./useMyAgents"
-import { Homes } from "./Homes"
+import { HomeRow, Homes } from "./Homes"
+import { PatternSwitch, signPattern, type PatternBy } from "./PatternSwitch"
 import { useHomeSettings } from "./homeSettings"
 import { LATER_TEXT, readOwn } from "./ownRead"
 import { seenAny } from "./ownInTest"
@@ -47,7 +48,7 @@ let keys: KeysView, cred: string
 let answer: TrustOwn | null | Error
 let mine: MyAgent[] | null
 /** The trust state `/v1/my-agents` says beside the agents (#1812); undefined: a server that says none. */
-let trust: { left: number; covered: string[] } | undefined
+let trust: { left: number; covered: string[]; waits?: string[]; waits_known?: false } | undefined
 /** The own home whose row is open. */
 let opened: string | null
 const trustSend = vi.fn(async (_: { home: string; envelope: string }) => {})
@@ -1532,6 +1533,102 @@ describe("RT-6.63 step 7 the Asks page reads the person's record first", () => {
   })
 })
 
+type El = { type: unknown; props: Record<string, unknown> }
+/** Every element of a tree, with what the list of the person's own homes draws. */
+function elements(node: unknown, out: El[] = []): El[] {
+  if (Array.isArray(node)) node.forEach((n) => elements(n, out))
+  else if (typeof node === "object" && node !== null && "props" in node) {
+    const el = node as El
+    out.push(el)
+    const { row, data: of } = el.props as { row?: (home: unknown, d: unknown) => unknown; data?: HomesAnswer }
+    if (typeof row === "function" && of) elements(of.owned.map((h) => row(h, of)), out)
+    elements(Object.values(el.props).filter((v) => typeof v === "object"), out)
+  }
+  return out
+}
+
+describe("the own `pattern` record, from the console's answer to the switch (RT-6.70 step 8)", () => {
+  const record = (over: Partial<Parameters<typeof patternEnvelope>[0]> = {}) => patternEnvelope({
+    ...by(NOW - 900), home: "garden", pattern: "ad-hoc", until: NOW + 30 * DAY, reviewers: true, ...over })
+
+  /** The Manage page once it read its own records: the home's row and what its switch is given. */
+  const garden = async (): Promise<{ noCoordinator: unknown; pressed: string[] }> => {
+    api = { ...api, homes: async () => data }
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    const inner = () => render(() => {
+      const shell = Homes({ api, me }) as unknown as El & { type: (p: unknown) => unknown }
+      return elements(shell.type(shell.props))
+    })
+    const row = () => inner().find((e) => e.type === HomeRow && (e.props.home as { name: string }).name === "garden")
+    await vi.waitFor(() => { expect(((row()?.props.children as El | undefined)?.props.by as PatternBy | undefined)?.own).toBeDefined() })
+    const found = row() as El
+    const given = (found.props.children as El).props.by as PatternBy
+    forget()
+    const tree = elements(render(() => PatternSwitch({ home: "garden", by: given, tasks: null })))
+    const pressedIn = (label: string): string => {
+      const yes = tree.find((e) => e.props.group === `${label} of garden`)?.props.yes
+      return yes === true ? "Yes" : yes === false ? "No" : ""
+    }
+    return { noCoordinator: found.props.noCoordinator, pressed: [pressedIn("Coordinator"), pressedIn("Reviewers")] }
+  }
+
+  it("shows the record's values in the row and the switch", async () => {
+    answer = came(["garden", await record()])
+    expect(await garden()).toEqual({ noCoordinator: true, pressed: ["No", "Yes"] })
+  })
+
+  it("takes no record dated in the future, of another signer or with a broken signature", async () => {
+    const mine = text(await record()), other = JSON.parse(text(await record({ pattern: "coordinator" }))) as { object: string }
+    const broken = new TextEncoder().encode(mine.replace((JSON.parse(mine) as { object: string }).object, other.object))
+    for (const [raw, shown] of [
+      [await record({ now: NOW + 7200 }), ["", ""]],
+      [await record({ signer: "bob" }), ["Yes", "No"]],
+      [broken, ["Yes", "No"]],
+    ] as const) {
+      reopen()
+      answer = came(["garden", raw])
+      expect(await garden()).toEqual({ noCoordinator: false, pressed: shown })
+    }
+  })
+
+  it("takes for the second read after the gesture only this call's complete answer, never an earlier one's", async () => {
+    const raw = await record() // signed at NOW - 900, Reviewers Yes
+    answer = came(["garden", raw])
+    const own = (await readOwn(api, "ann")).patterns
+    const given: PatternBy = { api, anchor: "ann", view: keys, own }
+    for (const [second, sends] of [[{ state: "reading", records: [] } as TrustOwn, false], [FAILED, false], [came(["garden", raw]), true]] as const) {
+      trustSend.mockClear()
+      answer = second
+      const signing = signPattern(given, "garden", "coordinator", NOW, true, { pattern: undefined, reviewers: true, iat: NOW - 900 })
+      if (sends) await signing
+      else await expect(signing).rejects.toThrow("Not sent: could not read the current setting.")
+      expect(trustSend).toHaveBeenCalledTimes(sends ? 1 : 0)
+    }
+  })
+
+  it("tells the switch's second read that the session ended, not that it could not read", async () => {
+    const { SignedOutError } = await import("../api/http")
+    const raw = await record()
+    answer = came(["garden", raw])
+    const given: PatternBy = { api, anchor: "ann", view: keys, own: (await readOwn(api, "ann")).patterns }
+    answer = new SignedOutError()
+    await expect(signPattern(given, "garden", "coordinator", NOW, true, { reviewers: true, iat: NOW - 900 }))
+      .rejects.toBeInstanceOf(SignedOutError)
+    expect(trustSend).not.toHaveBeenCalled()
+  })
+
+  it("lets no older, slower answer replace a newer one", async () => {
+    const newer = came(["garden", await record()])
+    let slow: (got: TrustOwn) => void = () => {}
+    const answers = [new Promise<TrustOwn>((go) => { slow = go }), Promise.resolve(newer)]
+    api = { ...api, trustOwn: () => answers.shift() as Promise<TrustOwn> }
+    const first = readOwn(api, "ann")
+    expect((await readOwn(api, "ann")).patterns?.found.size).toBe(1)
+    slow(came())
+    expect((await first).patterns?.found.size).toBe(1)
+  })
+})
+
 describe("the Sign of the signed settings where a home may not be written (#1812)", () => {
   const signIn = (markup: string): string => /<button type="button" class="homes-primary"[^>]*>Sign</.exec(markup)?.[0] ?? ""
   const pairOf = (home: string): string => renderToStaticMarkup(<>{page().pair(home)}</>)
@@ -1720,6 +1817,13 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
     expect(rowAdd("shed").length).toBe(1)
   })
 
+  /** Picks both switches of the pattern in garden (RT-6.70 step 8): Coordinator and Reviewers. */
+  const choose = (coordinator: "Yes" | "No", reviewers: "Yes" | "No"): void => {
+    for (const [group, word] of [["Coordinator of garden", coordinator], ["Reviewers of garden", reviewers]]) {
+      click((labelled(group)[0]?.props.children as El[]).find((b) => b.props.children === word))
+    }
+  }
+
   it("an own home: the note, one Add agent, No coordinator kept off; and the fresh login before its passkey", async () => {
     mine = []
     trust = { left: 300, covered: [] }
@@ -1729,7 +1833,7 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
     await vi.waitFor(() => { expect(labelled("No agent of yours in garden").length).toBe(1) })
     expect(rowAdd("garden")).toEqual([])
     expect(labelled("Add agent to garden").length).toBe(1)
-    click(button("No coordinator"))
+    choose("No", "No")
     expect(button("Save with passkey")?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
   })
 
@@ -1739,9 +1843,9 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
     login = stale
     await vi.waitFor(() => { expect(labelled("Edit garden").length).toBe(1) })
     click(labelled("Edit garden")[0])
-    await vi.waitFor(() => { expect(button("No coordinator")).toBeDefined() })
+    await vi.waitFor(() => { expect(labelled("Coordinator of garden").length).toBe(1) })
     expect(text()).not.toContain("No agent of yours here")
-    click(button("No coordinator"))
+    choose("No", "No")
     expect(button("Save with passkey")?.props.disabled).toBe(false)
     blocked()
     click(button("Save with passkey"))
@@ -1751,5 +1855,143 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
     who = fresh
     click(button("Save with passkey"))
     await vi.waitFor(() => { expect(onMe).toHaveBeenCalled() }, 3000)
+  })
+})
+
+describe("RT-6.52 step 1b a home that waits for an agent and is not covered yet (#1902)", () => {
+  it("is a target of the save all the same: a refusal there ends under \"Not updated\", with \"Send again\"", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits: ["recipes"] } // waits: the open homes without an agent of hers where the login service gives the right; covered: the homes the session's credential names
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    expect(page().settings.noRight).toBeUndefined() // the default still reaches garden
+    trustSend.mockImplementation(async ({ home }) => { if (home === "recipes") throw new TrustRefused("refused", 403) })
+    try {
+      page().settings.sign()
+      page().settings.gesture()
+      await vi.waitFor(() => { expect(loadApprovals("ann")).not.toBeNull() })
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(loadApprovals("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(html()).toContain("Not updated: recipes")
+      expect(html()).toContain(">Send again<")
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
+  })
+
+  it("is a target of the foreign requests' save too", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits: ["recipes"] }
+    await settled()
+    page().approvals.setView(keys)
+    page().foreign.pick("nobody")
+    trustSend.mockImplementation(async ({ home }) => { if (home === "recipes") throw new TrustRefused("refused", 403) })
+    try {
+      expect(await page().foreign.sign("picked")).toBe(true)
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(loadForeign("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(page().foreign.missing).toEqual(["recipes"])
+      expect(html()).toContain("Accept foreign requests from, not updated: recipes")
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
+  })
+
+  it("\"Send again\" for approvals asks who holds the record, then compares with the click: a copy replaced meanwhile is not sent", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden", "recipes"], waits: ["recipes"] }
+    saveApprovals("ann", await keptApprovals(NOW - 9, { failed: ["recipes"] }))
+    await settled()
+    page().approvals.setView(keys)
+    expect(html()).toContain("Not updated: recipes")
+    const newer = await keptApprovals(NOW - 5), read = api.trustOwn
+    const shown = page() // the page as the click finds it: every reading it started has ended
+    await idle()
+    let asked = 0
+    api.trustOwn = async () => { asked++; saveApprovals("ann", newer); return read() } // another tab signs while the bus is asked
+    const go = shown.approvals.go("again")
+    expect(asked).toBe(1) // the click itself found nothing changed
+    expect(await go).toBe(false)
+    expect(trustSend).not.toHaveBeenCalled()
+    expect(page().approvals.note?.text).toBe(CHANGED_TEXT)
+    expect(loadApprovals("ann")).toEqual(newer)
+  })
+})
+
+describe("RT-6.52 step 1b a home without an agent while nothing says whether the login may write it (#1902)", () => {
+  const refuseRecipes = (): void => {
+    trustSend.mockImplementation(async ({ home }) => { if (home === "recipes") throw new TrustRefused("refused", 403) })
+  }
+  const signApprovals = async (): Promise<void> => {
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    page().settings.sign()
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(loadApprovals("ann")).not.toBeNull() })
+  }
+  const signForeign = async (): Promise<void> => {
+    page().approvals.setView(keys)
+    page().foreign.pick("nobody")
+    expect(await page().foreign.sign("picked")).toBe(true)
+  }
+
+  it("the console does not know the login service's list: a refusal of the approvals there ends under \"Not updated\"", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits_known: false }
+    await settled()
+    refuseRecipes()
+    try {
+      await signApprovals()
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(loadApprovals("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(html()).toContain("Not updated: recipes")
+      expect(html()).toContain(">Send again<")
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
+  })
+
+  it("the console does not know the login service's list: a refusal of the foreign requests there is a failure too", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits_known: false }
+    await settled()
+    refuseRecipes()
+    try {
+      await signForeign()
+      expect(loadForeign("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(page().foreign.missing).toEqual(["recipes"])
+      expect(html()).toContain("Accept foreign requests from, not updated: recipes")
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
+  })
+
+  it("no agent anywhere and the list not known: \"Sign\" is not held back", async () => {
+    mine = []
+    trust = { left: 300, covered: [], waits_known: false }
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    expect(page().settings.noRight).toBeUndefined()
+  })
+
+  it.each([
+    ["approvals", signApprovals, () => loadApprovals("ann")],
+    ["foreign requests", signForeign, () => loadForeign("ann")],
+  ] as const)("a login service before 0.134.0 names no list and nothing unknown: the refusal there is passed over as before: %s", async (_kind, sign, kept) => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"] }
+    await settled()
+    refuseRecipes()
+    try {
+      await sign()
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(kept()).toMatchObject({ took: ["garden"], failed: [] })
+      expect(html()).not.toContain("Not updated")
+      expect(page().foreign.missing).toEqual([])
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
   })
 })

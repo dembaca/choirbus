@@ -68,8 +68,8 @@ func TestALobbyMemberGetsTheLobby(t *testing.T) {
 	rec.mu.Lock()
 	asked := slices.Clone(rec.asked)
 	rec.mu.Unlock()
-	if n := strings.Count(strings.Join(asked, ","), "lobby"); n != 2 {
-		t.Errorf("the lookup was asked about the lobby %d times, want 2: %v", n, asked)
+	if n := strings.Count(strings.Join(asked, ","), "lobby"); n != 4 { // two logins, each reads its memberships twice (RT-6.50 step 8)
+		t.Errorf("the lookup was asked about the lobby %d times, want 4: %v", n, asked)
 	}
 	if strings.Contains(c.logs.String(), lobbyRefused) {
 		t.Errorf("a member's lobby refused:\n%s", c.logs.String())

@@ -48,7 +48,7 @@ from functools import partial
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AbstractSet, Any, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, AbstractSet, Any, NamedTuple, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
@@ -60,6 +60,9 @@ from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
+
+if TYPE_CHECKING:
+    from . import roles
 
 log = logging.getLogger(__name__)
 
@@ -260,6 +263,20 @@ def _anchor_record(p: str, t: list[str]) -> str:
         return owner_of_token(t[2])
     return ""
 
+
+def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
+    """("anchor", anchor) for `<presence>.anchor.<token>.v1` (`_anchor_record`), ("wish",
+    "<home>.<agent>.<role>.<anchor token>") for the owner's wish (RT-6.70 step 3), None for any other subject."""
+    if anchor := _anchor_record(p, t):
+        return "anchor", anchor
+    return ("wish", ".".join(t[2:])) if _wish_subject(p, t) else None
+
+
+def _wish_subject(p: str, t: list[str]) -> bool:
+    """RT-6.70 step 3: the owner's wish, `<presence>.wish.<home>.<agent>.<role>.<anchor token>`."""
+    return (len(t) == 6 and t[0] == p and t[1] == "wish" and bool(CHANNEL_RE.fullmatch(t[2]))
+            and bool(AGENT_RE.fullmatch(t[3])) and t[4] in ("crown", "reviewer") and bool(owner_of_token(t[5])))
+
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
 
@@ -276,13 +293,14 @@ def _trust_home(subject: str) -> str:
     return t[-2] if len(t) > 2 else ""
 
 
-def _take_trust_object(data: bytes, sender: str, home: str = "") -> bool:
+def _take_trust_object(data: bytes, sender: str, home: str = "", written: float = 0.0) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it.
-    `home`: the home the subject names, for the mandate's own check (#1383)."""
+    `home`: the home the subject names, for the mandate's own check (#1383); `written`: the server's time of its
+    message (pattern.switched_off)."""
     from . import approvallevel, follow, foreignrecord, mandate, pattern, removedkeys, unsigned  # as in NatsBus._on_trust_msg
 
     removedkeys.saw(data, sender=sender)  # for bus_info alone; every kind goes on to its module
-    return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
+    return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender, written=written)
             or approvallevel.offer(data, sender=sender)
             or foreignrecord.offer(data, sender=sender)
             or mandate.offer(data, sender=sender, home=home)
@@ -460,6 +478,20 @@ def _seq(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 1
 
 
+def _roles_soon() -> None:
+    """A wish or role record of the session's home came: the roles' part of the tick runs early (lease.role_soon)."""
+    from . import lease  # here: lease imports natsbus
+
+    lease.role_soon()
+
+
+def _login_came(agent: str) -> None:
+    """A login record came: a holder looking for that agent's record may know its writer now (roleholder)."""
+    from . import roleholder
+
+    roleholder.offer_login(agent)
+
+
 def _wellformed(s: str) -> bool:
     """False for a string with a lone surrogate: it has no UTF-8 form."""
     try:
@@ -609,7 +641,7 @@ BOT_RE = re.compile(r"[a-z0-9]{26}")  # a Mattermost user id
 # bounded on both sides, and the encoder sheds the card's text fields where the escaped body would
 # still pass PRESENCE_BODY_MAX (encode_presence), so a presence stays below the PRESENCE stream's
 # max_msg_size (4096 bytes) whatever an agent announces (#352: astral characters escape to 12 bytes).
-HARNESSES = ("claude-code", "opencode", "cursor", "codex", "pi", "other")
+HARNESSES = ("claude-code", "opencode", "cursor", "codex", "pi", "vibe", "other")
 CARD_MODEL_MAX = 64  # characters
 CARD_TASK_MAX = 120  # characters, one line
 CARD_BRANCH_MAX = 100  # characters, a git ref name
@@ -699,6 +731,13 @@ class PresenceCard:
     untaken: int | None = None
     # "ad-hoc" while the home's pattern `ad-hoc` counts at the agent's host (RT-6.62 step 10), else None.
     pattern: str | None = None
+    # "designated" while the home's pattern record in force designates reviewers at the agent's host, "none"
+    # while its host is sure there are none, None in doubt or from an older host (RT-6.70 step 8).
+    reviewers: str | None = None
+    # The reviewer's role its host echoes (RT-6.70 step 6), `review`, as roles.decode_review takes it at the presence
+    # message's server time; None without one, for a value refused, an older host, or a decoder given no time (the
+    # console's). An `ending` one is over at its `until`: a reader checks that against its clock.
+    review: roles.Review | None = None
 
 
 CARD_PR_MAX = 9_999_999
@@ -908,6 +947,13 @@ def card_state(v: object) -> str | None:
 # RT-6.62 step 10: the one value a presence's `pattern` takes, stated while the home's pattern `ad-hoc`
 # counts at the agent's host (pattern.no_crown), else absent. Never shed: routing reads it.
 PATTERN_AD_HOC = "ad-hoc"
+# RT-6.70 step 8: the two values a presence's `reviewers` takes (pattern.reviewers_state): "designated" while the
+# pattern record in force at the agent's host designates reviewers, "none" while that host is sure there are none;
+# absent in doubt (the trust carrier not read to its end, a lost connection) and from an older host, which a reader
+# takes as not known, never as none. Never shed, as `pattern`.
+REVIEWERS_DESIGNATED = "designated"
+REVIEWERS_NONE = "none"
+REVIEWERS_STATES = (REVIEWERS_DESIGNATED, REVIEWERS_NONE)
 
 
 def clean_card(card: PresenceCard) -> PresenceCard:
@@ -927,12 +973,14 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         pr=card_pr(card.pr),
                         pr_repo=card_pr_repo(card.pr_repo) if card_pr(card.pr) else None,
                         untaken=card_epoch(card.untaken) or None,
-                        pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None)
+                        pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None,
+                        reviewers=card.reviewers if card.reviewers in REVIEWERS_STATES else None,
+                        review=card.review)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
               "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve",
-              "pr", "pr_repo", "untaken", "pattern")
+              "pr", "pr_repo", "untaken", "pattern", "reviewers")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
@@ -949,6 +997,29 @@ async def _adhoc_counts() -> bool:
     except Exception as exc:  # noqa: BLE001 — in doubt `coordinator`, never a reason to look offline
         log.info("nats bus: the home's pattern was not read (%s): not stated", type(exc).__name__)
         return False
+
+
+async def _reviewers_counts() -> str | None:
+    """pattern.reviewers_state for the presence (RT-6.70 step 8), in a thread: "designated", "none" when sure, None
+    in doubt; never raises."""
+    from . import pattern  # here, as in _adhoc_counts
+
+    try:
+        return await asyncio.to_thread(pattern.reviewers_state)
+    except Exception as exc:  # noqa: BLE001 — in doubt not stated, never a reason to look offline
+        log.info("nats bus: the home's reviewers were not read (%s): not stated", type(exc).__name__)
+        return None
+
+
+def _review_stated() -> Mapping[str, Any] | None:
+    """reviewhost.stated for the presence (RT-6.70 step 6); None when it fails, never raises."""
+    from . import reviewhost  # here: reviewhost imports roles, which imports this module
+
+    try:
+        return reviewhost.stated()
+    except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+        log.info("nats bus: the review role was not read (%s): not stated", type(exc).__name__)
+        return None
 
 
 def home_pattern(card: PresenceCard, att: Attestation | None, home: str) -> str:
@@ -978,13 +1049,23 @@ def presence_gap(agents: int) -> float:
     return min(HEARTBEAT_SEC, PRESENCE_SOON_SEC * max(1.0, agents / PRESENCE_SOON_AGENTS))
 
 
+def _pattern_keys(adhoc: bool, reviewers: str | None) -> dict[str, str]:
+    """The presence's keys of the pattern record in force (RT-6.62 step 10, RT-6.70 step 8): `pattern` only when
+    on, `reviewers` only with one of its two values."""
+    keys = {"pattern": PATTERN_AD_HOC} if adhoc else {}
+    if reviewers in REVIEWERS_STATES:
+        keys["reviewers"] = str(reviewers)
+    return keys
+
+
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
                     approvals: Mapping[str, Any] | None = None,
                     foreign_requests: Mapping[str, Any] | None = None, person_dm: bool = False,
-                    adhoc: bool = False) -> bytes:
+                    adhoc: bool = False, reviewers: str | None = None,
+                    review: Mapping[str, Any] | None = None) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -1009,6 +1090,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     says so. Left out when False, and an older bridge ignores the key.
     `adhoc` (RT-6.62 step 10): the home's pattern `ad-hoc` counts at this host, stated as `pattern`
     `"ad-hoc"`; left out otherwise. The agent's own word, and older readers ignore the key.
+    `reviewers` (RT-6.70 step 8): what pattern.reviewers_state says at this host, `"designated"` or `"none"`
+    when sure; left out in doubt (None), which a reader takes as not known. Older readers ignore the key.
+    `review` (RT-6.70 step 6): this agent's review role as reviewhost.stated says it, `{"state": "active"}` or
+    `{"state": "ending", "until": …}` (roles.decode_review reads it); left out without a role. Never shed.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -1019,8 +1104,9 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["name"] = bot_name
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
                                            ("pinned", pinned), ("person_dm", person_dm)) if on})
-    if adhoc:
-        body["pattern"] = PATTERN_AD_HOC
+    body.update(_pattern_keys(adhoc, reviewers))
+    if review is not None:
+        body["review"] = dict(review)
     if approvals is not None:
         body["approvals"] = dict(approvals)
     if foreign_requests is not None:
@@ -1076,15 +1162,22 @@ def clean_shown(shown: Mapping[str, Any]) -> dict[str, Any] | None:
     return out
 
 
-def decode_presence_card(data: bytes) -> PresenceCard:
+def decode_presence_card(data: bytes, written: float | None = None) -> PresenceCard:
     """The card's data a presence body states, each field bounded as the encoder bounds it;
     a missing or bad field is None and never drops the message (an older MCP server sends
-    none). Self-stated: for display, never for a decision."""
+    none). Self-stated: for display, never for a decision. With `written`, the message's
+    server time, also the echo `review` (RT-6.70 step 6, roles.decode_review)."""
     try:
         obj = _obj(data)
     except MessageError:
         return PresenceCard()
-    return clean_card(PresenceCard(**{k: obj.get(k) for k in _CARD_KEYS}))
+    card = clean_card(PresenceCard(**{k: obj.get(k) for k in _CARD_KEYS}))
+    if written is None or "review" not in obj:
+        return card
+    from . import roles  # here: roles imports this module
+
+    got = roles.decode_review(obj["review"], int(written), int(written))
+    return card if isinstance(got, roles.Refused) else dataclasses.replace(card, review=got)
 
 
 def decode_presence(data: bytes) -> str:
@@ -3487,6 +3580,7 @@ class NatsBus:
         # RT-6.54 step 8: (follows, pinned) of this host for its home, stated in every presence
         self.trust_source: Callable[[], tuple[bool, bool]] | None = None
         self._adhoc_stated = False  # RT-6.62 step 10: what _watch_level read last
+        self._reviewers_stated: str | None = None  # RT-6.70 step 8: what _watch_level read last
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
         from . import everpinned, ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
@@ -3498,6 +3592,12 @@ class NatsBus:
         from . import pattern  # ADR-026 point 3: the session's own attestation, by which a pattern record counts
 
         pattern.bind(self._pattern_attestation)
+        from . import roleholder  # RT-6.70: the wishes and role records of the home, and the holder's writes
+
+        roleholder.bind(self)
+        from . import reviewhost  # RT-6.70 step 6: this agent's review role, echoed in its presence
+
+        reviewhost.bind(self)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -4994,6 +5094,7 @@ class NatsBus:
 
         await follow.before_presence()  # RT-6.64: whether an unsigned follow counts, for the presence's flags
         self._adhoc_stated = await _adhoc_counts()  # RT-6.62 step 10: the presence states `ad-hoc`
+        self._reviewers_stated = await _reviewers_counts()  # RT-6.70 step 8: and `reviewers`
         try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
             self._foreign_stated = await foreignrecord.stated()
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
@@ -5707,7 +5808,9 @@ class NatsBus:
                                follows=follows, pinned=pinned, approvals=approvals,
                                foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None,
                                person_dm=self.person_dm,  # RT-6.67 step 9
-                               adhoc=self._adhoc_stated)  # RT-6.62 step 10
+                               adhoc=self._adhoc_stated,  # RT-6.62 step 10
+                               reviewers=getattr(self, "_reviewers_stated", None),  # RT-6.70 step 8
+                               review=_review_stated() if status != "bye" else None)  # RT-6.70 step 6
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
@@ -5934,7 +6037,7 @@ class NatsBus:
             subject = str(msg.subject)
             sender = owner_of_token(subject.rpartition(".")[2])
             taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
-                _take_trust_object, data, sender, _trust_home(subject))
+                _take_trust_object, data, sender, _trust_home(subject), ack.time)
         finally:
             # after the record itself: the last one of a replay counts with it
             follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)
@@ -6231,6 +6334,11 @@ class NatsBus:
         """The card the agent's newest presence states (self-stated, bounded), empty for none."""
         return self._cards.get(agent, PresenceCard())
 
+    def presence_at(self, agent: str) -> float | None:
+        """The server's time of the agent's newest presence, None without one (RT-6.70 step 5)."""
+        seen = self._presence.get(agent)
+        return seen[0] if seen is not None else None
+
     def member_names(self, channel: str) -> list[str]:
         """The agents that announced their membership of `channel` within 24 h, sorted."""
         return sorted(self._members.get(channel, {}))
@@ -6248,6 +6356,53 @@ class NatsBus:
         for anchor, (_, t, _a) in list(self._anchors.items()):
             if t < cut:
                 del self._anchors[anchor]
+
+    def _on_person_record(self, person: tuple[str, str], msg: Any, ack: Any) -> None:
+        kind, key = person
+        if kind == "anchor":
+            self._on_anchor_msg(key, msg, ack)
+        else:
+            self._on_wish_msg(key, msg, ack)
+
+    def _on_wish_msg(self, key: str, msg: Any, ack: Any) -> None:
+        """RT-6.70 step 3: the owner's wish for an agent of this session's home goes to the holder's reader
+        (roleholder.offer_wish), with its message's server time; another home's is not this host's."""
+        from . import roleholder
+
+        home, agent, role, token = key.split(".")
+        if home == self._s.home:
+            roleholder.offer_wish(agent, role, owner_of_token(token), msg.data, ack.time, ack.stream_seq)
+            _roles_soon()
+
+    def _on_role_record(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
+        """RT-6.70 step 5: an agent's role record `<presence>.role.<home>.<agent>` of this session's home
+        (roleholder.offer_record); which one counts is decided where it is read (roles.pick_record)."""
+        from . import roleholder
+
+        if channel == self._s.home:
+            roleholder.offer_record(agent, data, ack.time, ack.stream_seq)
+            _roles_soon()
+
+    def role_ground(self) -> tuple[str, str] | None:
+        """(home, home_owner) as this session's own login record states them (RT-6.70 step 3: a wish counts only
+        from the home's owner for the owner's own agents), None in doubt (_pattern_attestation)."""
+        att = self._pattern_attestation()
+        if att is None or att.home != self._s.home or not att.home_owner:
+            return None
+        return self._s.home, att.home_owner
+
+    def claim_place(self, agent: str) -> float | None:
+        """The server's time of the claim the agent holds its place in the home's claim order with (RT-6.70 step 5:
+        the takeover time `roles.pick_record` compares with): the plain claim it took that place with, carried
+        through every renewal (renewal_place keeps it, while PRESENCE keeps only the renewal's message); None
+        without a live claim."""
+        got = self.claim_info(self._s.home).get(agent)
+        return got[1] if got is not None and got[1] > 0 else None
+
+    async def publish_role(self, body: bytes) -> None:
+        """The crown holder's role record on `<presence>.role.<home>.<own name>` (RT-6.70 step 5); raises
+        PublishRefused where the login service grants no such right (an older one)."""
+        await self._publish(f"{self._s.presence}.role.{self._sendable(self._s.home)}.{self.name}", body)
 
     async def _on_keys_msg(self, msg: Any) -> None:
         """RT-6.55: the owner's key list record `<presence>_keys.<anchor token>.v1`, written by the login
@@ -7243,8 +7398,8 @@ class NatsBus:
             elif len(t) == 5 and t[0] == p and t[1] == "notice" and t[3] in NOTICE_VERDICTS \
                     and t[4] == "v1" and owner_of_token(t[2]):
                 await self._on_notice_msg(t[2], t[3], msg, ack)
-            elif anchor := _anchor_record(p, t):
-                self._on_anchor_msg(anchor, msg, ack)
+            elif (person := _person_record(p, t)) is not None:
+                self._on_person_record(person, msg, ack)
             elif len(t) == 4 and t[0] == p and t[1] == "bridge" and t[3] == "v1" and CHANNEL_RE.fullmatch(t[2]):
                 # RT-6.42 step 7: the bridge carries the channel's people while this is fresh.
                 seq0, at0, _exp = self._bridge_signal.get(t[2], (0, 0.0, 0.0))
@@ -7278,6 +7433,7 @@ class NatsBus:
                 self._records_on = True
                 self._latch_alias(t[2], att)  # #413: the own record's readable name
                 self._heed_key_list(t[2], att)
+                _login_came(t[2])
             elif len(t) == 4 and t[0] == p and t[1] == MACHINE_TOKEN:
                 pass  # #1623: the console's alone; a consumer this wide is not the login service's, and no agent reads one
             else:
@@ -7300,7 +7456,7 @@ class NatsBus:
             self._own_echo = time.monotonic()
             self._own_echo_wall = time.time()
             self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
-        self._cards[agent] = decode_presence_card(msg.data)
+        self._cards[agent] = decode_presence_card(msg.data, ack.time)  # RT-6.70 step 6: `review` too
         bot = decode_presence_bot(msg.data)
         if bot:
             self._bots[agent] = bot
@@ -7320,4 +7476,5 @@ class NatsBus:
 # The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown
 # claim (RT-6.38), the membership claim and, since #1295, the ask state record (RT-6.52 step 8).
 _CHANNEL_RECORDS: dict[str, Callable[[NatsBus, str, str, bytes, Any], None]] = {
-    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "askstate": NatsBus._on_ask_state}
+    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "askstate": NatsBus._on_ask_state,
+    "role": NatsBus._on_role_record}  # RT-6.70 step 5: the crown holder's role record

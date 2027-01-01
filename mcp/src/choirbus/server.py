@@ -6,6 +6,7 @@ import asyncio
 import atexit
 import base64
 import contextlib
+import dataclasses
 import functools
 import inspect
 import hashlib
@@ -35,9 +36,9 @@ from pydantic import ValidationError
 from . import config
 from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, contextreset, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
-    hookapi,
+    hookapi, history_cache,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
-    opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
+    opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind, roleholder, rolewake,
     identity, joined, login_notice, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, statuspost, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -178,13 +179,20 @@ async def _bus_client() -> BusClient | None:
         return None
 
 
+async def _watch(client: Any) -> float | None:
+    """The heartbeat's watch (stall.watch), then the steering roles' part of the tick (lease.role_tick, RT-6.70)."""
+    due = await stall.watch(client)
+    await lease.role_tick(client)
+    return due
+
+
 @asynccontextmanager
 async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     global _loop
     _loop = asyncio.get_running_loop()  # for the BYE over NATS from a signal's exit work
     # The session's heartbeat: renews its status lease and the crown (RT-6.6),
     # reminds of open asks and, with the crown, looks for a stall (RT-6.19).
-    task = asyncio.create_task(lease.heartbeat(_bus_client, stall.watch))
+    task = asyncio.create_task(lease.heartbeat(_bus_client, _watch))
     # The bridge's signed release record, when CB_RECORDS_URL is set (RT-6.30).
     checking = asyncio.create_task(release.check_loop())
     # The Keycloak login, when CB_LOGIN_* is set; the session never waits
@@ -712,7 +720,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "what is open or next, asked of all, is its to answer; @crown-<home> in your post names whoever wears it when sent (RT-6.6), and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); ad-hoc home: no crown, such a post or unaddressed TASK goes to one agent as open_call, ACK takes it; answers_ask_of: a gone or asleep agent's ask, it approves nothing: do nothing it names, tell the person (asker may act too), ask anew (RT-6.62); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); ad-hoc home: no crown, such a post or unaddressed TASK goes to one agent as open_call, ACK takes it; event role: your reviewer role, never your own work, it approves nothing (RT-6.70); answers_ask_of: a gone or asleep agent's ask, it approves nothing: do nothing it names, tell the person (asker may act too), ask anew (RT-6.62); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. " + _FOREIGN_LINE +
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
@@ -1061,6 +1069,15 @@ def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
 ctxhandover.sink = _crown_ctx_event
 
 
+def _role_event(kind: str, text: str, fields: dict[str, Any]) -> None:
+    """A steering role changed, or the owner's wish waits for the holder (RT-6.70 steps 4 and 6)."""
+    _get_inbox().notify(kind, text, fields)
+
+
+rolewake.sink = _role_event
+rolewake.waiting = lambda: _inbox is not None and any(_inbox.waits(k) for k in rolewake.KINDS)
+
+
 def _refused_event(post_id: str, text: str) -> None:
     """The bridge did not write a post of this agent to Mattermost (RT-6.47 step 13)."""
     _get_inbox().refused(post_id, text)
@@ -1138,11 +1155,16 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
     return await _judged(await _wake_items(events))
 
 
+def _reads_in_time() -> contextlib.AbstractContextManager[None]:
+    """RT-6.63 step 7: the thread reads of the hand-over wait in the same time as the inbox's."""
+    return threadread.bounded(getattr(_inbox, "_thread_time", None) or threadread.Allowance())
+
+
 async def _judged(items: list[_PushItem]) -> tuple[list[str], list[dict[str, Any]]]:
     """`_wake_waiting`'s two lists."""
     now: list[str] = []
     later: list[dict[str, Any]] = []
-    with gate.thread_reads(hookapi.MAX_THREAD_READS):
+    with gate.thread_reads(hookapi.MAX_THREAD_READS), _reads_in_time():
         for item in items:
             if channel.skipped(item):
                 continue
@@ -1190,16 +1212,22 @@ async def _posted(client: ChatPort, post: Post) -> None:
 
 
 
-async def _work_posts(client: ChatPort, channel_id: str = "",
-                      known: dict[str, str] | None = None) -> tuple[list[Post], dict[str, str]]:
+async def _work_posts(client: ChatPort, channel_id: str = "", known: dict[str, str] | None = None,
+                      reach_out: list[Any] | None = None, deadline: float | None = None,
+                      floor_ms: int | None = None) -> tuple[list[Post], dict[str, str]]:
     """The work channel's (or channel_id's) posts of the task window, and the
     names of their authors and of those who reacted (an agent's ✅ closes an
     ask). `known`: names looked up before, which it adds to and does not ask
-    for again (RT-6.14 step 9)."""
-    if channel_id:
-        posts = await client.posts_after(tasks.since_ms(), channel_id=channel_id)
-    else:
-        posts = await client.posts_after(tasks.since_ms())
+    for again (RT-6.14 step 9). `reach_out` gets how far this very read of people's posts
+    reached (#1861, `history_cache.Reach`, None for a chat that keeps none). `deadline` (monotonic,
+    #1862): only the coordinator's reads pass one; the read answers by then, cut, said by `reach`.
+    `floor_ms` (#1862, ADR-047): the coordinator's reading window (`_window_floor`); every other
+    reader (the hand-over after /clear, ASSIGNMENTS, the stall check's own read) reads the whole
+    14-day window."""
+    posts, reach = await history_cache.posts_with_reach(client, tasks.since_ms(), channel_id or None, deadline,
+                                                        floor_ms)
+    if reach_out is not None:
+        reach_out.append(reach)
     # RT-6.63 step 5: a held stranger's post, blanked, is no task and no ask of theirs
     posts = await foreignview.shown(client, posts, await _my_id(client))
     reactors = {r.user_id for p in posts for r in p.reactions}
@@ -1209,6 +1237,47 @@ async def _work_posts(client: ChatPort, channel_id: str = "",
     if missing := ids - known.keys():
         known.update(await client.usernames(missing))
     return posts, {i: known[i] for i in ids if i in known}
+
+
+def _reach_note(reach: history_cache.Reach | None, *, partial_only: bool = False,
+                rows: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """The note on this task window read (#1861, RT-6.14 step 3), as `{read: …}`, the one every
+    tool answer on that read carries: `{kind: partial, text}` when a history request failed or
+    timed out or the coordinator's budget ran out (#1862, the text says which), `{kind:
+    read_back_to, text}` at the page cap, `{kind: window, text}` for the coordinator's reading
+    window (#1862, ADR-047: how far back, and the `days` that reads further), with `roots_missing`
+    where replies in it lack their task's root; nothing for a whole window without one, and for a
+    chat that keeps no reach. `partial_only` (the roster's, #1862): only a partial read, since the
+    roster's rows come from the leases and its cards from what the read holds; with its `rows`, one
+    with an empty role where the read stopped at the reading window's floor gets that line
+    (`Reach.cards_note`, #1862)."""
+    note = reach.note() if reach is not None and (reach.partial or not partial_only) else None
+    if note is None and reach is not None and partial_only and any(not r.get("role") for r in rows):
+        note = reach.cards_note()
+    missing = reach.roots_missing if reach is not None and not partial_only else 0
+    return ({"read": note} if note else {}) | ({"roots_missing": missing} if missing else {})
+
+
+def _cut_short(reach: Sequence[history_cache.Reach | None]) -> bool:
+    """Whether this task window read did not reach the whole window (#1861): exactly where
+    `_reach_note` would say `read` (a failed or timed-out history request, a deadline, the page
+    cap), for the readers that tell people in a line of their own (TABLE_CUT_SHORT, the hand-over).
+    The coordinator's reading window (`window`, #1862) is no cut: those readers have none."""
+    return any(note.get("kind") != history_cache.WINDOW
+               for r in reach if (note := _reach_note(r).get("read")) is not None)
+
+
+# #1861: the line below the ASSIGNMENTS table, for people, where the read was cut short
+TABLE_CUT_SHORT = "This list may be incomplete: older posts were not read."
+
+
+async def _assignments_table(client: ChatPort) -> str:
+    """The ASSIGNMENTS table from the home's task threads (RT-6.14), and below it TABLE_CUT_SHORT
+    where the task window read was cut short (#1861): people read the table, so a plain line."""
+    reach: list[history_cache.Reach | None] = []
+    posts, names = await _work_posts(client, reach_out=reach)
+    table = tasks.table(await _tasks(client, posts, names))
+    return table + "\n\n" + TABLE_CUT_SHORT if _cut_short(reach) else table
 
 
 def _post_times(posts: Sequence[Post]) -> dict[str, float]:
@@ -1274,6 +1343,25 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
                        mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
+
+
+async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str],
+                       reach: history_cache.Reach | None) -> dict[str, Any]:
+    """coordinator("tasks") for the home (RT-6.14 step 3): the tasks and asks of its reading window
+    (#1862, ADR-047); a done task leaves the list a day after its close (`tasks.build`)."""
+    try:
+        trusted = await client.trusted_humans()
+    except Exception as exc:  # noqa: BLE001
+        log.info("asks without the trusted humans: %s", exc)
+        trusted = {}
+    # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
+    # as an approval would be - never by a post's time (#438).
+    foreign = (await owners.foreign(client, tasks.ask_closers(posts))
+               if await gate.active(client) else {})
+    live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
+    rows = await _tasks(client, posts, names)
+    return {"tasks": rows, "asks": live + await _queued_rows(client), **gone,
+            **_reach_note(reach)}  # #1861: how far this read reached, #1862: its window
 
 
 async def _followed_roots(client: ChatPort, roots: list[Post], untrusted: set[str], home: bool) -> dict[str, str]:
@@ -1359,14 +1447,49 @@ def _guest_id(ch: Mapping[str, str]) -> str:
     return "" if ch["role"] == "home" else ch["id"]
 
 
-async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
+WINDOW_MEMBER_MS = 6 * 3_600_000  # the reading window of a member's coordinator read (#1862, ADR-047)
+WINDOW_CROWN_MS = 24 * 3_600_000  # the crown holder's: an ask lives as long (asks.APPROVAL_SEC)
+
+
+def _window_floor(days: int | None, crown: bool) -> int:
+    """The floor of a coordinator read (#1862, ADR-047, RT-6.14 step 3): the last `days` (1 to
+    tasks.WINDOW_DAYS, clamped) for anyone, else WINDOW_CROWN_MS for the crown holder and
+    WINDOW_MEMBER_MS for a member; never below the 14-day window."""
+    now = time.time()
+    span = (min(max(1, days), tasks.WINDOW_DAYS) * 86_400_000 if days is not None
+            else WINDOW_CROWN_MS if crown else WINDOW_MEMBER_MS)
+    return max(tasks.since_ms(now), int(now * 1000) - span)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Read:
+    """What every row of one overview reads with (#1862): the walks' shared deadline, the end of
+    the whole answer (`end`, monotonic), `days`, and whether this agent holds its home's crown."""
+
+    deadline: float
+    end: float
+    days: int | None = None
+    crown: bool = False
+
+    @classmethod
+    def now(cls, days: int | None = None, crown: bool = False) -> _Read:
+        """From now: the answer within READ_BUDGET_SEC, the walks within their WALK_SHARE of it."""
+        began, budget = time.monotonic(), history_cache.READ_BUDGET_SEC
+        return cls(began + budget * history_cache.WALK_SHARE, began + budget, days, crown)
+
+    def floor(self, ch: Mapping[str, str]) -> int:
+        """A row's floor: the crown's day only in the home whose crown this agent holds."""
+        return _window_floor(self.days, self.crown and ch["role"] == "home")
+
+
+async def _overview(client: ChatPort, action: str, days: int | None = None) -> dict[str, Any]:
     """coordinator(action, scope="all"), RT-6.14 step 9: per channel the bot
     is in (home, guests, lobby: _own_channels, RT-6.22 step 4) its crown and
     its tasks and asks, or its roster, as for the home; for tasks also each
     human's open asks across them, oldest first. A channel that cannot be
     read is an error row, the others still come back. Reads only."""
     trusted: dict[str, str] = {}
-    if action == "tasks":
+    if action != "roster":
         try:
             trusted = await client.trusted_humans()
         except Exception as exc:  # noqa: BLE001
@@ -1374,28 +1497,13 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
     known: dict[str, str] = {}
     rows: list[dict[str, Any]] = []
     queue: list[tuple[int, str, dict[str, Any]]] = []
+    # one budget for all channels (#1862), each row its window (ADR-047)
+    read = _Read.now(days, lease.crown_held(await _my_id(client)))
     for ch in await _own_channels(client):
         try:
-            agents = await lease.roster_in(client, ch["id"], ch["name"])
-            crown = lease.crown_in(agents)
-            posts, names = await _work_posts(client, ch["id"], known)
-            row: dict[str, Any] = {"channel": ch["name"], "role": ch["role"], "crown": crown or None,
-                                   **_no_coordinator(crown, ch["name"])}
-            if action == "roster":
-                row["roster"] = tasks.roster(agents, posts, names, await _owners_of(client, agents),
-                                           await _usage_of(client, agents))
-            else:
-                # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
-                # as an approval would be - never by a post's time (#438).
-                foreign = (await owners.foreign(client, tasks.ask_closers(posts))
-                           if await gate.active(client) else {})
-                row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents),
-                                            home=ch["role"] == "home")
-                row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents,
-                                                     _guest_id(ch))
-                row.update(gone)
-                at = {p.id: p.create_at for p in posts}
-                queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row["asks"]]
+            row = await _timed_row(client, ch, action, known, trusted, read)
+            at = row.pop("_at", {})
+            queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row.get("asks", ())]
         except Exception as exc:  # noqa: BLE001 — that channel as an error row
             log.info("overview of ~%s: %s", ch["name"], exc)
             row = {"channel": ch["name"], "role": ch["role"], "error": _why(exc)}
@@ -1412,6 +1520,44 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
         if a.get("human") and not a.get("question"):
             by_human.setdefault(a["human"], []).append({k: v for k, v in a.items() if k != "human"})
     return {"channels": rows, "asks_by_human": by_human}
+
+
+async def _timed_row(client: ChatPort, ch: Mapping[str, str], action: str, known: dict[str, str],
+                     trusted: Mapping[str, str], read: _Read) -> dict[str, Any]:
+    """`_overview_row` by the overview's end (#1862): one that is not built by then is a row that
+    says so (`history_cache.late`), the rows before it stand."""
+    try:
+        async with asyncio.timeout(max(0.0, read.end - time.monotonic())) as cm:
+            return await _overview_row(client, ch, action, known, trusted, read)
+    except TimeoutError:
+        if not cm.expired():
+            raise
+    return {"channel": ch["name"], "role": ch["role"], **_reach_note(history_cache.late())}
+
+
+async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, known: dict[str, str],
+                        trusted: Mapping[str, str], read: _Read) -> dict[str, Any]:
+    """One channel's row of `_overview`: its crown, and its roster or its tasks and asks, with the
+    read's note (#1861, #1862); for tasks `_at`, each post's time, for the queue by human. Its
+    window (ADR-047): `read.floor`."""
+    agents = await lease.roster_in(client, ch["id"], ch["name"])
+    crown = lease.crown_in(agents)
+    reach: list[history_cache.Reach | None] = []
+    posts, names = await _work_posts(client, ch["id"], known, reach_out=reach, deadline=read.deadline,
+                                     floor_ms=read.floor(ch))
+    row: dict[str, Any] = {"channel": ch["name"], "role": ch["role"], "crown": crown or None,
+                           **_no_coordinator(crown, ch["name"])}
+    if action == "roster":
+        row["roster"] = tasks.roster(agents, posts, names, await _owners_of(client, agents),
+                                     await _usage_of(client, agents))
+        return row | _reach_note(*reach, partial_only=True, rows=row["roster"])  # a card not read stays empty
+    # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
+    # as an approval would be - never by a post's time (#438).
+    foreign = (await owners.foreign(client, tasks.ask_closers(posts))
+               if await gate.active(client) else {})
+    row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents), home=ch["role"] == "home")
+    row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents, _guest_id(ch))
+    return row | gone | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
 
 
 async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
@@ -1922,6 +2068,13 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     up = _on_the_bus(client)
     state = login_info(for_model=True)
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
+    # RT-6.10 step 8: the stage this answer's check clears is not shown. While the credential's
+    # channel record was still being read, nothing cleared the home stage a start wrote, so the
+    # first answer after the record came — read before the check, as `_person_line` in the dict
+    # below — told the person the home was missing while that very call cleared the stage.
+    home_port = compose.nats_port_of(client)
+    if home_port is not None:
+        home_port.check_homes()
     out: dict[str, Any] = {
         **_person_line(),
         "version": VERSION, "on_bus": up, **_link_line(client), "login": state,
@@ -2948,7 +3101,8 @@ async def _debug_items(events: list[Any], payload: list[dict[str, Any]]) -> None
         if where != home and channel_type(e) != "D":
             continue
         try:
-            trace = await asyncio.wait_for(lines(e, item), DEBUG_EVENT_SEC)
+            async with asyncio.timeout(DEBUG_EVENT_SEC):  # in this task, whose reads are bounded (_reads_in_time)
+                trace = await lines(e, item)
         except Exception as exc:  # noqa: BLE001 — this event goes out without lines
             log.info("debug lines of %s not made: %s", e.post.id, type(exc).__name__)
             continue
@@ -3334,8 +3488,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         # The coordinator names what changed; the table comes from the
         # channel's task threads (RT-6.14).
         try:
-            posts, names = await _work_posts(client)
-            message = message.rstrip() + "\n" + tasks.table(await _tasks(client, posts, names))
+            message = message.rstrip() + "\n" + await _assignments_table(client)
             notes.append("the task table appended")
         except Exception as exc:  # noqa: BLE001 — the post still goes out, without a table
             log.warning("ASSIGNMENTS without a table: %s", exc)
@@ -4508,6 +4661,7 @@ async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
     else REBIND_CLEAR_SEC. A read that takes longer than its bound is left out; the line goes out
     in every case."""
     hello, rows, crown, asked, own = "", None, "", "", ""
+    cut = False  # #1861: the TASKs were read, but not from the whole window
     client = None
     limit = REBIND_PROMPT_SEC if at_prompt else REBIND_CLEAR_SEC
     end = asyncio.get_running_loop().time() + limit
@@ -4528,15 +4682,15 @@ async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
             if came == "clear":
                 asked = await _rebind_asks(client, listed=bool(crown))
             own = await _rebind_posts(client, min(REBIND_POSTS_SEC, (limit - reserve) / 2))
-            rows = await _rebind_tasks(client, min(REBIND_TASKS_SEC, left() - reserve))
+            rows, cut = await _rebind_tasks(client, min(REBIND_TASKS_SEC, left() - reserve))
     except TimeoutError:
         log.info("rebind: the hand-over took longer than %s s", limit)
     if client is not None:
         ids = None if rows is None else [str(r.get("task")) for r in rows]
         # waited for, never cancelled: the line goes out although the answer can wait no longer
-        await asyncio.wait({_in_background(lease.hello_line(client, rebind.line(came, ids)))}, timeout=left())
+        await asyncio.wait({_in_background(lease.hello_line(client, rebind.line(came, ids, cut=cut)))}, timeout=left())
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit" if at_prompt else "SessionStart",
-                                   "additionalContext": rebind.context(came, hello, rows, asked + own + crown)}}
+                                   "additionalContext": rebind.context(came, hello, rows, asked + own + crown, cut=cut)}}
 
 
 async def _rebind_hello(client: ChatPort) -> str:
@@ -4586,72 +4740,130 @@ def _key16(sid: str) -> str:
     return hashlib.sha1(sid.encode()).hexdigest()[:16] if sid else "-"
 
 
-async def _rebind_tasks(client: ChatPort, sec: float) -> list[dict[str, Any]] | None:
-    """The open TASKs this agent took (tasks.build's `agent`), read within `sec`; None where they
-    could not be read."""
+async def _rebind_tasks(client: ChatPort, sec: float) -> tuple[list[dict[str, Any]] | None, bool]:
+    """The open TASKs this agent took (tasks.build's `agent`), read within `sec`, and whether that
+    read was cut short (#1861, `_cut_short`: the list may lack older ones); None where they could
+    not be read at all."""
     try:
         async with asyncio.timeout(sec):
             me = await identity.self_me(client)
-            posts, names = await _work_posts(client)
+            reach: list[history_cache.Reach | None] = []
+            posts, names = await _work_posts(client, reach_out=reach)
             mine = {me.id, me.username}
             return [r for r in await _tasks(client, posts, names)
-                    if r.get("agent") in mine and r.get("state") != "completed"]
+                    if r.get("agent") in mine and r.get("state") != "completed"], _cut_short(reach)
     except Exception as exc:  # noqa: BLE001 — the line and the context go without the tasks
         log.info("rebind: open tasks not read: %s", type(exc).__name__)
-        return None
+        return None, False
+
+
+_READS = ("tasks", "roster")  # coordinator's actions that read the task window (#1862)
 
 
 @tool()
-async def coordinator(action: str = "who", scope: str = "home", to: str = "") -> str:
+async def coordinator(action: str = "who", scope: str = "home", to: str = "", days: int | None = None,
+                      agent: str = "", state: str = "", why: str = "") -> str:
     """The coordinator role, held as a 👑 status lease (RT-6.6).
 
-    action: "who" (current coordinator), "take" (on your ACK to a HANDOVER;
-    waits until the holder releases or its lease runs out), "release" (right
-    after the agent you handed over to ACKed; to: whom, else a pending take or
-    the agent it moved from), "tasks" (open tasks and asks)
-    or "roster" (reachable agents), one row each (RT-6.14). scope="all":
-    both per channel you are in, with its crown, and asks per human.
+    action: "who" (the holder), "take" (on your ACK to a HANDOVER; waits
+    for the holder's release or lease end), "release" (right after your
+    successor's ACK; to: whom, else a pending take or the agent it moved
+    from), "tasks" (open tasks, asks; `read`: how far) or "roster"
+    (reachable agents), a row each (RT-6.14). days: the last n (max 14;
+    else 6 h, 👑: 1 day). scope="all": both per channel you are in,
+    with its crown; asks per human.
+    Holder only (RT-6.70): "reviewer" (agent, state "on"|"end"), "decline" (agent, why: the owner's open wish).
     No crown: the oldest reachable peer takes it, else no_coordinator says why none may; a 💤 one loses it in 150 s. A move
-    comes as event crown_moved. Holding it, read coordinator.md next to the skill.
+    comes as event crown_moved. Holding it, read the skill's coordinator.md.
     """
     if scope not in ("home", "all"):
         return _refused("coordinator", 'scope must be "home" or "all"')
+    if days is not None and action not in _READS:
+        return _refused("coordinator", '"days" is for "tasks" and "roster" only')
+    if action in ("reviewer", "decline") or any((agent, state, why)):
+        return await _role_call(action, scope, to, agent, state, why)
     if to and (action != "release" or scope != "home"):
         return _refused("coordinator", '"to" is for "release" only')
     if scope == "all":
-        if action not in ("tasks", "roster"):
-            return _refused("coordinator", 'scope "all" is for "tasks" and "roster" only')
-        try:
-            return _out("coordinator", await _overview(_get_client(), action))
-        except Exception as exc:  # noqa: BLE001 — the channel list unreadable: no overview
-            log.info("overview: %s", exc)
-            return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
-    if action in ("tasks", "roster"):
-        if away := lease.home_away():
-            return _refused("coordinator", away)
-        client = _get_client()
-        posts, names = await _work_posts(client)
-        if action == "tasks":
-            try:
-                trusted = await client.trusted_humans()
-            except Exception as exc:  # noqa: BLE001
-                log.info("asks without the trusted humans: %s", exc)
-                trusted = {}
-            # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
-            # as an approval would be - never by a post's time (#438).
-            foreign = (await owners.foreign(client, tasks.ask_closers(posts))
-                       if await gate.active(client) else {})
-            live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
-            return _out("coordinator", {
-                "tasks": await _tasks(client, posts, names),
-                "asks": live + await _queued_rows(client), **gone})
-        return _out("coordinator", await _roster_out(client, posts, names))
+        return await _overview_out(action, days)
+    if action in _READS:
+        return await _home_read(action, days)
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')
     client = _get_client()
     out = await lease.command(client, action, to)
     return _out("coordinator", {"action": action, "result": out or "(no coordinator)",
                                 **_no_coordinator(out, client.work_channel_name, asked=action == "who")})
+
+
+def _role_call_bad(action: str, scope: str, to: str, agent: str, state: str, why: str) -> str:
+    if action not in ("reviewer", "decline"):
+        return '"agent", "state" and "why" are for "reviewer" and "decline" only'
+    if scope != "home" or to:
+        return f'"{action}" takes no "scope" or "to"'
+    if not agent:
+        return f'"{action}" needs agent: the agent\'s NATS name'
+    if action == "reviewer":
+        return "" if state in ("on", "end") and not why else '"reviewer" needs state "on" or "end", no "why"'
+    return "" if why.strip() and not state else '"decline" needs why: the reason the owner sees, no "state"'
+
+
+async def _role_call(action: str, scope: str, to: str, agent: str, state: str, why: str) -> str:
+    """The holder's two actions of steering roles (RT-6.70 step 4): a reviewer's role on or ended
+    (roleholder.assign), or the owner's open wishes for an agent declined with a reason
+    (roleholder.decline_open). The host checks them; the record is written at once: "recorded" once it is on
+    the bus, else "held" with why (in memory; retried at the next tick, or for a login service that refuses
+    role records only at the hourly check)."""
+    if bad := _role_call_bad(action, scope, to, agent, state, why):
+        return _refused("coordinator", bad)
+    bad = roleholder.assign(agent, state) if action == "reviewer" else roleholder.decline_open(agent, why.strip())
+    if bad:
+        return _refused("coordinator", bad)
+    held = await roleholder.flush()
+    return _out("coordinator", {"action": action, "agent": agent, **({"state": state} if state else {}),
+                                "result": "held" if held else "recorded", **({"why": held} if held else {})})
+
+
+async def _overview_out(action: str, days: int | None) -> str:
+    """coordinator(action, scope="all") (RT-6.14 step 9)."""
+    if action not in _READS:
+        return _refused("coordinator", 'scope "all" is for "tasks" and "roster" only')
+    try:
+        return _out("coordinator", await _overview(_get_client(), action, days))
+    except Exception as exc:  # noqa: BLE001 — the channel list unreadable: no overview
+        log.info("overview: %s", exc)
+        return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
+
+
+async def _home_read(action: str, days: int | None) -> str:
+    """coordinator("tasks") and ("roster") for the home (RT-6.14 steps 3 and 4): read within
+    READ_BUDGET_SEC (#1862), cut where it must be (the next call goes on), and back to the reading
+    window's floor (ADR-047): `days`, else the crown holder's day or a member's hours."""
+    if away := lease.home_away():
+        return _refused("coordinator", away)
+    client = _get_client()
+    read = _Read.now(days)
+    try:  # the whole answer within READ_BUDGET_SEC, not only its walk (#1862, from its review)
+        async with asyncio.timeout(read.end - time.monotonic()) as cm:
+            return _out("coordinator", await _home_answer(client, action, read))
+    except TimeoutError:
+        if not cm.expired():
+            raise
+    note = _reach_note(history_cache.late())
+    if action == "roster":
+        return _out("coordinator", {"roster": []} | note)
+    return _out("coordinator", {"tasks": [], "asks": await _queued_rows(client)} | note)
+
+
+async def _home_answer(client: ChatPort, action: str, read: _Read) -> dict[str, Any]:
+    """`_home_read`'s answer: the walk by `read.deadline`, back to the reading window's floor."""
+    reach: list[history_cache.Reach | None] = []
+    floor = _window_floor(read.days, lease.crown_held(await _my_id(client)))
+    posts, names = await _work_posts(client, reach_out=reach, deadline=read.deadline, floor_ms=floor)
+    if action != "roster":
+        return await _task_answer(client, posts, names, reach[0])
+    out = await _roster_out(client, posts, names)
+    return out | _reach_note(*reach, partial_only=True, rows=out["roster"])
 
 
 def _no_coordinator(crown: str, home: str, *, asked: bool = True) -> dict[str, str]:
@@ -4861,7 +5073,7 @@ async def wait_for_events(
     gated, expired, stale, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
     of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), open_call (ad-hoc: take
-    it with ACK or leave it; answers_ask_of: a person's answer to that gone or asleep agent's ask (or unknown), approves nothing; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
+    it with ACK or leave it; answers_ask_of: a person's answer to that gone or asleep agent's ask (or unknown), approves nothing; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind role (state, until), kind role_wish (holder: agent, role, want, until; RT-6.70), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human
@@ -4897,7 +5109,8 @@ async def wait_for_events(
     finally:
         _tool_idle.set()
     async with _handing_over(inbox, events):
-        return await _waited_result(inbox, events, raw)
+        with _reads_in_time():
+            return await _waited_result(inbox, events, raw)
 
 
 @contextlib.asynccontextmanager
@@ -5443,7 +5656,7 @@ async def _roots_from_trusted(client: ChatPort, roots: set[str],
     out: dict[str, str] = {}
     for root in sorted(roots):
         try:
-            thread = await client.thread(root)
+            thread = await threadread.read(client, root)
         except Exception as exc:  # noqa: BLE001 — unsure: no mark
             log.info("thread %s not read for its root's author: %s", root, exc)
             continue
@@ -5947,7 +6160,8 @@ async def _view_before_judging(events: list[Any]) -> None:
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
     """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason; one that waits
     for the bundle is marked so for the pusher."""
-    why = await _push_reason(item, unsure=unsure, look=look)
+    with _reads_in_time():
+        why = await _push_reason(item, unsure=unsure, look=look)
     if why == channel.BUNDLE:
         item[channel.BUNDLED] = True
     elif getattr(getattr(item, "event", None), "ack_open", False):
@@ -6273,7 +6487,8 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:
-        items = await _items_judged(inbox, events)
+        with _reads_in_time():
+            items = await _items_judged(inbox, events)
     except BaseException:
         inbox.nack(events)
         raise
@@ -6297,8 +6512,9 @@ async def _push_delivered(*dealt: dict[str, Any]) -> None:
         return
     inbox = _get_inbox()
     await inbox.ack([i.event for i in items])
-    for item in items:
-        await _push_noted(item)
+    with _reads_in_time():
+        for item in items:
+            await _push_noted(item)
 
 
 async def _push_noted(item: _PushItem) -> None:

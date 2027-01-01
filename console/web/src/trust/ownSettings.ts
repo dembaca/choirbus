@@ -26,7 +26,7 @@ export type FollowRecord = Signed & {
   home: string; persons: string[]; owner: "named" | "any"; sandboxed: "yes" | "no"; repo: string; hosts: string[]
 }
 
-export type PatternRecord = Signed & { home: string; pattern: Pattern; partners: "allowed" | "none" }
+export type PatternRecord = Signed & { home: string; pattern: Pattern; partners: "allowed" | "none"; reviewers?: "designated" }
 export type MandateRecord = Signed & { home: string; coordinator: string; note: string }
 
 /** Why the newest record cannot be named as the setting, though the person signed one: two of one second, one of the
@@ -44,7 +44,12 @@ export type Found<R> =
 /** A record that counts for nothing: `reason` is the short word of the rule it breaks. `gone`: when the key it names
  * was removed from the person's list, for a record that names them and such a key. Its signature
  * cannot be checked any more, since the list keeps no public key of a removed one. */
-export interface Refused { at: number; home: string; kind: Kind | null; iat: number | null; reason: string; gone?: number }
+export interface Refused {
+  at: number; home: string; kind: Kind | null; iat: number | null; reason: string; gone?: number
+  /** Of a record of one home refused as `iat-future`: null where its signature checked, else the rule it breaks. Its
+   * time is checked first, as the hosts do, so only this says whether the person signed it. */
+  checked?: string | null
+}
 /** A record without a signature (RT-6.64): never a setting here. */
 export interface Bare { at: number; home: string; kind: UnsignedKind; iat: number }
 
@@ -111,10 +116,11 @@ export const endsFollow = (r: Pick<FollowRecord, "persons" | "owner">): boolean 
 /** Of two follows of the same second the one that ends the follow wins, else the one that came first stays. */
 const followWins = (next: Held<FollowRecord>): boolean => endsFollow(next.record)
 
-/** Of two patterns of the same second, whatever came first: `coordinator`, then partners `none`, then the lower digest. */
+/** Of two patterns of the same second, whatever came first: `coordinator`, then partners `none`, then no reviewers
+ * (`pattern._newer`, RT-6.70 step 8), then the lower digest. */
 function patternWins(next: Held<PatternRecord>, held: Held<PatternRecord>): boolean {
   const rank = ({ record }: Held<PatternRecord>): number =>
-    (record.pattern === "coordinator" ? 2 : 0) + (record.partners === "none" ? 1 : 0)
+    (record.pattern === "coordinator" ? 4 : 0) + (record.partners === "none" ? 2 : 0) + (record.reviewers !== "designated" ? 1 : 0)
   return rank(next) === rank(held) ? next.digest < held.digest : rank(next) > rank(held)
 }
 
@@ -162,8 +168,8 @@ class Reading {
     else this.refuse(d.home, at, c, "kind") // a key's object: no host takes one from here (ADR-038)
   }
 
-  private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } }, reason: string, gone: { gone?: number } = {}): void {
-    this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...gone })
+  private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } }, reason: string, more: Pick<Refused, "gone" | "checked"> = {}): void {
+    this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...more })
   }
 
   /** Whether the record names the person themselves and a key that is not on their list: `signer-key` says so, and
@@ -220,7 +226,8 @@ class Reading {
       await checkSigner(c, this.me, this.keys)
     })
     if (reason !== null) {
-      this.refuse(home, at, c, reason, this.gone(c, reason))
+      const checked = reason === "iat-future" ? { checked: await broken(() => checkSigner(c, this.me, this.keys)) } : {}
+      this.refuse(home, at, c, reason, { ...this.gone(c, reason), ...checked })
       if (this.offList(c, reason)) await this.unlisted(state, c, kind, at)
       return
     }
@@ -282,6 +289,44 @@ function fullHomes(records: Delivered[]): string[] {
   for (const { home } of records) count.set(home, (count.get(home) ?? 0) + 1)
   return [...count].filter(([, n]) => n >= SUBJECT_KEEPS).map(([home]) => home)
 }
+
+/** Per home of the person's, the `pattern` record that counts (RT-6.70 step 8), and the homes whose subject held
+ * as many records as the stream keeps. */
+export interface OwnPatterns { found: Map<string, Found<PatternRecord>>; full: string[] }
+
+/** The person's `pattern` records out of the same deliveries as `ownSettings`. */
+export async function ownPatterns(records: Delivered[], me: string, keys: KeysView, now: number): Promise<OwnPatterns> {
+  return patternsOf(await ownSettings(records, me, keys, now))
+}
+
+/** The rule a refused record's signature breaks, as far as it was checked; null where it checked. */
+const signatureRule = (r: Refused): string | null | undefined => r.reason === "iat-future" ? r.checked : r.reason
+
+/** The patterns of what `ownSettings` judged, for the switch (RT-6.70 step 8). A record dated ahead of this clock
+ * whose signature checked puts its home in doubt, numbered by it, so no older one is signed over it; one whose
+ * signature did not check counts for nothing, for the number neither. Where a record came that no key on the list
+ * could check (`not-pinned`: a list that cannot be used, or an empty one and a record not by a removed key of the
+ * person's) and nothing else holds, nothing can be told: `unknown`, never `none`. A record of the person's by a key
+ * not on a usable list, an empty one too, puts its home in doubt already (`suspended`, #1768, `ownSettings`). */
+export function patternsOf(own: OwnSettings): OwnPatterns {
+  const found = new Map(own.pattern)
+  const ahead = new Map<string, number>()
+  for (const r of own.refused) {
+    if (r.kind !== "pattern") continue
+    const rule = signatureRule(r)
+    if (r.reason === "iat-future" && rule === null && r.iat !== null) ahead.set(r.home, Math.max(r.iat, ahead.get(r.home) ?? 0))
+    else if (rule === "not-pinned" && found.get(r.home)?.state === "none") found.set(r.home, { state: "unknown" })
+  }
+  for (const [home, iat] of ahead) {
+    const was = found.get(home)
+    found.set(home, { state: "doubt", why: "future", iat: Math.max(iat, was?.state === "doubt" ? was.iat : 0) })
+  }
+  return { found, full: own.full }
+}
+
+/** A home no record came on has none. */
+export const patternOf = (p: OwnPatterns, home: string): Found<PatternRecord> =>
+  p.found.get(home) ?? { state: p.full.includes(home) ? "unknown" : "none" }
 
 /** The person's settings out of everything their trust subjects delivered, in the stream's order. `me`: their
  * anchor, in either spelling; `keys`: their own key list; `now`: seconds. The caller knows whether everything came. */

@@ -7,7 +7,7 @@ import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignSto
 import { LIFE, type ForeignLevel } from "../trust/signedobj"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type SignerKey } from "../trust/unsigned"
 import {
-  goneHomes, held, homesFor, sendRecord, stillLacking, targetsFor, type Gone, type Sent, type Targets,
+  goneHomes, held, holdersOf, homesFor, sendRecord, settled, stillLacking, targetsFor, type Gone, type Sent, type Targets,
 } from "./approvalsSign"
 import {
   endedForeign, entriesOf, foreignBox, foreignNumbers, foreignOver, NO_FOREIGN_PICKS, statedForeign, type ForeignPicks,
@@ -26,6 +26,8 @@ import { loginOld, otherPerson, thenFresh } from "./freshLogin"
 export interface ForeignIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
   mine?: readonly MyAgent[] | null
+  /** The homes without an agent of theirs where the login service gives the login the right (#1902, `waitsIn`): the record waits there. */
+  waits?: readonly string[]
   view: KeysView | null
   /** What was read back from the bus (RT-6.52 step 1f). */
   own: Own
@@ -97,7 +99,7 @@ async function sendForeign(i: Parameters<typeof signForeign>[0], { raw, iat, unt
   })
 }
 
-const targets = ({ data, mine, me }: ForeignIn): Targets => targetsFor(data, mine, me.anchor ?? "")
+const targets = ({ data, mine, me, waits }: ForeignIn): Targets => targetsFor(data, mine, me.anchor ?? "", waits)
 
 const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? null
 
@@ -243,11 +245,13 @@ function sendMissing(at: Acting): void {
   const asked = askedOf(at, undefined)
   const still = async (): Promise<void> => { await mayGo(input.api, anchor, last.unsigned); asked.person() }
   const send = async (): Promise<Sent<SavedForeign>> => {
+    // a home that holds this very record already is skipped (#1902); asked first, so nothing waits after the checks
+    const record = settled(last, await holdersOf(input.api, last.envelope))
     await still()
     asked.check()
     const { required, gone } = targets(input)
     return sendRecord({
-      api: input.api, record: last, homes: stillLacking(last, nowSec(), gone), required, keep: keep(anchor),
+      api: input.api, record, homes: stillLacking(record, nowSec(), gone), required, keep: keep(anchor),
       patient: patient(anchor, signing.waiting(input.me), still),
     })
   }

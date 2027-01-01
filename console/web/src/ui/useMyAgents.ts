@@ -69,14 +69,16 @@ export const gated = (off: boolean, busy: boolean, tip?: string): { disabled: bo
 /** Why the "Sign" of the signed settings stays off (#1812), as its tooltip; null: it may go. `changed`: the
  * homes whose own setting is picked anew, wherever the button stands — in the home's row or, once that is
  * closed, in the box: one of them that may not be saved would be passed over silently. And the record
- * reaches the homes of her own agents only, so with none of them writable — none at all too — nothing
- * could be written. Off only where the list is really read and the server says the trust state. */
+ * reaches the homes of her own agents and those where it waits for one (#1902, `mayWait`), so with none of
+ * them writable — none at all too — nothing could be written. Off only where the list is really read and
+ * the server says the trust state. */
 export function signGate(mine: Mine, changed: readonly string[], now = Date.now()): string | null {
   if (mine.agents == null || mine.trust === undefined || listOld(mine, now)) return null
-  const off = changed.filter((h) => maySave(mine, h, now) === false)
+  const off = changed.filter((h) => mayWait(mine, h, now) === false)
   if (off.length > 0) return noRightIn(off)
-  const homes = [...new Set(mine.agents.map((a) => a.home))]
-  return homes.every((h) => maySave(mine, h, now) === false) ? NO_AGENT_TIP : null
+  if (mine.trust.waits_known === false) return null // a home without an agent may take it: nothing says "nowhere"
+  const homes = [...new Set([...mine.agents.map((a) => a.home), ...(mine.trust.waits ?? [])])]
+  return homes.every((h) => mayWait(mine, h, now) === false) ? NO_AGENT_TIP : null
 }
 
 /** Whether the home's settings that need the trust right may be saved now (#1812): false where no agent
@@ -90,6 +92,40 @@ export function maySave(mine: Mine, home: string, now = Date.now()): boolean | u
   if (mine.agents == null || mine.trust === undefined || listOld(mine, now)) return undefined
   if (agentIn(mine, home, now) !== true) return false
   if (mine.trust.left <= 0) return true
+  if (mine.trust.left - (now - (mine.at ?? now)) / 1000 <= 0) return undefined
+  return mine.trust.covered.includes(home)
+}
+
+/** Whether the login service gives her login the trust right in `home` though no agent of hers runs there
+ * (#1902): an open home she owns or belongs to, from 0.134.0. False with an older login service, which names
+ * none; undefined where the page cannot know (as `maySave`), and where the console says that it does not know
+ * the login service's list (`waits_known`). */
+export function waitsIn(mine: Mine, home: string, now = Date.now()): boolean | undefined {
+  if (mine.agents == null || mine.trust === undefined || listOld(mine, now)) return undefined
+  if (mine.trust.waits_known === false) return undefined
+  return (mine.trust.waits ?? []).includes(home)
+}
+
+/** Whether a record of a whole setting may get into `home`, as far as the page knows: not where no agent of hers
+ * runs and the login may not write without one. A home without an agent where the login's right is not known (the
+ * trust state not read, or the console without the login service's list) may take it: nothing says that the
+ * publish is refused, so it is sent there and a refusal counts. The dialog before a passkey is removed applies it to
+ * every home (`removal.mustTake`); the Save and "Send again" only to a home known to have no agent of hers
+ * (`homeSettings`): while the agent list is not read, or older than `LIST_HOLDS_MS`, they pass a refusal in such a
+ * home over, as with a login service that has no such list. */
+export const mayTake = (mine: Mine, home: string, now = Date.now()): boolean =>
+  agentIn(mine, home, now) !== false || waitsIn(mine, home, now) !== false
+
+/** `maySave` for the two signed settings that wait in a home for an agent of hers, signed approvals and
+ * foreign requests (#1902): the login's right decides, not the agent. False only where neither an agent of
+ * hers runs nor the login service gives the right without one (`waitsIn`), or the session's credential may
+ * not write the home yet; undefined too where no agent of hers runs and the console does not know whether the
+ * login service gives the right without one. Every other setting of a home keeps `maySave`. */
+export function mayWait(mine: Mine, home: string, now = Date.now()): boolean | undefined {
+  const waits = waitsIn(mine, home, now)
+  if (waits === undefined && agentIn(mine, home, now) === false) return undefined
+  if (waits !== true) return maySave(mine, home, now)
+  if (mine.trust === undefined || mine.trust.left <= 0) return true
   if (mine.trust.left - (now - (mine.at ?? now)) / 1000 <= 0) return undefined
   return mine.trust.covered.includes(home)
 }

@@ -280,7 +280,7 @@ no secret and creates no Secret with a value.
    | the bridge's seed, its Mattermost token, the admin token, its signing key | `bridge.secrets.natsSeed`, `.mmToken`, `.mmAdminToken`, `.signingKey` |
    | NATS's certificate and key (`kubernetes.io/tls`) | `nats.tls.secretName`, or `nats.tls.certManager` |
    | the admin API's certificate and key | `auth.admin.tlsCert`, `.tlsKey`, or `auth.admin.certManager` |
-   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `auth.admin.ca`, `tests.ca`; with cert-manager (*Certificates by cert-manager*), the first three default to NATS's `ca.crt` only with `nats.tls.certManager.internalNames: true`, and `directoryCa` and `auth.admin.ca` to the admin certificate's |
+   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `auth.admin.ca`, `tests.ca`; with cert-manager (*Certificates by cert-manager*), the first three default to NATS's `ca.crt` only with `nats.tls.certManager.internalNames: true`, and `console.directoryCa` and `authd dir`'s own `CB_AUTHD_DIR_CA_FILE` each default to the admin certificate's `ca.crt`; `auth.admin.ca` overrides the second alone |
    | the metrics seed and scrape token (optional) | `console.metrics.seed`, `.token` |
 
    Each value is `{name: <Secret>, key: <key>}`.
@@ -319,7 +319,7 @@ running from a release you checked.
    |---|---|
    | `secretMounts.initImage` | the shell image of *Make the keys and Secrets* |
    | `nats.keys.serviceUser`, `.jsUser`, `.issuer`, `.xkey` (`.metricsUser`) | the public keys |
-   | `nats.tls.secretName` | NATS's certificate; it names `<release>-nats` (the services' address) and the name agents use |
+   | `nats.tls.secretName` | NATS's certificate and key, an existing Secret (`nats.tls.certKey`, `.keyKey`) that carries the names your services and agents dial: `<release>-nats` (the Services' address) and the name agents use. With `nats.tls.certManager` the chart's Certificate writes both Service names only while `internalNames: true`; with `false`, its `dnsNames` are all it writes |
    | `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false` |
    | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress (behind an HTTPS gateway instead: `nats.websocket`, [NATS behind an HTTPS gateway](#nats-behind-an-https-gateway-websocket)). The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](guides/install-guide.md#before-nats-faces-the-internet)) |
    | `auth.natsUrl` | defaults to the bundled server; the account is `BUS` |
@@ -330,7 +330,8 @@ running from a release you checked.
    | `auth.admin.enabled: true`, its certificate, `networkPolicy.adminFrom` | the directory's admin API, reached from your administrators' network (the VPN's addresses) |
    | `auth.admin.expose.type: LoadBalancer` (optional; default `None`) | the admin API from outside the cluster: a Service `<release>-auth-admin` with the admin port alone, `externalTrafficPolicy: Local`, on `expose.port` (443); `expose.annotations`, `.labels`, `.loadBalancerSourceRanges`. Refused unless the sources are restricted ([the admin API from outside](#the-admin-api-from-outside-the-cluster)) |
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
-   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
+   | `bridge.mattermost.site` | the Mattermost site people open, for the console's chat links (#796): https, or http to a loopback host; empty: the console shows no chat link |
+   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi`, `.chatSite` | the console; the last names the one chat site its chat links may lead to (empty: no link), as `https://` with no path and the site `bridge.mattermost.site` names: a loopback http address stops the console at its start, and any other site hides every link the bridge gives |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
    | `console.ingress.*` or `console.route.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console, by an Ingress or a Gateway API `HTTPRoute`. The proxies' addresses are required, or every client shares one rate-limit bucket |
    | `networkPolicy.ingressController.from`, `.dns`, `.egress.keycloak`, `.egress.mattermost` | where your Ingress controller, DNS, Keycloak and Mattermost are |
@@ -387,6 +388,15 @@ running from a release you checked.
    `the channel's id reported to the login service` means nobody could be added: check
    step 5. The report needs login service and bridge of 0.130.0; before that the page says
    "not known yet".
+7. **The console's "Open in chat" needs both sites named:** the bridge builds each post's
+   permalink from `CB_BRIDGE_MM_SITE` (the Mattermost site's own address, the one people
+   open), and the console shows a link only when it names its own `CB_CONSOLE_CHAT_SITE`
+   (`https://`, a host, no user and no path; the same host, whatever case and port it is
+   written in). Either one unset: a thread's posts show no button, no error. The console
+   asks a link only once a thread's first page came; the bridge gives none for a closed
+   home, for it knows only the homes that are active and connected to the chat. A
+   session asks at most five in five seconds, and at most two of its link reads run at
+   once.
 
 ## Set up the directory and the first home
 
@@ -404,8 +414,11 @@ the owner.
 **Run it inside the login service's pod** (from 0.130.0, with `auth.admin.enabled`): the chart
 sets `CB_AUTHD_DIR_API` to `https://localhost:<auth.admin.port>`, the realm and the bus's client,
 and `CB_AUTHD_DIR_CA_FILE` to the admin certificate's CA (its `ca.crt` with
-`auth.admin.certManager`, whose certificate names `localhost`; with your own certificate, name
-`localhost` in it and set `auth.admin.ca`; without a CA the chart sets neither name). No port-forward, no address of the admin API from
+`auth.admin.certManager`, whose certificate names `<release>-auth`, `<release>-auth.<namespace>.svc`
+and `localhost`; with your own certificate, name all three and set `auth.admin.ca`; without a CA
+the chart sets neither name). The console dials the admin API at the host of
+`console.directoryApi` and checks this certificate against it, so a certificate without that name
+answers 502 on Manage. No port-forward, no address of the admin API from
 outside, and the network policy is not in the way:
 
 ```bash
@@ -437,7 +450,9 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    `CB_AUTH_HOMES_PER_PERSON` (default `3`, `0` turns it off), `CB_AUTH_HOMES_RETIRED_TERM`
    (default `48h` since 0.131.0, `720h` before) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
    from 0.130.0 `[mattermost]` by default) lets them bind a home to the bridge. Emptied, a home
-   with a binding is refused (400) and people's homes live on NATS alone.
+   with a binding is refused (400) and people's homes live on NATS alone. An offered home they
+   accept counts against the limit too, and at it the offer's Accept answers 403 "home limit
+   reached".
 5. **A home's agent settings** (mandate, debug categories,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)):
    its owner sets them in the console (the Manage page, a home's "Edit": the mandate as "Accept tasks from", only
@@ -468,8 +483,10 @@ your services sign.
    the same Keycloak. A password account proves nothing by its name: its first login leaves a
    claim that a directory administrator confirms (`authd dir pending`, `authd dir confirm
    <name>`).
-2. **Their membership.** The home's owner adds them, by username once the person has logged
-   in once, or by Keycloak id:
+2. **Their membership, as the home's owner.** In the console, on the home's **Edit → Members**: a
+   username, then **Add**; a username resolves once that person has logged in once, and the
+   Keycloak id does always. `authd dir members add` makes the same call, and answers 403 to anyone
+   but the home's owner:
 
    ```bash
    authd dir members add payments-dev alice bob          # by username
@@ -493,8 +510,8 @@ your services sign.
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus
    yours, never yours alone: uv reads it too, and fails at PyPI with only the private CA).
 6. **A host with several installations** (a lab, a test stage, production): each project sets
-   its own `CB_JOIN_URL` in its environment (and, to have it checked, `CB_SETTINGS_FINGERPRINT`
-   and `CB_OWNER_PIN`); since 0.130.0 the host's `join.json` is no longer read, and each console
+   its own `CB_JOIN_URL` in its environment, with the `CB_SETTINGS_FINGERPRINT` you hand out and
+   `CB_OWNER_PIN` beside it; since 0.130.0 the host's `join.json` is no longer read, and each console
    keeps its own settings cache ([RT-6.57](arc42/06-runtime-view.md#657-one-host-several-consoles)).
 
 **Check:** the person's session's `bus_info` says `on_bus: true`,
@@ -514,8 +531,9 @@ that is depends on the harness ([checked values](join.md#checked-values)).
 ### Short-lived pods
 
 For agents in a short-lived pod to follow the crown, the login service's key list is enough; set
-no `CB_OWNER_PIN`. The person registers a passkey on the console's page "Manage", under "Your Passkeys"; each
-start of a pod without a kept volume is a first use of the list, and its keys count for following
+no `CB_OWNER_PIN`. The person registers a passkey on the console's page "Manage", under "Your
+Passkeys", within ten minutes of signing in; each start of a pod without a kept volume is a first
+use of the list, and its keys count for following
 at once ([RT-6.55 steps 6 and 7](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record);
 what following itself needs: [RT-6.54](arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
 The price: such a pod trusts the server side (login service, console, Keycloak) at every start
@@ -627,7 +645,17 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
    one per line, replaced atomically; a rename in Keycloak does not change either). The login
    service reads the file again without a restart: their agents' consumers go within about
    10 s, their credentials within 15 minutes, and their console logins are refused
-   ([the brake](../services/auth/README.md#token-check-internaltoken)). The chart has no
+   ([the brake](../services/auth/README.md#token-check-internaltoken)). The admin API
+   refuses them at their next request, on every route (403 `stopped by the emergency brake`),
+   administrators included; a line of a username holds a person the directory does not know
+   yet as well. A line `*` holds everyone there too, except a bus client token of an
+   administrator (`authd dir`, and their agents' hosts too), which keeps the routes that clean
+   up: `authd dir halt`, removing a chat account or a claim, and the reads that find them
+   (`show`, `orphaned`); nothing that adds, lifts a halt, retires, changes members, hands a home
+   on or reads a post: step 3 waits until the `*` is gone. A key line of
+   theirs holds them all the same, so add one for an administrator whose host is in doubt. A
+   brake file that cannot be read holds everyone, administrators included (503
+   `the emergency brake cannot be read`): fix the file on the host. The chart has no
    value for it: mount the file with `auth.extraVolumes` and `.extraVolumeMounts` and name it
    in `auth.extraEnv`.
 3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`), and from
@@ -653,11 +681,13 @@ disabled), and `authd dir show` no longer lists them.
    release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
 2. **Check the release** as in *Install with the chart*, step 1.
 3. **`helm upgrade choirbus oci://ghcr.io/dembaca/charts/choirbus --version <new> -n choirbus
-   -f values.yaml`.** It replaces images and settings together, and keeps the order the
-   services need where it can: NATS's rights before the login service (a changed NATS
-   configuration restarts the login service after the server reloads it; with the reloader,
-   without a NATS restart), and the login service retries until the server is there. More than
-   about 30 agents reconnecting at once trip the login service's limit per source for a while.
+   -f values.yaml`.** One upgrade replaces every service at once and sets no order between the
+   services: **that order comes from [the upgrading guide](guides/upgrading-guide.md#every-upgrade),
+   and a release's section may name another — a release that wants two upgrades goes as step 4
+   says.** NATS's rights come before the login service (a changed NATS configuration restarts the
+   login service after the server reloads it; with the reloader, without a NATS restart), and the
+   login service retries until the server is there. More than about 30 agents reconnecting at once
+   trip the login service's limit per source for a while.
 4. **A release whose `Needs:` line wants one service before another** goes in two upgrades:
    set the held service's `image.digest` (`auth.`, `bridge.` or `console.image.digest`) to
    the running one (`kubectl get deploy -o yaml`, or `helm show values` of the old chart),
@@ -668,7 +698,34 @@ An agent's rights come with its credential: one that logged in before the update
 old rights until its next login or reconnect, at most 15 minutes. What the release adds is
 refused for it meanwhile; expect that, or end the sessions.
 
-**Check:** as after the install; `bus_info` of a restarted session names the new release.
+**The release record and the pin:** with `bridge.release.signers` and its key set, move
+`bridge.release.version` to the new `v<x.y.z>` in the same upgrade — the only value that tells a
+host a newer release is out (`bus_info.release.newest`, the turn-end banner); `latest` compares
+nothing. Where `console.pin` is set, move it too ([*Pin the version*](#pin-the-version)).
+
+**When it goes wrong:**
+
+1. **See that it is stuck:** `kubectl -n choirbus rollout status deploy/choirbus-auth`, then
+   `-bridge` and `-console`. The login service and the bridge are `Recreate`: until the new pod is
+   Ready there is no login service and no bridge, so a pod that will not start is a broken release,
+   not a slow one.
+2. **Find the revision to go back to:** `helm history choirbus -n choirbus`. With step 4's hold the
+   one you want is the revision before both upgrades made here, not the last one.
+3. **Go back, in the order the release's section names:** `helm rollback choirbus <revision>
+   -n choirbus` moves every service at once. Where the [upgrading guide](guides/upgrading-guide.md)
+   names an order for going back, hold one service at a time instead: set that service's
+   `image.digest` to the old one, as step 4 does, and upgrade. Once that order is done,
+   `helm rollback choirbus <revision> -n choirbus` moves the rest.
+4. **What a rollback does not undo:** it puts back what the chart renders — the three Deployments
+   with their images and settings, the Services, the ConfigMaps, NATS's own spec. It does not touch
+   what was written meanwhile: NATS's claim holds the bus's whole state (the directory, the
+   streams, every agent's consumer, the bridge's buckets) and is not Helm's, and the Secrets are
+   yours and cert-manager's, so their content stays.
+
+**Check:** as after the install; `bus_info` of a restarted session names the new release. **Who
+is still behind:** each session's `bus_info.release.this.version`, or the console's fleet grouped
+by `version`. Restart a host that was away for a long time on the new version at once, rather than
+leave it to reconnect.
 
 ## Pin the version
 
@@ -1130,7 +1187,7 @@ set, the render is the one without them.
 | `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar, pinned by digest. **It runs as the service's user** and can read the seeds' volume: mount only what it needs and set its own securityContext |
 | `probes.liveness`, `probes.readiness` | the probes' timings; the bridge has a liveness probe only when you set one, since a restart does not mend a stuck home. NATS has only readiness: `wget` on `/healthz` of its monitoring listener, which listens on `127.0.0.1:8222` alone (`timeoutSeconds` 3 unless set); `nats.probes.readiness.tcp: true` checks 4222 by TCP instead, for an image without `wget` (NATS then logs `TLS handshake error: EOF` at every probe) |
 | `secretMounts.initResources`, `.sizeLimit`, `console.tmpSizeLimit`, `nats.runSizeLimit` | the init containers' resources and the in-memory volumes' sizes |
-| `bridge.deriveConsoleUrl` | `false` leaves the header's console link unset |
+| `bridge.deriveConsoleUrl` | `bridge.consoleUrl`, where set, is the header's console link; else with `console.enabled` it follows `console.publicUrl`, and `false` or no console leaves it unset |
 | `console.metrics.listenAddr` | `127.0.0.1:8748` keeps the metrics page inside the pod, for a sidecar |
 
 ### Metrics for Prometheus

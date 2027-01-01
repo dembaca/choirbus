@@ -1,8 +1,11 @@
 package directory
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -230,5 +233,62 @@ func TestAMembersSphereIsCutAtTheBoundWithTheirOwnAgentsKept(t *testing.T) {
 	}
 	if sp.Agents[1].Name != "a-"+strconv.Itoa(SphereAgentsMax+4) {
 		t.Fatalf("not the newest first: %v", sp.Agents[1])
+	}
+}
+
+// RT-6.70 step 2: at most WishTargetsMax wish targets, those with the newest credentials, sorted by
+// home and agent after the cut; one agent more drops the one with the oldest credential, and the
+// cut says how many were left out.
+func TestTheWishTargetsAreCutAtTheBoundOldestCredentialFirst(t *testing.T) {
+	s, _ := open(t)
+	p := Persons{Store: s}
+	if _, err := s.Login(ctx(t), "sub-ann", "ann.k", "ann.k"); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"hone", "htwo"} {
+		if _, err := s.PutChannel(ctx(t), Channel{Name: h, Owner: "sub-ann", Members: []string{"sub-ann"}}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exp := time.Now().Add(time.Hour).Unix()
+	// The names run against the issue times, so the newest-first order is not the sorted one.
+	target := func(i int) WishTarget {
+		return WishTarget{Home: []string{"hone", "htwo"}[i%2], Agent: fmt.Sprintf("a-%03d", 999-i)}
+	}
+	put := func(i int) {
+		w := target(i)
+		r := AgentTrust{Agent: w.Agent, Owner: "ann.k", Channels: []string{w.Home}, Home: w.Home, Exp: exp, Iat: int64(1000 + i)}
+		if err := s.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byHomeAndAgent := func(a, b WishTarget) int {
+		return cmp.Or(strings.Compare(a.Home, b.Home), strings.Compare(a.Agent, b.Agent))
+	}
+	want := func(from, to int) []WishTarget {
+		var out []WishTarget
+		for i := from; i < to; i++ {
+			out = append(out, target(i))
+		}
+		slices.SortFunc(out, byHomeAndAgent)
+		return out
+	}
+	for i := range WishTargetsMax {
+		put(i)
+	}
+	got, cut, err := p.WishTargets(ctx(t), "sub-ann")
+	if err != nil || cut != 0 || !slices.Equal(got, want(0, WishTargetsMax)) {
+		t.Fatalf("at the bound: %d targets, cut %d, %v", len(got), cut, err)
+	}
+	put(WishTargetsMax)
+	got, cut, err = p.WishTargets(ctx(t), "sub-ann")
+	if err != nil || cut != 1 || len(got) != WishTargetsMax {
+		t.Fatalf("one over: %d targets, cut %d, %v", len(got), cut, err)
+	}
+	if slices.Contains(got, target(0)) || !slices.Contains(got, target(WishTargetsMax)) {
+		t.Errorf("not the oldest credential cut: %v", got)
+	}
+	if !slices.Equal(got, want(1, WishTargetsMax+1)) {
+		t.Errorf("not sorted by home and agent after the cut: %v", got[:4])
 	}
 }

@@ -367,8 +367,9 @@ def _held(item: Mapping[str, Any]) -> bool:
 
 def without_thread(item: Mapping[str, Any]) -> str | None:
     """wake_reason where the item alone decides, before its thread is read; None: the thread counts."""
-    if item.get("gated"):
-        return ""  # data for the digest (RT-6.16)
+    own = _own_rules({**item, "guest": False}, False, False)  # one held back is data for the digest (RT-6.16)
+    if own is not None:
+        return own
     status = str(item.get(statuspost.MARK) or "")
     if status == statuspost.TAKES:
         return ADDRESSED
@@ -632,6 +633,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "mandated_by", "followed", "followed_by", "follow_pending", "not_followed",  # RT-6.54 step 4a
                 "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
+                "role", "want", "state", "until",  # role and role_wish (RT-6.70 steps 4 and 6)
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 "withdrawn_hint",  # RT-6.11 step 3: the ask waits again, nothing done on it is undone

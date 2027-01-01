@@ -183,6 +183,7 @@ OTHER = frozenset({
     "CB_AGENT_PROJECT",  # #413 (ADR-018): the hello's project word, the human's way out
     "CB_NATS_EXTERNAL_URL",  # #1280: only served by a console, never read from the environment
     "CB_VIBE_PID",  # #532: the Vibe process a session runs in, set by the plugin for its children
+    "CB_VIBE_SESSION", "CB_AT",  # #1908: keys of the Vibe session file (session_start.py), never read from the environment
     "CB_TIE", "CB_WORKSPACE_KEY", "CB_INSTALL", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
@@ -191,6 +192,8 @@ OTHER = frozenset({
     "CB_SIGNOFF", "CB_UPDATE",
     # the status line's symbols (RT-6.10 step 3, cli/choirbus-symbols.sh)
     "CB_AGENTS", "CB_ARROW", "CB_ASK_HAND", "CB_DOT_CONNECTING", "CB_DOT_OFF", "CB_DOT_ON", "CB_KEY", "CB_LAST_POST", "CB_MAIL",
+    # the compose parts' own (#1810): a run's words, its record and the stack as a lab - nothing a session reads
+    "CB_SMOKE_NO_DETAIL", "CB_SMOKE_RESULTS", "CB_STACK_LAB",
 })
 
 

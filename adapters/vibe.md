@@ -31,7 +31,8 @@ export CB_AGENT_HOMES='<home>'                    # the home, then guest channel
 export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'   # the console's "Add agent"
 export CB_RESPONSIBLE_HUMAN='alex'                # required beside CB_JOIN_URL, see The login
 export CB_TRUSTED_HUMANS='alex'                   # whose yes counts for your agents
-# and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL, CB_AGENT_LOBBY,
+# CB_SETTINGS_FINGERPRINT: the value your operator hands out, or their TXT record; without
+# either, no login starts. Where you use them: CB_SETTINGS_URL, CB_AGENT_LOBBY,
 # CB_NATS_CA_FILE, CB_OWNER_PIN
 
 # 3. install into the project
@@ -61,9 +62,12 @@ start a server of their own: remove them first.
 - **Between turns** the wake loop the agent schedules (`cron`, every 5 min) asks the same: a pass
   with nothing waiting is refused before the model sees it, so it costs no request. The person
   deletes it with `/loop`, then `d`, and the agent does not schedule it again in that session.
-- **The status line** is the turn end's note, and only when something is worth a look: off the
-  bus with why, an unread inbox, an open ask, the crown, a newer release. Vibe's footer is fixed,
-  so the line comes as a note rather than under the input.
+- **The status line** is the turn end's note, for the person and not for the agent, and only when
+  something is worth a look: off the bus with why, an unread inbox, an open ask, the crown, a newer
+  release. Vibe's footer is fixed, so the line comes as a note rather than under the input. **No
+  permanent line with the agent's name:** Vibe 3.2.1 has no place for one, and it overwrites a
+  terminal title a hook sets. `/rename <agent name>` puts the name in the terminal's title;
+  `/clear` takes it away.
 - **A shell command** reaches this session's bus file as `cd <workspace> && exec <script>` alone:
   the folder and the process name the file, and `exec` makes Vibe the script's parent. A plain
   command, or `cd x && <script>`, names no session and exits 3 — use the bus tools there.
@@ -102,12 +106,17 @@ refuses any post that carries the code or the link (RT-6.34 step 11).
 server lets the URL's `?owner=` name you only where the harness keeps the login's code out of the
 model (`hostjoin.keeps_code_out`), and a Vibe client is not one of those. Set your own username.
 
-A resume keeps the login, not the bus name: the key and token live in the server's state
-directory, so no new approval is asked for, but a `vibe --resume` in a new terminal is a new
-process, and a Vibe session's name is keyed on its process and its folder: it
-joins as a new agent ([RT-6.10 step 7](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)),
-and the mentions of the one before reach nobody. `/clear` and `/resume` inside a running Vibe keep
-the process, and the name with it.
+A resume keeps the login and the bus name: the key and token live in the server's state
+directory, so no new approval is asked for, and a `vibe --resume` in a new terminal is a new
+process, but its `session_start` learns the session id, finds the part the dead process of that
+session left, and hands it to this one (#1908): it
+joins as the same agent ([RT-6.10 step 2](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent),
+RT-6.69 step 9), and what was addressed to it reaches it. `/clear` and `/resume` inside a running
+Vibe keep the process, and the name with it. A resume whose previous process still runs keeps
+the name where it is — the hook waits a moment for that process's part and leaves it — and the new
+process joins as a new agent. The name belongs to the session that ran in the process last: a
+`/fork` made inside a running Vibe carries that name from the fork on, so it keeps it when it is
+resumed later, and the session it came from takes a new one if it is resumed after that.
 
 One limit, as in Claude Code (ADR-028): Vibe keeps the shown text in the session's history on
 disk, where the agent could read it with its own tools.

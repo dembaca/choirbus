@@ -41,8 +41,8 @@ def alices_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     follow.reset()
 
 
-def offer(raw: bytes, sender: str = ALICE, now: int = AT) -> bool:
-    return pattern.offer(raw, now, sender=sender)
+def offer(raw: bytes, sender: str = ALICE, now: int = AT, written: float = 0.0) -> bool:
+    return pattern.offer(raw, now, sender=sender, written=written)
 
 
 def counts(now: int = AT) -> tuple[str, str]:
@@ -159,6 +159,117 @@ def test_step4_of_the_same_second_and_pattern_partners_none_wins_in_either_order
     offer(pair[first])
     offer(pair[1 - first])
     assert pattern._kept[HOME].obj["partners"] == "none"
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_step4_of_the_same_second_pattern_and_partners_reviewers_none_wins_in_either_order(first: int) -> None:
+    """RT-6.70 step 8 (#1643): a record without `reviewers` goes before one with `designated` of the same second."""
+    pair = [signed(rec("coordinator", reviewers="designated")), signed(rec("coordinator"))]
+    offer(pair[first])
+    offer(pair[1 - first])
+    assert "reviewers" not in pattern._kept[HOME].obj
+    assert pattern.reviewers_state(AT) == "none"
+
+
+def test_the_record_that_counts_says_whether_it_designates_reviewers() -> None:
+    """RT-6.70 step 8: `Record.reviewers` and `reviewers_state` for the record that counts: a sure "none" without
+    the key and without a record, "designated" with it, None in doubt."""
+    assert pattern.reviewers_state(AT) == "none"  # the carrier read to its end, no record kept: surely none
+    offer(signed(rec("coordinator")))
+    got = pattern.current(AT)[0]
+    assert got is not None and got.reviewers is False and pattern.reviewers_state(AT) == "none"
+    offer(signed(rec("coordinator", 5, reviewers="designated")))
+    got = pattern.current(AT)[0]
+    assert got is not None and got.reviewers is True and pattern.reviewers_state(AT) == "designated"
+    assert pattern.reviewers_state(NOW + 5 + 30 * DAY) == "none"  # the record ran out: surely none
+    pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
+    assert pattern.reviewers_state(AT) is None
+
+
+def test_a_switch_off_notes_its_messages_server_time_per_role_and_a_re_sign_moves_nothing() -> None:
+    """RT-6.70 step 8 (#1643): an owner's open `on` wish lapses only when the switch for its role was off after
+    it; `switched_off` is the server's time of the message that brought that record in force. Renew, a passkey
+    removed or only the other switch changed move nothing."""
+    assert pattern.switched_off("reviewer") == pattern.switched_off("crown") == 0
+    offer(signed(rec("coordinator", 5, reviewers="designated")), written=AT + 1)   # Reviewers Yes: nothing off
+    offer(signed(rec("coordinator", 6, reviewers="designated")), written=AT + 2)   # Renew
+    assert pattern.switched_off("reviewer") == pattern.switched_off("crown") == 0
+    offer(signed(rec("coordinator", 7)), written=AT + 3)                           # Reviewers No
+    assert (pattern.switched_off("reviewer"), pattern.switched_off("crown")) == (AT + 3, 0)
+    offer(signed(rec("ad-hoc", 8)), written=AT + 4)                                # Coordinator No only
+    offer(signed(rec("ad-hoc", 9)), written=AT + 5)                                # signed anew (#1768)
+    assert (pattern.switched_off("reviewer"), pattern.switched_off("crown")) == (AT + 3, AT + 4)
+    pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
+    assert pattern.switched_off("reviewer") == 0
+
+
+def test_a_switch_off_seen_stays_known_while_the_host_is_in_doubt() -> None:
+    """RT-6.70 step 8 (#1643): "Coordinator: No" and "Yes" again lapse the open crown wish; a host that reconnects
+    and has not read the carrier to its end yet still knows that switch, so the wish does not count again. Only
+    a record of the home's owner, by the session's own login record, counts."""
+    offer(signed(rec("ad-hoc", 5)), written=AT + 1)
+    offer(signed(rec("coordinator", 6)), written=AT + 2)
+    assert pattern.switched_off("crown") == AT + 1
+    follow.reset()                                        # reconnected: the carrier not read to its end
+    assert pattern._sure_ground() is None
+    assert pattern.switched_off("crown") == AT + 1
+    pattern.bind(lambda: None)                            # no own login record: no home known
+    assert pattern.switched_off("crown") == 0
+    pattern.bind(lambda: replace(OWN_ATT, home_owner="someone-else"))
+    assert pattern.switched_off("crown") == 0
+
+
+def test_a_first_record_read_at_the_start_is_no_switch_this_host_saw() -> None:
+    """RT-6.70 step 8, a known limit: a host that did not see the "No" (a restart) lets the wish count until it
+    expires; a record that comes live with none before switches off from today's coordinator."""
+    follow.reset()
+    offer(signed(rec("ad-hoc", 5)), written=AT + 1)       # the replay at the start, the carrier not read to its end
+    follow.delivered(0, first=True)
+    assert pattern.switched_off("crown") == 0
+    offer(signed(rec("coordinator", 6)), written=AT + 2)
+    offer(signed(rec("ad-hoc", 7)), written=AT + 3)
+    assert pattern.switched_off("crown") == AT + 3
+    pattern.reset()
+    pattern.bind(lambda: OWN_ATT)
+    offer(signed(rec("ad-hoc", 8)), written=AT + 4)       # live, none kept before: off from today's coordinator
+    assert pattern.switched_off("crown") == AT + 4
+
+
+def test_reviewers_on_a_host_of_another_owner_are_not_known(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 8 (#1643): Bob's host in Alice's home pins only Bob, so it never holds Alice's record; its
+    "none" would not be sure, so reviewers_state is None there, also with a record of its own owner kept."""
+    monkeypatch.setattr(trust, "load", lambda: _state(_pin(BOB, BOB_PC)))
+    pattern.bind(lambda: replace(OWN_ATT, owner_anchor=BOB, owner_name=BOB))
+    assert pattern.reviewers_state(AT) is None  # no record kept: no sure "none" there
+    assert offer(signed(rec("coordinator", signer=BOB, reviewers="designated"), BOB_PC), sender=BOB) is True
+    assert set(pattern._kept) == {HOME}
+    assert pattern.reviewers_state(AT) is None  # its own owner's record, not the home owner's
+
+
+def test_reviewers_right_after_the_start_are_not_known() -> None:
+    """RT-6.70 step 8 (#1643): before the trust carrier is read to its end the host does not know; not "none"."""
+    follow.reset()
+    assert pattern.reviewers_state(AT) is None
+    follow.delivered(2, first=True)  # still reading
+    assert pattern.reviewers_state(AT) is None
+    follow.delivered(0)
+    assert pattern.reviewers_state(AT) == "none"
+
+
+def test_reviewers_after_a_lost_connection_are_not_known() -> None:
+    """RT-6.70 step 8 (#1643): a lost connection makes the reviewers unknown, never "none", until the replay is
+    through; without the session's own login record, too."""
+    follow.reset()
+    _a_replay_proved()
+    offer(signed(rec("coordinator", reviewers="designated")))
+    assert pattern.reviewers_state(AT) == "designated"
+    follow.lost()  # the carrier is set back
+    assert pattern.reviewers_state(AT) is None
+    follow.delivered(1, first=True)
+    follow.delivered(0)
+    assert pattern.reviewers_state(AT) == "designated"
+    pattern.bind(lambda: None)  # NatsBus._pattern_attestation while the connection is lost
+    assert pattern.reviewers_state(AT) is None
 
 
 @pytest.mark.parametrize("first", [0, 1])
@@ -411,9 +522,10 @@ def test_bus_info_says_the_pattern_and_its_effect() -> None:
     """RT-6.62 step 10 (#807): `effect` is "no crown" while `ad-hoc` counts (step 6), "none" otherwise."""
     offer(signed(rec()))
     assert asyncio.run(pattern.info(AT)) == {"pattern": "ad-hoc", "by": ALICE, "until": "2027-02-14T08:00:00Z",
-                                             "counts": True, "effect": "no crown"}
+                                             "counts": True, "effect": "no crown", "reviewers": "none"}
     pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
     assert asyncio.run(pattern.info(AT)) == {"pattern": "coordinator", "counts": False, "effect": "none",
-                                             "why": f"the login service names no owner of ~{HOME}"}
+                                             "why": f"the login service names no owner of ~{HOME}",
+                                             "reviewers": "unknown"}
     client: Any = SimpleNamespace()
     assert asyncio.run(server._home_records(client, "me"))["pattern"]["effect"] == "none"

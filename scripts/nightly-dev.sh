@@ -8,11 +8,11 @@
 # 1. Reads `dev`'s head. A workflow that already has a run by dispatch on `dev` at that
 #    head (the last night's, or the 👑's by hand) is not started again; for testrig.yml only
 #    a run with <stops> stops counts (its run name says them), so a run by hand with 5
-#    does not stand in for the nightly 50. When all five have one and <force> is not
+#    does not stand in for the nightly 50. When all six have one and <force> is not
 #    `true`, `dev` has not moved: nothing runs, nothing is reported.
 # 2. Starts the others with `gh workflow run <file> --ref dev` (testrig.yml with the input
-#    `stops`), then waits for all five runs to finish.
-# 3. Writes a table of the five runs and testrig's numbers (its artifact full-nats-results)
+#    `stops`), then waits for all six runs to finish.
+# 3. Writes a table of the six runs and testrig's numbers (its artifact full-nats-results)
 #    into the step summary.
 # 4. A failure opens the issue labelled `nightly-dev`, or comments on the open one, naming
 #    the head and the failed runs: the 👑 finds it there and sends each failure to its PR's
@@ -22,7 +22,7 @@
 # Needs GH_TOKEN (actions: write, issues: write, contents: read) and GH_REPO.
 set -euo pipefail
 
-WORKFLOWS=(checks.yml auth.yml bridge.yml keycloak.yml testrig.yml)
+WORKFLOWS=(checks.yml auth.yml bridge.yml keycloak.yml browser.yml testrig.yml)
 LABEL=nightly-dev
 POLL_SEC=${NIGHTLY_POLL_SEC:-60}
 WAIT_MIN=${NIGHTLY_WAIT_MIN:-150}
@@ -125,7 +125,7 @@ for wf in "${missing[@]}"; do
   [[ $sha == "$head" ]] || echo "$wf runs at ${sha:0:7}: dev moved since ${head:0:7}"
 done
 
-# Wait for all five.
+# Wait for all six.
 deadline=$((SECONDS + WAIT_MIN * 60))
 while :; do
   open=0
@@ -163,7 +163,7 @@ else
 fi
 
 if [[ ${#failed[@]} -eq 0 ]]; then
-  echo "all five green on dev at ${head:0:7}"
+  echo "all six green on dev at ${head:0:7}"
   issue=$(gh issue list --label "$LABEL" --state open --limit 1 --json number --jq '.[0].number // empty')
   if [[ -n $issue ]]; then
     gh issue comment "$issue" --body "Green again on \`dev\` at \`${head:0:7}\` ([the night's run]($self))."

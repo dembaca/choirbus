@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "./api/mock"
 import type { Ask, Operator } from "./api/types"
 import { App, operatorReads, roleOf } from "./App"
-import { Asks, readOnlyOf, Unfolded } from "./ui/Asks"
+import { Asks, Unfolded } from "./ui/Asks"
 import { MEMBER_NAV, NAV, TopBar } from "./ui/TopBar"
 
 // ADR-035 point 5: a member who is no operator reads her own sphere: Agents, Asks, Progress and
-// Manage, never Stats; her asks read only (no answer, no thread), with the graph.
+// Manage, never Stats, with the graph. Since #796 she opens threads like an operator: the
+// read right is the home's membership, not the operators' group.
 
 const who = (o: Partial<Operator>): Operator => ({ username: "pat", displayName: "Pat", groups: [], ...o } as Operator)
 
@@ -36,32 +37,31 @@ describe("a member's own view (ADR-035)", () => {
     expect(html).not.toContain(">Stats<")
   })
 
-  it("reads an ask with neither answer buttons nor a thread", () => {
-    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={null} />)
-    expect(html).not.toContain("Chat with agent")
+  it("reads an ask with the thread and without answer buttons", () => {
+    // memberAnswers "none": her own view without the answer right (#1341)
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onOpenThread={() => {}} onThread={() => {}}
+      memberAnswers="none" />)
+    expect(html).toContain("Chat with agent")          // #796: the read right is the membership
     expect(html).not.toContain('aria-label="Answer"')
     expect(html).toContain("answer it in the chat")
     expect(html).toContain(">go<")
-    const list = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onThread={() => {}}
+    const list = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onOpenThread={() => {}} onThread={() => {}}
       operator={who({ operator: false, memberView: true })} />)
-    expect(list).not.toContain("Open the thread")
-    const op = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onThread={() => {}}
-      operator={who({ operator: true })} />)
-    expect(op).toContain("Open the thread")
+    expect(list).toContain("Open the thread")          // a member opens threads too (#796)
   })
 })
 
 describe("a member answers her own asks (#1341)", () => {
   const read = (over: Partial<typeof ask>, memberAnswers?: "yes" | "none") =>
-    renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, ...over }} fresh={0} onThread={null}
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, ...over }} fresh={0} onOpenThread={() => {}} onThread={() => {}}
       memberAnswers={memberAnswers} />)
 
-  it("shows the answer box for an ask she may answer, without a thread", () => {
+  it("shows the answer box for an ask she may answer", () => {
     for (const over of [{ forMe: true }, { forMe: false, mayAnswer: true }]) {
       const html = read({ ...over, end: "open" as const }, "yes")
       expect(html).toContain('aria-label="Answer"')
-      expect(html).not.toContain("Chat with agent")
-      expect(html).not.toContain("read its thread")
+      expect(html).toContain("Chat with agent")     // the thread opens too (#796)
+      expect(html).toContain("read its thread")     // and its posts count before she answers
     }
   })
 
@@ -77,6 +77,23 @@ describe("a member answers her own asks (#1341)", () => {
     expect(html).toContain("answer it in the chat or in the agent&#x27;s terminal")
     // another person's ask says whose it is, without the right too
     expect(read({ forMe: false, mayAnswer: false, human: "ann" }, "none")).toContain("This ask is ann&#x27;s to answer")
+  })
+
+  it("an operator keeps the answer field while her memberAnswers says none (#796 review)", () => {
+    // the server names memberAnswers for an operator too; her right may still build up,
+    // and the page asks /v1/me again only on memberView (laterMe.ts) — so "none" must not
+    // take her box away until a reload brings a word she never gets
+    const page = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onOpenThread={() => {}} onThread={() => {}}
+      focus={{ id: "a1", by: "agent-x" }}
+      operator={who({ operator: true, memberView: false, memberAnswers: "none" })} />)
+    expect(page).toContain('aria-label="Answer"')
+    expect(page).not.toContain("answer it in the chat")
+    // and a member's view keeps the word: hers alone counts (#1341)
+    const member = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onOpenThread={() => {}} onThread={() => {}}
+      focus={{ id: "a1", by: "agent-x" }}
+      operator={who({ operator: false, memberView: true, memberAnswers: "none" })} />)
+    expect(member).not.toContain('aria-label="Answer"')
+    expect(member).toContain("answer it in the chat")
   })
 })
 
@@ -94,15 +111,13 @@ describe("a member's shell (ADR-035)", () => {
   })
 })
 
-describe("a member's asks read no thread (ADR-035)", () => {
-  // the tests render on the server, where no effect runs: what the thread counts would read is
-  // the asks readOnlyOf hands useCounts, so that is what is pinned here
-  it("hands the thread counts no ask and opens no thread", () => {
-    const open = () => {}
-    expect(readOnlyOf(who({ operator: false, memberView: true }), [ask], open))
-      .toEqual({ counted: [], thread: null })
-    expect(readOnlyOf(who({ operator: true }), [ask], open)).toEqual({ counted: [ask], thread: open })
-    expect(readOnlyOf(null, [ask], open)).toEqual({ counted: [ask], thread: open })
+describe("a member's asks open threads too (#796)", () => {
+  // the tests render on the server, where no effect runs, so the counts read nothing here:
+  // what is pinned is the thread button, which the member's view now shows like an operator's
+  it("opens the thread from her asks like an operator", () => {
+    const list = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onOpenThread={() => {}} onThread={() => {}}
+      operator={who({ operator: false, memberView: true })} />)
+    expect(list).toContain("Open the thread")
   })
 })
 

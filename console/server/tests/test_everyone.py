@@ -130,7 +130,8 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
     conn = dialer.conns[0]
     assert reader.deliver_stats not in conn.subs
     assert set(conn.subs) == {reader.deliver_presence, reader.deliver_goals, reader.deliver_askcards,
-                              reader.deliver_prompts, reader.deliver_trust, reader.deliver_notices}
+                              reader.deliver_prompts, reader.deliver_trust, reader.deliver_notices,
+                              reader.deliver_req}   # #796: the request answers' wildcard
     await conn.subs[reader.deliver_presence](record(reader, 1))
     status, _h, body = await get(console, "/v1/me", cookie=cookie)
     me = json.loads(body)
@@ -141,11 +142,15 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
                  "/v1/goals", "/v1/graph?scope=everyone"):
         status, _h, _b = await get(console, path, cookie=cookie)
         assert status == 200, path
-    # the stats, the metrics, the threads stay the operators'
-    for path in ("/v1/stats", "/v1/agent-stats", "/v1/services", "/metrics", "/v1/threads/x"):
+    # the stats, the metrics and the services stay the operators'; a member's thread
+    # read is the login service's to check at every read (#796), and this console names
+    # no login service: 501, not the operators' refusal
+    for path in ("/v1/stats", "/v1/agent-stats", "/v1/services", "/metrics"):
         status, _h, body = await get(console, path, cookie=cookie)
         assert status == 403, path
         assert json.loads(body) == {"error": "the operators group's view"}, path
+    status, _h, body = await get(console, "/v1/threads/x", cookie=cookie)
+    assert status == 501 and "off" in json.loads(body)["error"]
     # #1341: her session may answer (an empty body: 400, nothing sent), her credential decides
     # where; this one's record names none; the "Seen" is hers (an unknown key: 404, nothing sent)
     assert me["member_answers"] == "none"
@@ -376,12 +381,44 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
          "foreign_requests": {"iat": 1790000001}},  # RT-6.52 step 13, #1495
         {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}],
         "trust": {"left": 0, "covered": ["dev"]}}
+    # #1902: nothing else is asked of the login service for the trust state
+    assert [c[1] for c in authd.calls].count("/v1/homes") == 0
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
     assert "someone-else" not in repr(authd.calls)  # no query reaches the login service
     authd.answers[("GET", "/v1/my-agents")] = (403, {"error": "no"}, {})
     status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
     assert status == 403 and json.loads(body) == {"error": "no"}
+
+
+async def test_my_agents_takes_the_homes_of_the_trust_right_from_the_login_service(secure: Console) -> None:
+    """#1902 (RT-6.52 step 1b, RT-6.50 step 4): the trust state names the open homes without an agent
+    of hers from the login service's own `trust_homes`, in its four cases, and asks nothing else for
+    it; the field itself is not passed on. This session sends per signature (a member's), so it
+    covers every home the list names."""
+    cookie, authd = await homes_login(secure)
+    agents = [{"name": "agent-a", "home": "dev", "last_login": 5}]
+
+    async def trust(**more: Any) -> Any:
+        authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": agents, **more}, {})
+        status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
+        doc = json.loads(body)
+        assert status == 200 and sorted(doc) == ["agents", "trust"]        # `trust_homes` stays here
+        return doc["trust"]
+    left = {"left": 0}
+    assert await trust() == {**left, "covered": ["dev"]}                   # absent: before 0.134.0
+    assert await trust(trust_homes=None) == {**left, "covered": ["dev"], "waits_known": False}   # null, none kept
+    assert await trust(trust_homes="dev") == {**left, "covered": ["dev"], "waits_known": False}  # no list
+    assert await trust(trust_homes=[]) == {**left, "covered": ["dev"]}     # read, and empty
+    assert await trust(trust_homes=None) == {**left, "covered": ["dev"]}   # null: the empty one is kept
+    # a list: the agents' homes first, which do not wait
+    assert await trust(trust_homes=["dev", "lab", 7, "team"]) == {**left, "covered": ["dev", "lab", "team"], "waits": ["lab", "team"]}
+    agents[:] = [{"name": "agent-b", "home": "lab", "last_login": 6}]
+    # null: the kept list, less the homes of the agents of now
+    assert await trust(trust_homes=None) == {**left, "covered": ["dev", "lab", "team"], "waits": ["dev", "team"]}
+    assert await trust(trust_homes={"lab": 1}) == {**left, "covered": ["lab"], "waits_known": False}
+    assert await trust() == {**left, "covered": ["lab"]}                   # an older login service again: nothing waits
+    assert {c[1] for c in authd.calls} == {"/v1/my-agents"}                # `GET /v1/homes` is never asked for it
 
 
 @pytest.mark.parametrize("said, want", [
