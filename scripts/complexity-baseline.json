@@ -134,7 +134,6 @@
   "services/bridge/internal/history/history.go::Piece": [26],
   "services/bridge/internal/history/history.go::parts": [30],
   "services/bridge/internal/history/history.go::threadRead": [20],
-  "services/bridge/internal/message/message.go::Decode": [43],
   "services/bridge/internal/message/message.go::noDuplicateKeys": [20],
   "services/bridge/internal/mirror/files.go::copyFiles": [17],
   "services/bridge/internal/mirror/mirror.go::Handle": [35],
