@@ -29,7 +29,7 @@ cd /ABS/PATH/choirbus-vibe && git verify-tag v<x.y.z>   # an allowed-signers fil
 # 2. the settings, from the environment alone
 export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
 export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'   # the console's "Add agent"
-export CB_RESPONSIBLE_HUMAN='alex'                # required beside CB_JOIN_URL, see The login
+export CB_RESPONSIBLE_HUMAN='alex'                # the installer asks for this at a terminal; set it only where none asks
 export CB_TRUSTED_HUMANS='alex'                   # whose yes counts for your agents
 # CB_SETTINGS_FINGERPRINT: the value your operator hands out, or their TXT record; without
 # either, no login starts. Where you use them: CB_SETTINGS_URL, CB_AGENT_LOBBY,
@@ -102,9 +102,11 @@ plugin's own files keep none of it. `/choirbus-join rotate` changes nothing here
 does not say that a person typed the prompt. Approve only a login you just started; the server
 refuses any post that carries the code or the link (RT-6.34 step 11).
 
-`CB_RESPONSIBLE_HUMAN` is required beside `CB_JOIN_URL`, and the installer stops without it: the
-server lets the URL's `?owner=` name you only where the harness keeps the login's code out of the
-model (`hostjoin.keeps_code_out`), and a Vibe client is not one of those. Set your own username.
+`CB_RESPONSIBLE_HUMAN` beside `CB_JOIN_URL` — the installer asks at a terminal and writes it
+from the URL's `?owner=` on your yes; without a terminal it stops and names it. The server
+still lets the URL's `?owner=` name you only where the harness keeps the login's code out of
+the model (`hostjoin.keeps_code_out`), and a Vibe client is not one of those — the installer's
+question is the Vibe path. A name set by hand still wins.
 
 A resume keeps the login and the bus name: the key and token live in the server's state
 directory, so no new approval is asked for, and a `vibe --resume` in a new terminal is a new

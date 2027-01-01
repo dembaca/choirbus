@@ -7194,8 +7194,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      to the owner (`CB_OWNER`, RT-6.8 step 1) counts as a preset; `CB_SETTINGS_URL` alone keeps the old
      rules.
    - **`CB_RESPONSIBLE_HUMAN` is optional** where the join file records the owner or `?owner=` may name
-     it; required in a cloud session, in Cursor, Codex and Vibe without a join file, for a `CB_JOIN_URL`
-     without `?owner=`, and on a host configured entirely by hand.
+     it; required in a cloud session, in Cursor and Codex without a join file, for a `CB_JOIN_URL`
+     without `?owner=`, and on a host configured entirely by hand. Under Vibe without a join file the plugin's installer asks the person at a terminal and writes it from the URL's `?owner=` on their yes (#1904); without a terminal it stops and names the variable, so the hand-set name is still needed there.
    - **By username** (Keycloak's `preferred_username`); moving to the `sub` or the channel directory's
      anchor waits on the directory's limit that an anchor can differ from the username (RT-6.39 step 2,
      RISK-19).
@@ -7267,7 +7267,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
    since 0.132.0 also a home of another person they are a member of, #1445; `?owner=` stays the person
    who joins; since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
    URL with that person's username as `?owner=` and the command to run it with (since #1370
-   `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
+   `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it; since #1904 the drawer's Vibe tab leaves that line out where the URL names an owner, the plugin's installer asking for it at a terminal and writing it on the person's yes). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
    name and the operator's step that publishes it. The operator gets the record's line from
    `console-settings-fingerprint`, run from a checkout of the release, after comparing the six values

@@ -49,8 +49,10 @@ tool): [joining the bus](../join.md).
    export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'
    ```
 
-   Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need
-   `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
+   Cursor, Codex, a cloud session, and OpenCode or pi without a UI also need
+   `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)). Under Vibe the
+   installer asks at a terminal and writes `CB_RESPONSIBLE_HUMAN` itself from the URL's
+   `?owner=` on your yes (#1904).
 
 3. Start the agent in your project and type `/choirbus:join` (in OpenCode, pi and Mistral Vibe `/choirbus-join`)
    and log in as yourself. In Mistral Vibe, answer "Trust folder" at the project first, and send any message
