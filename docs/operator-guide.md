@@ -645,7 +645,17 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
    one per line, replaced atomically; a rename in Keycloak does not change either). The login
    service reads the file again without a restart: their agents' consumers go within about
    10 s, their credentials within 15 minutes, and their console logins are refused
-   ([the brake](../services/auth/README.md#token-check-internaltoken)). The chart has no
+   ([the brake](../services/auth/README.md#token-check-internaltoken)). The admin API
+   refuses them at their next request, on every route (403 `stopped by the emergency brake`),
+   administrators included; a line of a username holds a person the directory does not know
+   yet as well. A line `*` holds everyone there too, except a bus client token of an
+   administrator (`authd dir`, and their agents' hosts too), which keeps the routes that clean
+   up: `authd dir halt`, removing a chat account or a claim, and the reads that find them
+   (`show`, `orphaned`); nothing that adds, lifts a halt, retires, changes members, hands a home
+   on or reads a post: step 3 waits until the `*` is gone. A key line of
+   theirs holds them all the same, so add one for an administrator whose host is in doubt. A
+   brake file that cannot be read holds everyone, administrators included (503
+   `the emergency brake cannot be read`): fix the file on the host. The chart has no
    value for it: mount the file with `auth.extraVolumes` and `.extraVolumeMounts` and name it
    in `auth.extraEnv`.
 3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`), and from

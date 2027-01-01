@@ -23,6 +23,7 @@ import (
 type memberAnswer struct {
 	homes      []string
 	exp, until int64
+	noRecord   []string // the homes the first read kept for want of a record (directory.WithNoRecord)
 }
 
 // memberDirectory is what memberScope reads: the sphere and the answerable homes.
@@ -42,6 +43,7 @@ type memberDir struct {
 // operator's), cut to the sphere's homes (inSphere). No remark yet. A directory read that fails
 // is the error, which refuses the credential.
 func memberScope(ctx context.Context, dir memberDirectory, who directory.Who, now time.Time) (directory.Sphere, memberAnswer, error) {
+	ctx, noRecord := directory.WithNoRecord(ctx)
 	sp, err := sphereOf(ctx, dir, who) // the token's group claim counts for the sphere only (ADR-043 point 8)
 	if err != nil {
 		return sp, memberAnswer{}, fmt.Errorf("%w: sphere: %v", token.ErrDirectory, err)
@@ -52,6 +54,7 @@ func memberScope(ctx context.Context, dir memberDirectory, who directory.Who, no
 	}
 	var ans memberAnswer
 	ans.homes, ans.exp, ans.until = answerRight(inSphere(answerable, sp.Homes), now)
+	ans.noRecord = noRecord.Homes()
 	return sp, ans, nil
 }
 

@@ -79,7 +79,7 @@ func (p Persons) Readable(ctx context.Context, sub string) ([]string, error) {
 // ReadableOf is Readable for who as the token presents them: a home its group claim gives is a
 // membership (ADR-043 point 5, RT-6.61).
 func (p Persons) ReadableOf(ctx context.Context, who Who) ([]string, error) {
-	return p.homesOf(ctx, who, func(c Channel) bool { return c.Public || slices.Contains(c.Members, who.Sub) })
+	return p.homesOf(ctx, who, who.reads)
 }
 
 // homesOf lists, sorted, the open homes that in says who belongs to, or that one of the token's
@@ -98,7 +98,7 @@ func (p Persons) homesOf(ctx context.Context, who Who, in func(Channel) bool) ([
 	}
 	var out []string
 	for _, c := range all {
-		if openHome(c) && (in(c) || via[c.Name] != nil) {
+		if belongs(c, in, via[c.Name] != nil) {
 			out = append(out, c.Name)
 		}
 	}
@@ -341,7 +341,7 @@ func (p Persons) Sphere(ctx context.Context, sub string) (Sphere, error) {
 // answer right of its own.
 func (p Persons) SphereOf(ctx context.Context, who Who) (Sphere, error) {
 	sub := who.Sub
-	homes, err := p.homesOf(ctx, who, func(c Channel) bool { return c.Owner == sub || slices.Contains(c.Members, sub) })
+	homes, err := p.homesOf(ctx, who, who.inSphere)
 	if err != nil {
 		return Sphere{}, err
 	}
@@ -409,18 +409,25 @@ func takeAgents(recs []AgentTrust, seen map[string]bool, room int) ([]SphereAgen
 // open drops, from names the trust index gave, the channels that are halted
 // or retired (ADR-023 point 5, RT-6.50 step 8); a channel the directory has no
 // record of stays, as before the import. A read that fails is an error.
+//
+// "As before the import": the trust index names an agent's home as the agent's
+// host gave it, and a home from before the directory's import (RT-6.40) has no
+// record yet; it stays until it gets one. Each name kept for want of a record is
+// noted for a login's second read (WithNoRecord).
 func (p Persons) open(ctx context.Context, names []string) ([]string, error) {
 	var out []string
 	for _, name := range names {
 		if checkChannel(name) != nil {
-			out = append(out, name)
+			out = append(out, noteNoRecord(ctx, name))
 			continue
 		}
 		c, _, ok, err := p.Store.Channel(ctx, name)
 		if err != nil {
 			return nil, err
 		}
-		if !ok || (c.Halt == nil && c.Retired == nil) {
+		if !ok {
+			out = append(out, noteNoRecord(ctx, name))
+		} else if openHome(c) {
 			out = append(out, name)
 		}
 	}
@@ -456,4 +463,19 @@ func (p Persons) trust(ctx context.Context, sub string, read func(context.Contex
 // openHome: a well-formed channel that is neither halted nor retired.
 func openHome(c Channel) bool {
 	return checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil
+}
+
+// belongs is the rule of a person's lists of homes for one home: open, and who belongs to it by
+// in (Who.reads, Who.inSphere) or through one of its groups (viaGroup, ADR-043 point 5).
+func belongs(c Channel, in func(Channel) bool, viaGroup bool) bool {
+	return openHome(c) && (in(c) || viaGroup)
+}
+
+// reads: who reads the channel's goal records without a group, as a member or since it is public
+// (Readable).
+func (who Who) reads(c Channel) bool { return c.Public || slices.Contains(c.Members, who.Sub) }
+
+// inSphere: who owns the home or is a member (Sphere); a public home alone is not of the sphere.
+func (who Who) inSphere(c Channel) bool {
+	return c.Owner == who.Sub || slices.Contains(c.Members, who.Sub)
 }

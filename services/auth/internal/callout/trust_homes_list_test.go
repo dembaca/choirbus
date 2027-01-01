@@ -31,7 +31,7 @@ func adminOver(t *testing.T, c *cl, dir *directory.Store, name string) *httptest
 	must(t, err)
 	p := directory.Persons{Store: dir}
 	h, err := admin.New(admin.Config{AdminGroup: testrealm.Group, MemberGroup: testrealm.MemberGroup, Burst: 1000,
-		Person: c.svc.personHooks().verifier, PersonClient: consoleClient,
+		Brake: c.svc.brake, Person: c.svc.personHooks().verifier, PersonClient: consoleClient,
 		TrustHomes: func(ctx context.Context, who directory.Who) ([]string, error) {
 			homes, _, err := TrustHomes(ctx, p, who)
 			return homes, err
