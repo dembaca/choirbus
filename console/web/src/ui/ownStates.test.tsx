@@ -940,6 +940,24 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       await form().save(on)
       expect(form().state).toBe("The gesture was cancelled.")
     })
+
+    it("a second click while a save runs starts no second passkey request", async () => {
+      const form = await ready()
+      login = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator // fresh: no pop-up, straight to the passkey
+      form()
+      const get = signs()
+      const real = soft.credentials.get
+      let release: () => void = () => {}
+      get.mockImplementationOnce(async (o) => { await new Promise<void>((ok) => { release = ok }); return real(o) })
+      const first = form().save(on)
+      await vi.waitFor(() => { expect(form().busy).toBe(true) })
+      await vi.waitFor(() => { expect(get.mock.calls.length).toBe(1) }) // the gesture is asked for
+      expect(await form().save(on)).toBe(true) // the second click: one save runs, it starts nothing anew
+      expect(get.mock.calls.length).toBe(1) // no second passkey request
+      release()
+      await first
+      expect(trustSend).toHaveBeenCalledTimes(1) // one send, from the first click
+    })
   })
 
   it("a follow form saves nothing over a newer follow than it was drawn from", async () => {
@@ -1547,6 +1565,19 @@ function elements(node: unknown, out: El[] = []): El[] {
   return out
 }
 
+/** Every element of a tree, with the function components called on the way, as `all` in PatternSwitch.test.tsx
+ * does: since the #1892 split a switch's lines stand in components of their own. */
+function elementsDeep(node: unknown, out: El[] = []): El[] {
+  if (Array.isArray(node)) node.forEach((n) => elementsDeep(n, out))
+  else if (typeof node === "object" && node !== null && "props" in node) {
+    const el = node as El
+    out.push(el)
+    if (typeof el.type === "function") elementsDeep((el.type as (p: unknown) => unknown)(el.props), out)
+    else elementsDeep(el.props.children, out)
+  }
+  return out
+}
+
 describe("the own `pattern` record, from the console's answer to the switch (RT-6.70 step 8)", () => {
   const record = (over: Partial<Parameters<typeof patternEnvelope>[0]> = {}) => patternEnvelope({
     ...by(NOW - 900), home: "garden", pattern: "ad-hoc", until: NOW + 30 * DAY, reviewers: true, ...over })
@@ -1564,7 +1595,7 @@ describe("the own `pattern` record, from the console's answer to the switch (RT-
     const found = row() as El
     const given = (found.props.children as El).props.by as PatternBy
     forget()
-    const tree = elements(render(() => PatternSwitch({ home: "garden", by: given, tasks: null })))
+    const tree = elementsDeep(render(() => PatternSwitch({ home: "garden", by: given, tasks: null })))
     const pressedIn = (label: string): string => {
       const yes = tree.find((e) => e.props.group === `${label} of garden`)?.props.yes
       return yes === true ? "Yes" : yes === false ? "No" : ""

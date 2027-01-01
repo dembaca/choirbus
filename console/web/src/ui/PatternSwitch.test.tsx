@@ -390,6 +390,17 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     }
   })
 
+  it("shows the refusal's own login link where the send is refused", async () => {
+    const { TrustRefused } = await import("../api/types")
+    const p = page([], [], ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 }), VIEW)
+    ;(p.by.api as { trustSend: unknown }).trustSend = async () => { throw new TrustRefused("login_stale", 403, "/login?fresh=1") }
+    p.pick("Reviewers", "Yes")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(p.shown()).toContain("Your login is older than 10 minutes: sign in again, then send.") })
+    expect(p.shown()).toContain("Sign in again")
+    expect(p.all().find((e) => e.type === "a")?.props.href).toBe("/login?fresh=1")
+  })
+
   it("saves a second time in the same page before the next poll: the own copy is the number in force (RT-6.70)", async () => {
     const sent: TrustSend[] = []
     const box: { own?: OwnPatterns } = { own: ownOf({ iat: fresh - 1000, until: fresh + 5000, pattern: "coordinator" }) }

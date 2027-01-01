@@ -220,6 +220,17 @@ const sentText = (on: boolean): string => on
   : "Sent. Your agents no longer accept tasks from this coordinator."
 
 /** The follow's sending: the signer from the key list, one passkey request at a time, the outcome as a line. */
+/** The answer a failed send gets, in the old order: a changed key list is taken, then the gesture's text —
+ * a refusal that carries a fresh login's link shows it as a note with nothing in the state, else the text
+ * stands as the state. */
+function answerFailure(e: unknown, byClick: boolean, began: number, changed: (view: KeysView | null) => void,
+  setState: (s: string | null) => void, setNote: (n: Note | null) => void): void {
+  if (e instanceof KeysChanged) changed(e.view)
+  const text = gestureText(e, { byClick, ms: Date.now() - began })
+  // a login that ran out during the gesture: the refusal carries the fresh one's link
+  if (e instanceof TrustRefused && e.login !== null) { setState(null); setNote({ text, login: e.login }) } else setState(text)
+}
+
 export function useFollowSave(to: FollowTo) {
   const { api, anchor, home, keys, view = null, reads = false, lost, onSaved, onKeys } = to
   const left = useLeft(), latest = useRef(to)
@@ -267,10 +278,7 @@ export function useFollowSave(to: FollowTo) {
       drawn.current = kept()
       setState(sentText(c.on))
     } catch (e: unknown) {
-      if (e instanceof KeysChanged) changed(e.view)
-      const text = gestureText(e, { byClick, ms: Date.now() - began })
-      // a login that ran out during the gesture: the refusal carries the fresh one's link
-      if (e instanceof TrustRefused && e.login !== null) { setState(null); setNote({ text, login: e.login }) } else setState(text)
+      answerFailure(e, byClick, began, changed, setState, setNote)
     }
     setBusy(false)
     return holds || changedNow()
@@ -566,6 +574,21 @@ export function useFollows(anchor: string) {
   return [saved, setSaved] as const
 }
 
+/** The notices of the follows that ended, above the list of homes. */
+function EndedNotices({ ended, names, show, leave }: {
+  ended: MemberHome[]; names: Record<string, string>
+  show: (m: MemberHome, name: string | null) => void; leave: (m: MemberHome) => void
+}) {
+  return (
+    <>
+      {ended.map((m) => (
+        <EndedNotice key={m.name} home={m.name} owner={names[m.owner] ?? "the new owner"}
+          onFollow={() => { show(m, m.name) }} onLeave={() => { leave(m) }} />
+      ))}
+    </>
+  )
+}
+
 function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, noRight, noAgent, approvals, keys, view, reads, onKeys, onMe, lost }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
@@ -593,10 +616,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
       <div className="homes-card__head">
         <div className="homes-card__title"><h2>Homes of other people</h2></div>
       </div>
-      {ended.map((m) => (
-        <EndedNotice key={m.name} home={m.name} owner={names[m.owner] ?? "the new owner"}
-          onFollow={() => { show(m, m.name) }} onLeave={() => { leave(m) }} />
-      ))}
+      <EndedNotices ended={ended} names={names} show={show} leave={leave} />
       <ul className="homes-list">
         {member.map((m) => (
           <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} stated={can ? agentsText(agents, m.name) : null} followed={followsIn(agents, m.name)}
