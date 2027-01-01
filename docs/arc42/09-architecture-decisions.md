@@ -9184,25 +9184,26 @@ Before real use: the host outside the sandbox, the sandbox's reach checked, the 
 signed, and NATS with TLS and a login. The dispatcher proposed the same day is described in
 [ADR-036](#adr-036-direction-2026-12-28).
 
+**Holds with acceptance unless the owner says otherwise** (2027-01-02; each follows from what is
+decided or from the trial):
+
+- **The laptop profile is built and used first,** Kubernetes after it: the trial proved the path
+  on a laptop only.
+- **A session through the tunnel runs in the permission mode `default` or `plan`,** nothing else
+  (`plan` is the stricter one; the trial's host still ends a session that takes it).
+- **The owner's signed `start` counts as the confirmation of the started session's bus login**
+  (point 13), as a start rule already does (ADR-036, question 2 decided).
+
 **Open questions for the owner** (2027-01-02; the dispatcher's are in ADR-036):
 
-1. **Order.** The trial proved the path on a laptop, nothing in Kubernetes. *Recommended:* build
-   and use the laptop profile first. Laptop first? **yes / no**
-2. **Allowed permission modes.** Only `default` passes today; `plan` is stricter and ends the
-   session too. *Recommended:* allow `default` and `plan`, nothing else. **yes / no**
-3. **File writes.** Today the console signs no prompt with file content; that is answered
-   at the terminal (RT-6.13 step 11). A session through the tunnel has no terminal, and point 8
-   answers `cancelled` what cannot be read in full, so no such write could be allowed.
-   *Recommended:* for the tunnel, show the whole call with the file's content up to a size limit
-   and let it be signed; a larger call and one that names a credential stay refused.
-   **yes / no**
-4. **The bus login of a started session** (point 13, open for a start by the owner). A start rule
-   already counts as that confirmation (ADR-036, question 2 decided). *Recommended:* the owner's
-   signed `start` counts too. **yes / no**
-5. **Claude configuration of a tunnel session.** The person's own brings their hooks, plugins and
+1. **File writes.** Today the console signs no prompt with file content; that is answered at the
+   terminal (RT-6.13 step 11). A session through the tunnel has no terminal, and point 8 answers
+   `cancelled` what cannot be read in full, so no such write could be allowed. *Recommended:* for
+   the tunnel, show the whole call with the file's content up to a size limit and let it be
+   signed; a larger call and one that names a credential stay refused. **yes / no**
+2. **Claude configuration of a tunnel session.** The person's own brings their hooks, plugins and
    permission mode. *Recommended:* a directory of its own per template, holding the bus plugin.
    **own / person's**
-
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
@@ -9539,7 +9540,10 @@ n1:ai-agent-bus-dev:24704). It is the later decision ADR-034 point 3 names.
   `follow` and `mandate`. The tool list of ADR-021 point 2 is still not built, and the host's
   nonce store (`approvals.NonceStore`) now also keeps which answer spent a nonce. The signed
   permission verdict is built (0.132.0, #1380;
-  [ADR-034's notes](#adr-034-a-persons-own-agents-steered-by-acp-through-nats)).
+  [ADR-034's notes](#adr-034-a-persons-own-agents-steered-by-acp-through-nats)). Point 4 below (the
+  crown can be another person's agent) no longer holds where the login service writes its records:
+  since 0.123.0 a claimant holds the crown only when its owner is the home's owner
+  (`lease.holder_order`, ADR-030 part C, RT-6.53 step 1).
 - **Where the input and the accepted decisions do not agree** (reported, not smoothed; each
   is an open point for the owner):
   1. **"Not built" for ADR-022 is out of date.** The draft names the session key and the
@@ -9847,27 +9851,53 @@ permission question until the person signs it, which counts against its lifetime
 Claude Code ran without the bus; point 7 needs a template that brings the bus plugin and a login,
 which is not tested. The host ran inside the agent's sandbox, which a dispatcher must not do.
 
+**Holds with acceptance unless the owner says otherwise** (2027-01-02):
+
+- **The cluster's limits are signed by the owner, one instance per owner.** This departs from the
+  direction of 2026-12-28 (limits in a ConfigMap, one controller and namespace per home), because
+  answer 6 already decides it and whoever runs the cluster can change a ConfigMap. The one
+  instance serves the owner's homes.
+- **A session started with nobody at it gets no more permissive mode** than a tunnel session
+  (ADR-034: `default` or `plan`).
+- **Other members of a home do not see a dispatcher's group,** as for where an agent runs (#1623).
+
 **Open questions for the owner** (2027-01-02):
 
-1. **What approves starts: the signed rule or a local file?** The direction drops the signature;
-   then no host can tell whether the owner or a process on the machine wrote the limits, and
-   answers 1 and 2 lose their ground. *Recommended:* the signed rule. **rule / file**
-2. **Who may ask: named agents, or also the crown?** The crown moves, and a started agent gets a
-   new name no rule knows; with depth 1 it may ask for nothing, its own replacement included.
-   *Recommended:* named agents only (answer 3 stays); replacing a full started agent waits.
-   **named / crown**
-3. **Does the lifetime stay a hard stop** (point 8), also for a busy agent? *Recommended:* yes,
-   with time for a handover before it. **yes / no**
-4. **`request` first, the declarative wanted number later?** The first is decided in outline and
-   carries the reference; the second needs the handover rule. *Recommended:* yes. **yes / no**
-5. **Cluster limits: signed by the owner, or a ConfigMap?** Who runs the cluster can change a
-   ConfigMap. *Recommended:* signed (answer 6 stays, one instance per owner, serving their homes).
-   **signed / ConfigMap**
-6. **May a session started with nobody at it run in a more permissive mode than ADR-034's
-   question 2 allows?** *Recommended:* no. **yes / no**
-7. **Do other members of a home see a dispatcher's group** (without machine and directory)?
-   *Recommended:* no, as for where an agent runs (#1623). **yes / no**
+1. **What approves starts: the signed rule or a local file?** The recommendation contradicts the
+   direction of 2026-12-28, which takes a local file: without a signature no host can tell whether
+   the owner or a process on the machine wrote the limits, and answers 1 and 2 lose their ground.
+   *Recommended:* the signed rule. **rule / file**
+2. **Who may ask: only agents the rule names, or also the owner's agent that wears a named home's
+   crown?** The recommendation changes answer 3 ("never the crown as a role"), and it differs from
+   the direction of 2026-12-28 in that the crown asks for one start at a time under the signed
+   rule instead of setting a wanted number. With named agents only, the direction's goal is lost:
+   a successor gets a new name that no rule knows. The third way: the rule names a home of the
+   owner, and whoever holds its crown at the time of the `request` may ask.
+   - *The host would check,* refusing when it cannot: the sender from the control subject, which
+     the login service lets only that agent publish on; that this sender is the home's holder by
+     the rule every server uses (`lease.holder_order` over the fresh claims, presences,
+     memberships and login records, RT-6.38, RT-6.53 step 1); that the holder's owner and the
+     home's owner, both from the login records, are the rule's signer; and that the holder is no
+     session the host started. It needs a new read right on that home's records.
+   - *Against ADR-020:* it holds. The role's holder is the owner's own agent, and another person's
+     agent cannot hold the crown of that home, it can only leave the host with no holder, which
+     refuses. The operators of the login service and of NATS could forge a claim or a record and
+     set off a listed start within the quota: the deviation named above, no new kind.
+   - *What it gives away:* any of the owner's agents in that home can take the crown, so in effect
+     each of them may ask, within the templates and the quota.
+   - *Its limit:* with depth 1 (answer 4) a started agent asks for nothing, also when it wears the
+     crown, so replacing works while the crown stays with an agent the person started. A home
+     run `ad-hoc` has no crown (ADR-026).
 
+   *Recommended:* the third way, depth 1 unchanged. **named / crown**
+3. **Does the lifetime stay a hard stop** (point 8), also for a busy agent? The recommendation
+   contradicts the direction of 2026-12-28 (a busy agent is never stopped): the lifetime is the
+   one limit that ends a session gone wrong without anyone watching. *Recommended:* yes, with
+   time for a handover before it. **yes / no**
+4. **`request` first, the declarative wanted number later?** The recommendation contradicts the
+   direction of 2026-12-28, which is declarative: `request` is decided in outline and carries the
+   reference, the wanted number needs a handover rule of its own. *Recommended:* yes.
+   **yes / no**
 
 ## ADR-037: The evidence log: a NATS client that writes what the bus carried as JSON lines
 
