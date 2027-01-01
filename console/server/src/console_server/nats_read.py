@@ -375,6 +375,10 @@ class View:
         if self.reader is not None:
             self.reader.page_open(self._pages > 0)
 
+    def second_reader(self) -> bool:
+        """"Try again" is filling the session's books with a reader beside the one in use."""
+        return self._next is not None
+
     def close(self) -> None:
         """The session ended: the reader stops and drops key and tokens."""
         self._closed = True
@@ -891,7 +895,7 @@ class _Publisher:
 
         async def error(exc: Exception) -> None:
             self._note_error(str(exc), nc)
-            if not self._optional_denied(str(exc)):
+            if not self._optional_denied(str(exc), nc):
                 log.warning("console: NATS %s", connect_reason(exc))
 
         kw: dict[str, Any] = {}
@@ -914,7 +918,7 @@ class _Publisher:
             raise
         return nc
 
-    def _optional_denied(self, text: str) -> bool:
+    def _optional_denied(self, text: str, conn: object) -> bool:
         """The server's refusal of a subscription to a deliver subject this login holds no consumer
         for (goals, askcards, prompts, trust; #1109): expected where the login service made none (its
         stream is off, or the login has no anchor), so one info line a kind, not a NATS error at
@@ -922,14 +926,14 @@ class _Publisher:
         m = _OPTIONAL_DENIED.search(text.lower())
         if m is None:
             return False
-        self._told_no(m.group(1))
+        self._told_no(m.group(1), conn)
         if m.group(1) not in self._optional_said:
             self._optional_said.add(m.group(1))
             log.info("console: no %s consumer for this login (the login service made none): not shown",
                      m.group(1))
         return True
 
-    def _told_no(self, what: str) -> None:
+    def _told_no(self, what: str, conn: object) -> None:
         """NATS refused the subscription to `what`: only a reader has one."""
 
     def _note_error(self, text: str, conn: object = None) -> None:
@@ -1327,7 +1331,7 @@ class PersonReader(_Publisher):
                 if access is None:
                     backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                     continue
-            anew = self.relogin.take()
+            anew = self._take_new_login()
             if self._no_connect_due(for_new_key, anew, held):
                 access = None
                 self.early.due.clear()             # set for the new login, which does not come
@@ -1390,7 +1394,7 @@ class PersonReader(_Publisher):
 
     async def _stay(self, held: "tuple[asyncio.Future[None], float, int] | None", issued: bool) -> None:
         """No new login came: stay on the connection in use, with no other connect. One that is gone is
-        taken again at once."""
+        taken again at once. ``_hold`` may tell ``early.ready`` of the same connection again, without effect."""
         if held is None or held[0].done():
             return
         if issued:
@@ -1461,6 +1465,11 @@ class PersonReader(_Publisher):
 
     # --- a new login after missing deliveries (#1491) -----------------------------
 
+    def _take_new_login(self) -> bool:
+        """Whether this connect is the new login's. None while a second reader fills the page: the new login
+        would forget what that one was delivered; it stays due."""
+        return not self.view.second_reader() and self.relogin.take()
+
     def _new_login(self) -> relogin.Login:
         key = new_key()
         at = relogin.Login(key, key.public_key.decode(), PERSON, self.settings.presence_subject,
@@ -1485,6 +1494,13 @@ class PersonReader(_Publisher):
         assert at is not None
         try:
             await self._subscribe(nc, at)
+            # a read under way ends first: the consumer it reads is named after the login in use
+            async with self.read_lock:
+                if self.view.second_reader():
+                    raise RuntimeError("a second reader is filling the page")
+                old, self._nc, self._ended = self._nc, nc, closed
+                before = self._at
+                self._switch(at)
         except asyncio.CancelledError:
             await early.close(nc)
             raise
@@ -1492,9 +1508,6 @@ class PersonReader(_Publisher):
             await early.close(nc)
             self._keep_login(exc)
             return False
-        old, self._nc, self._ended = self._nc, nc, closed
-        before = self._at
-        self._switch(at)
         try:
             await early.retire(old, self._answering)
         finally:
@@ -1567,7 +1580,8 @@ class PersonReader(_Publisher):
                 # every minute would spend her send bucket (ADR-035, the console's part)
                 raise Ended("refused: the login service issued no member's reader"
                             " (one before 0.125.0?); the Manage page works as before")
-            if not self._record.is_set() and not closed.done():
+            # not said when a due new login ended the wait: the time has not passed
+            if not self._record.is_set() and not closed.done() and not self._hurry.is_set():
                 self.state = ("waiting: no record from the login service"
                               f" after {RECORD_WAIT_SEC:.0f} s")
         if self._issued.is_set():
@@ -1649,9 +1663,11 @@ class PersonReader(_Publisher):
             await asyncio.sleep(backoff)
             return None
 
-    def _told_no(self, what: str) -> None:
-        if what == "trust":    # the login being signed in, if there is one, is the one subscribing
-            (self._next or self._at).own_trust.deny()
+    def _told_no(self, what: str, conn: object) -> None:
+        if what == "trust":
+            for at in (self._next, self._at):    # each counts it only for its own connection
+                if at is not None:
+                    at.own_trust.deny(id(conn))
 
     async def _subscribe(self, nc: Conn, at: relogin.Login | None = None) -> None:
         view, settings = self.view, self.settings

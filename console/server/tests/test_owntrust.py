@@ -215,7 +215,7 @@ def test_a_reading_that_is_not_complete_says_so_whether_the_own_record_came_or_n
 
 def test_a_refused_subscription_cannot_be_read_until_a_heartbeat_comes() -> None:
     t = joined()
-    t.deny()
+    t.deny(1)
     assert t.state(1.0) == "unreadable" and not t.gap
     t.join(2, 600.0)
     feed(t, beat(0), conn=2, now=601.0)
@@ -269,7 +269,7 @@ async def test_the_reader_keeps_the_records_over_its_renewal_and_logs_none(caplo
         second = await other_connection(r)
         await second.subs[r.deliver_trust](beat(1))
         assert len(view.own_trust()["records"]) == 1
-        assert r._optional_denied(f'nats: permissions violation for subscription to "{r.deliver_trust}"')
+        assert r._optional_denied(f'nats: permissions violation for subscription to "{r.deliver_trust}"', second)
         assert view.own_trust() == {"state": "unreadable", "records": []}
     finally:
         await r.aclose()

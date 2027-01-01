@@ -1528,9 +1528,9 @@ async def test_a_subscription_to_a_deliver_subject_without_a_consumer_is_one_inf
     r, _view = reader_with(Dialer(), renew=None)
     caplog.set_level(logging.INFO)
     for _ in range(2):
-        assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.prompts"')
-    assert r._optional_denied('nats: Permissions Violation for Subscription to "deliver.person.abc123.askcards"')
-    assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.trust"')
+        assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.prompts"', object())
+    assert r._optional_denied('nats: Permissions Violation for Subscription to "deliver.person.abc123.askcards"', object())
+    assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.trust"', object())
     said = [m for m in caplog.messages if "consumer for this login" in m]
     assert len(said) == 3 and "prompts" in said[0] and "askcards" in said[1] and "trust" in said[2]
     assert all(rec.levelno == logging.INFO for rec in caplog.records if "consumer for this login" in rec.message)
@@ -1539,7 +1539,7 @@ async def test_a_subscription_to_a_deliver_subject_without_a_consumer_is_one_inf
                   'nats: permissions violation for subscription to "deliver.person.abc123"',
                   'nats: permissions violation for publish to "deliver.person.abc123.prompts"',
                   "nats: Authorization Violation"):
-        assert not r._optional_denied(other)
+        assert not r._optional_denied(other, object())
 
 
 def test_a_late_refusal_of_the_replaced_connection_is_not_the_new_ones() -> None:

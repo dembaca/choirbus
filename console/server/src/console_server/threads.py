@@ -394,6 +394,7 @@ class Reads:
         # one consumer per login, so a second read of the same login must wait for the
         # first's, or its consumer is deleted mid-delivery
         async with self.reader.read_lock:
+            body = {**body, "login": self.reader.login}   # may have changed while waiting for the turn
             answer = await self.directory.post_read(access, body)
             if answer.status != 200:
                 return answer

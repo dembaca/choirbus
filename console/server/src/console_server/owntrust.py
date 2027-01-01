@@ -77,9 +77,11 @@ class OwnTrust:
             self._since = at
         self._conn, self._conn_at, self._alive = conn, at, None
 
-    def deny(self) -> None:
-        """NATS refused the subscription: the login service made no such consumer for this login."""
-        self._denied = True
+    def deny(self, conn: int) -> None:
+        """NATS refused connection `conn` the subscription: the login service made no such consumer for its
+        login. A refusal counts for the connection it comes from: only the one that subscribed last."""
+        if conn == self._conn:
+            self._denied = True
 
     def take(self, subject: str, data: bytes, headers: Mapping[str, str] | None, reply: str | None, conn: int,
              now: float | None = None) -> bool:

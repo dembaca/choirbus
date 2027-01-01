@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from console_server import auth, early, nats_read, notices, relogin
+from console_server import auth, early, homes, nats_read, notices, relogin, threads
 from console_server.dedupe import Dedupe
 from console_server.nats_read import PersonReader, View
 from test_person import SETTINGS, FakeConn, ack, online, reader_with, record, until
@@ -668,5 +668,112 @@ async def test_an_answer_in_flight_during_the_switch_is_sent_on_the_old_connecti
         assert await answering == "sent"
         await until(lambda: old.is_closed)
         assert [s for s, _ in old.published] == [f"bus.ans.dev.{ANCHOR}"]
+    finally:
+        await r.aclose()
+
+
+# --- beside a second reader, and what is under way --------------------------------------
+
+
+async def test_no_new_login_while_a_second_reader_fills_the_page() -> None:
+    dialer = Dialer()
+    r, view = await started(dialer)
+    forgot: list[bool] = []
+    view.fleet.forget = lambda: forgot.append(True)  # type: ignore[method-assign]
+    view._next = r                                          # "Try again" is under way
+    try:
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await asyncio.sleep(0.3)
+        assert len(dialer.logins) == 1 and not forgot and r.relogin.wanted
+        view._next = None                                   # it failed: the next renewal takes it
+        r.early.due.set()
+        await until(lambda: r.connects == 2)
+        assert dialer.logins[1] is not None and forgot == [True]
+    finally:
+        view._next = None
+        await r.aclose()
+
+
+async def test_a_new_login_under_way_is_dropped_when_a_second_reader_starts() -> None:
+    dialer = Dialer()
+    r, view = await started(dialer)
+    dialer.hold = asyncio.Event()
+    forgot: list[bool] = []
+    view.fleet.forget = lambda: forgot.append(True)  # type: ignore[method-assign]
+    try:
+        login = r.login
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: len(dialer.logins) == 2)
+        view._next = r
+        dialer.hold.set()
+        await until(lambda: len(dialer.conns) == 2 and dialer.conns[1].is_closed)
+        assert r.login == login and not forgot and not dialer.conns[0].is_closed and r.relogin.wanted
+    finally:
+        view._next = None
+        await r.aclose()
+
+
+async def test_the_new_login_waits_for_a_read_under_way() -> None:
+    dialer = Dialer()
+    r, _ = await started(dialer)
+    try:
+        login = r.login
+        async with r.read_lock:
+            await deliver(r, dialer.conns[0], "presence", 1, 5)
+            await until(lambda: len(dialer.conns) == 2)
+            await asyncio.sleep(0.2)
+            assert r.login == login and not dialer.conns[0].is_closed
+        await until(lambda: r.connects == 2)
+        assert r.login != login
+    finally:
+        await r.aclose()
+
+
+async def test_a_read_names_the_login_in_use_when_its_turn_comes() -> None:
+    asked: list[str] = []
+
+    async def post_read(access: str, body: dict[str, Any]) -> homes.Answer:
+        asked.append(body["login"])
+        return homes.Answer(403, {})
+
+    reader = SimpleNamespace(login="before", read_lock=asyncio.Lock())
+    reads = threads.Reads(SETTINGS, SimpleNamespace(post_read=post_read), reader, "sub")  # type: ignore[arg-type]
+    async with reader.read_lock:
+        reading = asyncio.create_task(reads._run("t", {"login": reader.login}, SimpleNamespace()))  # type: ignore[arg-type]
+        await asyncio.sleep(0.05)
+        reader.login = "after"
+    await reading
+    assert asked == ["after"]
+
+
+async def test_a_new_login_due_does_not_say_the_record_is_missing(monkeypatch) -> None:
+    monkeypatch.setattr(nats_read, "RECORD_WAIT_SEC", 30.0)
+    dialer = Dialer()
+    r, _ = await started(dialer)
+    dialer.hold = asyncio.Event()
+    try:
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: len(dialer.logins) == 2)
+        assert r.state == "waiting: for the login's own record"
+    finally:
+        await r.aclose()
+
+
+@pytest.mark.parametrize("since", ["a renewal", "a new login"])
+async def test_a_refusal_counts_for_the_connection_it_comes_from(since: str) -> None:
+    dialer = Dialer()
+    r, _ = await started(dialer)
+    try:
+        old, subject = dialer.conns[0], r.deliver_trust
+        if since == "a renewal":
+            r.early.due.set()
+        else:
+            await deliver(r, old, "presence", 1, 5)
+        await until(lambda: r.connects == 2)
+        refusal = 'nats: permissions violation for subscription to "{}"'
+        assert r._optional_denied(refusal.format(subject), old)
+        assert r.own_trust.state() == "reading"
+        assert r._optional_denied(refusal.format(r.deliver_trust), dialer.conns[1])
+        assert r.own_trust.state() == "unreadable"
     finally:
         await r.aclose()
