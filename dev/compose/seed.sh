@@ -215,6 +215,12 @@ if [ ! -f "$SECRETS/ca.pem" ]; then
         -addext "subjectKeyIdentifier=hash" \
         -keyout "$SECRETS/ca-key.pem" -out "$SECRETS/ca.pem" >/dev/null 2>&1
 fi
+# The certificate is public - its key is ca-key.pem, which stays 0600 - and every container that
+# trusts it mounts it, some as their own user (the walker, uid 1000). This script runs under umask
+# 077, so without this a container could not read it on Linux, where owner and mode stay as they are
+# on the host. Outside the `if`: a secrets/ that is already there keeps its certificate, and the mode
+# has to hold for it too.
+chmod 0644 "$SECRETS/ca.pem"
 if [ ! -f "$SECRETS/server.pem" ]; then
     openssl req -newkey rsa:2048 -nodes \
         -subj "/CN=nats" \

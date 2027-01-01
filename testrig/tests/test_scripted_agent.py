@@ -22,11 +22,22 @@ process closes the old ask and tells x to write anew (RT-6.63 step 7).
 Lab Test 14, unsigned (`test_lab14_...`): q, Q's agent, wears the crown of Q's home; by P's unsigned follow (RT-6.64)
 q's TASK root and its replies in that thread arrive at a, P's agent, `followed` and still `foreign` (RT-6.54), and
 no other post of q's, nor a TASK of q2, Q's agent without the crown, nor one after the record ran out or with no record.
+The two rows without a lab number: `test_lab_the_crown_moves_between_sessions` (three sessions: x
+releases the crown with a HANDOVER naming y, y's take makes it the taker over z's older claim, and
+the `bus_info` views and the two crown logs agree) and
+`test_lab_an_answer_in_the_first_seconds_after_a_start` (a person's yes goes onto the bus after a
+start, before the new process has read anything, and arrives once).
 
 The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto NATS as the
 bridge does and answers the history read with copies of the home's NATS posts under each
 agent's bridge bot. The compose version (`dev/compose`) runs the same rows against the real
 bridge and Mattermost: real copies, real people's posts, the bridge's own `since` handling.
+The rows that take their lab as an argument (`lab_provider`) run there too: with `CB_STACK_LAB=1`
+their lab is `dev/compose/stack_lab.py`, and `dev/compose/ci.sh` names them (`-k first_seconds`).
+Lab Test 8 is not among them: it rests on two things only the stand-ins answer - `person_handled`,
+the file a process notes the person's events in (`natsserver.observe_people`), and `_answered`, the
+bridge's history answer, which is what the row shows - and its second half SIGKILLs a process, which a
+stack session keeps no pid for. The kill and those two waits stay with the lab.
 
 The live tests need a nats-server (CB_NATS_SERVER or PATH) and `uv sync --directory mcp`.
 """
@@ -34,10 +45,12 @@ The live tests need a nats-server (CB_NATS_SERVER or PATH) and `uv sync --direct
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -47,6 +60,27 @@ import pytest
 from bus_testrig import natsrig, scripted
 from bus_testrig.bus import MCP, REPO, interpreter
 from bus_testrig.scripted import Arrival, LocalLab, ScriptedAgent
+
+#: the rows' provider: the testrig's lab, or - with CB_STACK_LAB=1 - the dev/compose stack's real services
+#: (dev/compose/stack_lab.py, the same surface: agent, unbound, chosen, bridge, home)
+STACK_LAB = REPO / "dev" / "compose" / "stack_lab.py"
+
+
+def _stack_lab_class() -> Any:
+    """`StackLab` from dev/compose/stack_lab.py, loaded by path: the stack's file is no package of ours."""
+    spec = importlib.util.spec_from_file_location("stack_lab", STACK_LAB)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {STACK_LAB}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.StackLab
+
+
+@pytest.fixture
+def lab_provider() -> Any:
+    """The rows' lab: `LocalLab` unless CB_STACK_LAB=1 names the stack, whose stack must be up."""
+    return _stack_lab_class() if os.environ.get("CB_STACK_LAB") == "1" else LocalLab
+
 
 #: backlog.SKEW_SEC: an event stored within this before a login counts as new (a local clock
 #: ahead), so the rows wait it out after what happens while the session is off
@@ -71,12 +105,20 @@ def _nothing_outlives_the_row(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def _live() -> None:
+    if os.environ.get("CB_STACK_LAB") == "1":
+        return  # the stack is the server: ci.sh has brought it up
     if natsrig.server_binary() is None:
         pytest.skip("no nats-server: set CB_NATS_SERVER to run scripted agents live")
     try:
         interpreter()
     except RuntimeError as exc:
         pytest.skip(str(exc))
+
+
+def _step(name: str) -> None:
+    """A fixed word for a point a row reached: where a row of the stack fails, its log is read by people, and
+    pytest shows this capture with the failure. The word carries no value."""
+    print(f"STEP {name}", flush=True)
 
 
 # --- the block, without a server -----------------------------------------------------------
@@ -253,8 +295,8 @@ def _answered(bridge: scripted.BridgeStandIn, since: float,
     return what, lambda: bridge.answered(since, copies or ())
 
 
-def _ask_answer(ask: int, emoji: str = "+1") -> Any:
-    return lambda x: x.item.get("kind") == "reaction" and x.item.get("ask") == f"n1:{natsrig.HOME}:{ask}" \
+def _ask_answer(ask: int, emoji: str = "+1", home: str = natsrig.HOME) -> Any:
+    return lambda x: x.item.get("kind") == "reaction" and x.item.get("ask") == f"n1:{home}:{ask}" \
         and x.item.get("emoji") == emoji
 
 
@@ -572,25 +614,10 @@ def _not_counted(x: Arrival, what: str) -> list[str]:
     return why
 
 
-async def _ask_record(lab: LocalLab, agent: str, ask: int) -> dict[str, Any]:
-    """The ask in the session's newest ask record on NATS (`presence.ask.<home>.<agent>`, RT-6.43
-    step 5); {} when the record does not name it."""
-    login = lab.login
-    assert login is not None
-    got = await login.api("$JS.API.STREAM.MSG.GET.PRESENCE",
-                          {"last_by_subj": f"presence.ask.{natsrig.HOME}.{agent}"})
-    body = json.loads(scripted._b64(got["message"]["data"]))
-    return next((x for x in body.get("asks") or () if x.get("mm") == f"n1:{natsrig.HOME}:{ask}"), {})
-
-
-async def _chosen_after(lab: LocalLab, agent: str, ask: int, want: str, wait_sec: float = 5.0) -> dict[str, Any]:
-    """The ask's entry in the ask record once it names `want` as chosen, or as it stands after `wait_sec`."""
-    deadline = time.monotonic() + wait_sec
-    while True:
-        entry = await _ask_record(lab, agent, ask)
-        if entry.get("chosen") == want or time.monotonic() > deadline:
-            return entry
-        await asyncio.sleep(0.25)
+async def _chosen_after(lab: Any, agent: str, ask: int, want: str, wait_sec: float = 5.0) -> dict[str, Any]:
+    """The ask's entry once it names `want` as chosen, or as it stands after `wait_sec`: the lab answers it from
+    the ask record on NATS, the stack from the ask's card in the session's own `get_thread`."""
+    return await lab.chosen(agent, ask, want, wait_sec)
 
 
 def _check_8c(got: list[Arrival], kind: str, wanted: list[Wanted], entry: dict[str, Any]) -> None:
@@ -1229,3 +1256,141 @@ async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
             await _lab14_without_a_record(q, a)
         else:
             await _lab14_with_the_record(row, obj, q, a, q2)
+
+
+# --- the crown moving between sessions ----------------------------------------------------
+
+#: how long a row gives a crown to move
+CROWN_MOVE_SEC = 90.0
+
+
+def _crown_log(a: ScriptedAgent) -> list[dict[str, Any]]:
+    """The session's `crown-<key>.log`, its lines as they were written (crownlog: one JSON line
+    per move, `event` lost or gained and the way)."""
+    lines: list[dict[str, Any]] = []
+    for path in sorted(Path(a.state_dir).rglob("crown-*.log")):  # the host's state folder below XDG_STATE_HOME
+        for line in path.read_text().splitlines():
+            if line.strip():
+                lines.append(json.loads(line))
+    return lines
+
+
+def _ways(lines: list[dict[str, Any]]) -> list[str]:
+    return [f"{entry.get('event')}:{entry.get('way')}" for entry in lines]
+
+
+def _said(answer: Any) -> str:
+    """What a tool's answer says: its `result` line (the coordinator's), or the answer itself."""
+    return str(answer.get("result", "")) if isinstance(answer, dict) else str(answer)
+
+
+async def _crown_is(a: ScriptedAgent, want: Any, wait_sec: float = CROWN_MOVE_SEC) -> Any:
+    """`bus_info`'s crown once it is `want`, or as it stands after `wait_sec`."""
+    end = time.monotonic() + wait_sec
+    while (crown := (await a.call("bus_info")).get("crown")) != want and time.monotonic() < end:
+        await asyncio.sleep(0.5)
+    return crown
+
+
+@pytest.mark.bus
+async def test_lab_the_crown_moves_between_sessions() -> None:
+    """Three live sessions of one home: x, the first, wears the crown; z, the second, and y, the
+    third, never wear it beside x (one holder, RT-6.53 step 1). x releases it with a HANDOVER
+    naming y (RT-6.38 steps 4 and 12, ADR-007 amendment 2 point 3), and y's take makes it the
+    taker (#588): the claims ahead of y's - z's, the older one - step aside for that take, so the
+    crown reaches y and not z, which the claim order alone would have given it. Then the views
+    agree: y's `bus_info` names the home, x's and z's name none. The two crown logs say how it
+    moved, the way RT-6.6 step 11 keeps for exactly this question: x `lost` by `release`, y
+    `gained` over `nats`."""
+    _live()
+    async with LocalLab(["x", "z", "y"]) as lab:
+        x, z, y = lab.agent("x"), lab.agent("z"), lab.agent("y")
+        await x.start()
+        await x.call("wait_for_events", timeout_sec=0.5)
+        assert await _crown_of(x) == f"~{natsrig.HOME}", "x, the first session of the home, holds no crown"
+        for later in (z, y):  # z before y: its claim is the older one, ahead of y's
+            await later.start()
+            await later.call("wait_for_events", timeout_sec=0.5)
+            assert await _crown_is(later, False, 5) is False, f"{later.label} wears the crown beside x"
+        # x hands it over, naming y: z's claim, ahead of y's, steps aside for y's take
+        released = _said(await x.call("coordinator", action="release", to=y.name))
+        assert released.startswith("released"), released
+        assert y.name in released, f"the release named no one to hand the crown to: {released}"
+        took = _said(await y.call("coordinator", action="take"))
+        assert await _crown_is(y, f"~{natsrig.HOME}") == f"~{natsrig.HOME}", \
+            f"y does not wear the crown after the handover: take said {took!r}"
+        assert await _crown_is(z, False) is False, "z wears the crown the HANDOVER gave y: the order decided"
+        assert await _crown_is(x, False) is False, "x still wears the crown after the handover"
+        # RT-6.6 step 11: how it moved, on both sides
+        assert "lost:release" in _ways(_crown_log(x)), _ways(_crown_log(x))
+        assert "gained:nats" in _ways(_crown_log(y)), _ways(_crown_log(y))
+
+
+# --- an answer in the first seconds after a start -----------------------------------------
+
+
+@pytest.mark.bus
+async def test_lab_an_answer_in_the_first_seconds_after_a_start(lab_provider: Any) -> None:
+    """a asks its person, ends cleanly, and starts again; the person's yes goes onto the bus as the
+    new process comes up — in the first seconds after its start, before a's first `wait_for_events`
+    and so before the process has read anything. The answer arrives once and counts (trusted,
+    nothing expired, unsigned, not an approver's or gated), the ask record names it chosen, and a
+    read hands it over once: a start's reads swallow nothing and hold nothing twice (RT-6.65
+    step 5)."""
+    _live()
+    async with lab_provider(["a"]) as lab:
+        a, bridge = lab.agent("a"), lab.bridge
+        assert bridge is not None
+        await a.start()
+        _step("agent up")
+        await a.call("wait_for_events", timeout_sec=0.5)  # the inbox opens: from here a reads
+        asked = await a.call("ask_human", need="lab the first seconds?", context="lab, first seconds",
+                             answers=GO_HOLD)
+        ask = _seq(asked["id"])
+        _step("ask posted")
+        await a.end()  # a clean end: `bye`
+        _step("agent ended")
+        # the person's events are pushed once nothing holds the ended process's interest (#213)
+        await lab.unbound(a.name, [f"hu_{lab.home}"])
+        # the yes goes out right after the new process's start, before its first read
+        await a.start()
+        _step("agent resumed")
+        await bridge.react(ask, "+1")
+        _step("person reacted")
+        # The real bridge carries a person's reaction on its own time, so the drain waits for the yes itself (at
+        # most its 60 s) and says when it came, or that it did not: on the lab the answer is there at once.
+        is_yes = _ask_answer(ask, home=lab.home)
+        clicked = time.monotonic()
+        got = await a.drain(quiet_sec=5, until=lambda g: any(is_yes(x) for x in g))
+        yes = [x for x in got if is_yes(x)]
+        print(f"STEP yes after {yes[0].at - clicked:.0f} s" if yes else "STEP no yes in 60 s", flush=True)
+        kinds = Counter(str(x.item.get("kind") or "?") for x in got)  # the kinds and their counts, no values
+        for kind, n in sorted(kinds.items()):
+            print(f"STEP event {kind} {n}", flush=True)
+        _step("answer drained")
+        yes = _one(got, "the person's yes after the start", _ask_answer(ask, home=lab.home))
+        assert not _not_counted(yes, "yes"), _not_counted(yes, "yes")
+        entry = await _chosen_after(lab, a.name, ask, GO_HOLD[0])
+        _step("chosen read")
+        assert entry.get("answered") is True and entry.get("chosen") == GO_HOLD[0], entry
+        # The same person answers an ask of the running session: the time it takes says whether the ten
+        # seconds of the first one are the start's first seconds or the bridge's every reaction. The first
+        # ask is closed first, as an agent does (`resolve_ask`,
+        # RT-6.11): a second ask waits behind an open one and would never be posted. Only the time is
+        # printed, nothing is asserted about it; a second ask queued even so is a finding, not a wait.
+        await a.call("resolve_ask", post_id=asked["id"])
+        _step("first ask closed")
+        again_asked = await a.call("ask_human", need="lab the first seconds once more?",
+                                   context="lab, first seconds", answers=GO_HOLD)
+        again_id = str(again_asked.get("id") or "")
+        if again_id.startswith("q-"):  # queued behind an ask that is closed already: a finding to report
+            print("STEP second ask still queued after resolve_ask", flush=True)
+        else:
+            is_again = _ask_answer(_seq(again_id), home=lab.home)
+            clicked = time.monotonic()
+            await bridge.react(_seq(again_id), "+1")
+            got = await a.drain(quiet_sec=5, until=lambda g: any(is_again(x) for x in g))
+            came = [x for x in got if is_again(x)]
+            print(f"STEP yes in a running session after {came[0].at - clicked:.0f} s" if came
+                  else "STEP no yes in a running session in 60 s", flush=True)
+        _step("second answer drained")

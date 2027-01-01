@@ -148,8 +148,9 @@ cd /ABS/PATH/choirbus-vibe && git verify-tag v<x.y.z>   # an allowed-signers fil
 export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
 export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'   # from the console's "Add agent"
 export CB_RESPONSIBLE_HUMAN='<you>'               # required beside CB_JOIN_URL, see below
-# and, where you use them: CB_TRUSTED_HUMANS (whose yes counts besides yours),
-# CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL, CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
+# CB_SETTINGS_FINGERPRINT: the value your operator hands out, or their TXT record; without
+# either, no login starts. Where you use them: CB_TRUSTED_HUMANS (whose yes counts besides
+# yours), CB_SETTINGS_URL, CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
 
 # 3. install into the project
 scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project

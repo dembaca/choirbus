@@ -2068,6 +2068,13 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     up = _on_the_bus(client)
     state = login_info(for_model=True)
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
+    # RT-6.10 step 8: the stage this answer's check clears is not shown. While the credential's
+    # channel record was still being read, nothing cleared the home stage a start wrote, so the
+    # first answer after the record came — read before the check, as `_person_line` in the dict
+    # below — told the person the home was missing while that very call cleared the stage.
+    home_port = compose.nats_port_of(client)
+    if home_port is not None:
+        home_port.check_homes()
     out: dict[str, Any] = {
         **_person_line(),
         "version": VERSION, "on_bus": up, **_link_line(client), "login": state,
