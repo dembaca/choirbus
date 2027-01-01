@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_console_answer import ASK_ID
 from test_nats_port import ME
-from test_signed_approval_answer import OWNER, _approval, _signing, _world
+from test_signed_approval_answer import CARD, OWNER, _approval, _signing, _world
 
-from choirbus import a2a, askrefused, asks, channel, server
+from choirbus import a2a, approvals, askrefused, asks, channel, server
 from choirbus.nats_port import person_id
 
 OTHER = "someone-else"  # a member of the home whose answer could count for no ask of this session
@@ -175,6 +176,34 @@ async def test_a_console_that_showed_an_older_card_is_told_as_the_card_rule(
         ((e, item),) = await w.items()
         _the_notice(e, item, "card")
         assert [(n.ask, n.rule) for n in askrefused.BOOK.items()] == [(ASK_ID, "card")]
+    finally:
+        await w.inbox.close()
+
+
+@pytest.mark.parametrize("typed", [None, {"class": "approach", "action": "", "object": "", "scope": ""}],
+                         ids=["no class", "approach"])
+async def test_an_older_card_on_an_ask_that_takes_no_signed_approval_stays_a_log_line(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+        typed: dict[str, str] | None) -> None:
+    """RT-6.56 step 5b: a proof on an ask that takes none (no class, or `approach`) is a log line, as `_verify_proof`
+    says of it, on the older card's way too: no notice for the agent and no note on the person's card."""
+    caplog.set_level(logging.INFO)
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        older = "b" * 64
+        _card, env = _approval(w, card=older)  # signed while the ask had its class, as an older console showed it
+        asks.resolve(ME, ASK_ID)
+        asks.add(ME, ASK_ID, OWNER, ASK_ID, title="Merge PR 118?", answers=["go", "no-go"], at=time.time(), card=CARD,
+                 typed=typed)
+        (ask,) = server._open_asks()
+        assert ask.cls in ("", "approach")
+        assert approvals.names(env, ask.mm, older, "go")  # it parses as this ask's, this card's, this choice's
+        await w.answer("go", card=older, proof=env)
+        assert await w.items(timeout=0.3) == []
+        assert askrefused.BOOK.items() == []
+        assert CARD_MISMATCH_LOG in caplog.text and "told as a notice" not in caplog.text
+        _ask_still_open()
     finally:
         await w.inbox.close()
 

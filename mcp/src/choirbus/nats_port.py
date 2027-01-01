@@ -828,6 +828,12 @@ def _answer_key(emoji: str) -> str:
     return answer.value if answer is not None else f"choice {a2a.choice_of(emoji)}"
 
 
+def _takes_proof(ask: natsbus.OpenAsk) -> bool:
+    """Whether an ask takes a signed approval (RT-6.56): one with a class that is not `approach`. A proof on any
+    other is a log line, never step 5b's notice."""
+    return bool(ask.cls) and ask.cls != "approach"
+
+
 def console_emoji(choice: str, answers: int) -> str | None:
     """The reaction a console answer's `choice` stands for on an ask with `answers` answers, as
     the chat offers them (asks.marks): go or no for none or two (👍 and 👎), A to D for three or
@@ -5566,7 +5572,8 @@ class NatsPort:
         `_card_mismatch` — told as step 5b's notice where the proof parses as this ask's, this choice's and this
         card's (approvals.names, as far as verify itself gets before a signature) and the person's answer could count
         for sure (`_notice_may_count`). An answer without a proof, one whose proof does not parse or names another
-        ask, and a cut card, keep the log line."""
+        ask, a cut card, and any proof on an ask that takes none (`_takes_proof`, as in `_verify_proof`), keep the
+        log line."""
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
             full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
@@ -5574,7 +5581,7 @@ class NatsPort:
             return f"the card cannot be hashed ({type(exc).__name__})", "", ""
         emoji = console_emoji(got.choice, len(shown.answers))
         if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
-            if emoji is not None and why == CARD_MISMATCH and self._notice_may_count(ev.anchor) \
+            if emoji is not None and why == CARD_MISMATCH and _takes_proof(ask) and self._notice_may_count(ev.anchor) \
                     and approvals.names(got.proof, ask.mm, got.card, got.choice):
                 return self._tell_notice(ev, ask, emoji, cid, CARD), "", ""
             return why, "", ""
@@ -5816,7 +5823,7 @@ class NatsPort:
         and holds in everything else (#1656, _only_ran_out): a notice, never an approval."""
         if not got.proof or not trust.load().pinned:
             return "", None
-        if not ask.cls or ask.cls == "approach":
+        if not _takes_proof(ask):
             return "the ask takes no signed approval", None
         try:
             facts = approvals.AskFacts(
