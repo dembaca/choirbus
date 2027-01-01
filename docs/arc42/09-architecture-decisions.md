@@ -6400,7 +6400,8 @@ paper differs from this record.
        every 👀-only post of the read's 14 days would get a reminder. After
        that day it rests until something new is written there; `coordinator("tasks")`
        still lists it, or names it in `gone_tasks` where its agent is off the roster
-       and the thread stays quiet (RT-6.14 step 3, #807).
+       and the thread stays quiet, if the window read holds that thread (RT-6.14
+       step 3, #807).
      - The watch grants nothing: no `for_crown`, no mandate, no routing of asks.
        When it leaves, the next in order watches.
    - **Untrusted plain posts** wake no model. The watch's server answers each

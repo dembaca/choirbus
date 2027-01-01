@@ -765,7 +765,8 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
     and every trusted person's open call nobody took, its author next; each with its thread. An item is the
     watch's for one day from the last activity in its thread (`_last`), a person's never reminded for three
     (`_awake`), then it rests until something new is written there; `coordinator("tasks")` still
-    lists it, or names it in `gone_tasks` where its agent is off the roster (RT-6.14 step 3)."""
+    lists it, or names it in `gone_tasks` where its agent is off the roster, if the window that call
+    reads holds its thread (RT-6.14 step 3)."""
     by_id = {p.id: p for p in posts}
     had = _reminders(client, posts) if client is not None else {}
     by_thread: dict[str, list[Post]] = {}

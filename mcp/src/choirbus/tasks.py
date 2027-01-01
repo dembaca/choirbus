@@ -680,7 +680,8 @@ def standing(rows: Sequence[dict[str, Any]], posts: Sequence[Post], bots: Mappin
     was not read, as `actionable` leaves asks listed). What `build` gives is what the stall check
     reads, so it sees the hidden rows, and `taken_by` still names the agent that holds one, so
     nobody takes it twice. A hidden row comes back by its task id, which `get_thread` opens, where
-    the asks left out are counted (`gone_asks`): a reader sent to this list still finds it."""
+    the asks left out are counted (`gone_asks`): a reader sent to this list still finds it. That
+    holds for the rows given, the window read: an older thread is in neither list."""
     quiet = _thread_ends(posts, {r["task"] for r in rows}, bots)
     at = {p.id: p.create_at for p in posts}
     out: list[dict[str, Any]] = []

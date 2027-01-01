@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import a2a, channel, gate, lease, server, stall, tasks
+from choirbus import a2a, channel, gate, history_cache, lease, server, stall, tasks
 from choirbus.mmjson import post_of
 from choirbus.model import RosterEntry
 
@@ -625,6 +625,26 @@ async def test_a_silent_task_of_an_absent_agent_is_named_not_listed(bus, monkeyp
     bus(posts[:1] + [P("ack", A, word, root="t", at=-DAY)])  # younger than the three days
     young = json.loads(await server.coordinator("tasks"))
     assert [r["task"] for r in young["tasks"]] == ["t"] and "gone_tasks" not in young
+
+
+@pytest.mark.asyncio
+async def test_a_task_older_than_the_window_read_is_in_neither_list(bus, monkeypatch, clock):
+    """RT-6.14 step 3: a task quiet since before the reading window is neither listed nor in
+    `gone_tasks`; `read` says how far the call read and which `days` reads further, and with a
+    window that holds the thread the id is in `gone_tasks`."""
+    chat = bus(_taken_task(silent_days=4))
+
+    async def posts_after_reach(since_ms, *, floor_ms=None, **_kw):  # as NatsPort's: stops at the floor
+        posts = await chat.posts_after(since_ms)
+        return history_cache.floored(posts, floor_ms), history_cache.Reach(since_ms, history_cache.DONE)
+    monkeypatch.setattr(chat, "posts_after_reach", posts_after_reach, raising=False)
+    _roster(monkeypatch, "agent-leit")
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["tasks"] == [] and "gone_tasks" not in out
+    assert out["read"]["kind"] == "window"
+    assert out["read"]["text"].startswith("read the last 6 h ") and out["read"]["text"].endswith("older: days=1")
+    further = json.loads(await server.coordinator("tasks", days=7))
+    assert further["tasks"] == [] and further["gone_tasks"] == ["t"]
 
 
 @pytest.mark.asyncio

@@ -1454,8 +1454,8 @@ async def _live_tasks(client: ChatPort, posts: list[Post], names: dict[str, str]
     RT-6.14 step 3): a task in `active` or `review` whose agent is off the roster once nobody has
     written in its thread for three days (tasks.standing). An empty roster is unknown, not "nobody
     live": every row stays listed, as with `gone_asks`. The ids are the rows' own, oldest first, so
-    a reader sent to this list opens each with `get_thread`: a task gone this way is never hidden
-    without a way to it. Its crown is the roster's (tasks.coordinators), as `_tasks` reads it."""
+    a reader sent to this list opens each with `get_thread`: a task of the window read that is gone
+    this way is never hidden without a way to it; an older one is in neither list. Its crown is the roster's (tasks.coordinators), as `_tasks` reads it."""
     bots = await lease.bot_agents(client, posts)
     rows = await _tasks(client, posts, names, tasks.coordinators(roster), home=home, bots=bots)
     if not roster:
