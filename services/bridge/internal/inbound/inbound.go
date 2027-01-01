@@ -467,75 +467,14 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 		if !b.recordsRead() {
 			return errRecordsPending
 		}
-		if b.me == "" {
-			me, err := b.MM.Me(ctx)
-			if err != nil {
-				return err
-			}
-			b.me = me
-		}
-		// Every time, not only while no id is cached: ChannelID is the guard of ADR-016 decision 4
-		// (a home that is not public takes nothing from an open channel), kept for a short while.
-		cid, err := b.Homes.ChannelID(ctx, h.name)
-		if err != nil {
-			b.unbind(h)
+		lower, now, firstStart, err := b.catchUpWindow(ctx, h)
+		if err != nil || firstStart {
+			// first start: lower is 0, so this must not fall through to the carry -
+			// PostsSince(cid, 0) would carry the whole channel history, and advance
+			// would not show it (h.wm is already now).
 			return err
 		}
-		if h.cid != cid {
-			b.unbind(h)
-			h.cid = cid
-			b.byCID[cid] = h
-		}
-		local := b.Now()
-		now, err := b.MM.ServerTime(ctx)
-		if err != nil {
-			return err
-		}
-		b.offset = now - local.UnixMilli()
-		wm, ok, err := b.Store.Watermark(ctx, h.name)
-		if err != nil {
-			return fmt.Errorf("BUS_BRIDGE: %w", err)
-		}
-		if !ok {
-			if err := b.Store.SetWatermark(ctx, h.name, now); err != nil {
-				return fmt.Errorf("BUS_BRIDGE: %w", err)
-			}
-			h.wm = now
-			b.Log.Info("inbound: first start of a home; nothing from before it is carried",
-				"home", h.name, "watermark", now)
-			return nil
-		}
-		h.wm = wm
-		lower := wm - b.Margin.Milliseconds()
-		if floor := now - b.Reach.Milliseconds(); lower < floor {
-			b.Log.Warn("inbound: a gap longer than the catch-up reaches; older posts are not carried",
-				"home", h.name, "watermark", wm, "from", floor)
-			lower = floor
-		}
-		posts, err := b.MM.PostsSince(ctx, h.cid, lower)
-		if err != nil {
-			return err
-		}
-		sort.SliceStable(posts, func(i, j int) bool {
-			if posts[i].CreateAt != posts[j].CreateAt {
-				return posts[i].CreateAt < posts[j].CreateAt
-			}
-			return posts[i].ID < posts[j].ID
-		})
-		for _, p := range posts {
-			if p.ChannelID != "" && p.ChannelID != h.cid {
-				continue
-			}
-			if p.CreateAt > lower {
-				if err := b.post(ctx, h, fromREST(p), true, lower); err != nil {
-					return err
-				}
-			}
-			if err := b.reactionsOf(ctx, h, p, lower); err != nil {
-				return err
-			}
-		}
-		return b.advance(ctx, h, now)
+		return b.catchUpCarry(ctx, h, lower, now)
 	}()
 	if err != nil {
 		b.guard(h, err)
@@ -546,6 +485,90 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 	}
 	h.stopped, h.caughtUp, h.loggedErr = false, conn, ""
 	b.signal(ctx, h)
+}
+
+// catchUpWindow is where the read starts: the bridge's own id, the home's
+// channel - every time, the guard of ADR-016 decision 4 - the server's clock,
+// the watermark and the bound, floored at what the catch-up reaches. firstStart
+// says the home was never read before: its watermark is set and nothing from
+// before it is carried.
+func (b *Bridge) catchUpWindow(ctx context.Context, h *home) (lower, now int64, firstStart bool, err error) {
+	if b.me == "" {
+		me, err := b.MM.Me(ctx)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		b.me = me
+	}
+	// Every time, not only while no id is cached: ChannelID is the guard of ADR-016 decision 4
+	// (a home that is not public takes nothing from an open channel), kept for a short while.
+	cid, err := b.Homes.ChannelID(ctx, h.name)
+	if err != nil {
+		b.unbind(h)
+		return 0, 0, false, err
+	}
+	if h.cid != cid {
+		b.unbind(h)
+		h.cid = cid
+		b.byCID[cid] = h
+	}
+	local := b.Now()
+	now, err = b.MM.ServerTime(ctx)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	b.offset = now - local.UnixMilli()
+	wm, ok, err := b.Store.Watermark(ctx, h.name)
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("BUS_BRIDGE: %w", err)
+	}
+	if !ok {
+		if err := b.Store.SetWatermark(ctx, h.name, now); err != nil {
+			return 0, 0, false, fmt.Errorf("BUS_BRIDGE: %w", err)
+		}
+		h.wm = now
+		b.Log.Info("inbound: first start of a home; nothing from before it is carried",
+			"home", h.name, "watermark", now)
+		return 0, 0, true, nil
+	}
+	h.wm = wm
+	lower = wm - b.Margin.Milliseconds()
+	if floor := now - b.Reach.Milliseconds(); lower < floor {
+		b.Log.Warn("inbound: a gap longer than the catch-up reaches; older posts are not carried",
+			"home", h.name, "watermark", wm, "from", floor)
+		lower = floor
+	}
+	return lower, now, false, nil
+}
+
+// catchUpCarry carries what the read finds: the home's posts since the bound,
+// oldest first, a post as it is now and the reactions it says, then the
+// watermark moves to the server's clock.
+func (b *Bridge) catchUpCarry(ctx context.Context, h *home, lower, now int64) error {
+	posts, err := b.MM.PostsSince(ctx, h.cid, lower)
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(posts, func(i, j int) bool {
+		if posts[i].CreateAt != posts[j].CreateAt {
+			return posts[i].CreateAt < posts[j].CreateAt
+		}
+		return posts[i].ID < posts[j].ID
+	})
+	for _, p := range posts {
+		if p.ChannelID != "" && p.ChannelID != h.cid {
+			continue
+		}
+		if p.CreateAt > lower {
+			if err := b.post(ctx, h, fromREST(p), true, lower); err != nil {
+				return err
+			}
+		}
+		if err := b.reactionsOf(ctx, h, p, lower); err != nil {
+			return err
+		}
+	}
+	return b.advance(ctx, h, now)
 }
 
 // reactionsOf carries what the read says changed in a post's reactions: a
@@ -675,16 +698,11 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", why)
 		return nil
 	}
-	u, err := b.user(ctx, p.user)
-	if gone(err) {
-		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "no such account")
-		return nil
-	}
+	u, ok, err := b.postAccount(ctx, h, p)
 	if err != nil {
 		return err
 	}
-	if u.IsBot {
-		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "a bot's")
+	if !ok {
 		return nil
 	}
 	done, err := b.Seen.Post(ctx, p.id)
@@ -694,27 +712,9 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 	if done {
 		return nil
 	}
-	body := PostBody{Text: p.text, Name: u.Username, MM: p.id, MMRoot: p.root, Files: p.files}
-	if b.carriesFileIDs(h.name) {
-		// the files themselves, only with an id a host can use: all malformed
-		// keeps the count, never an empty list
-		if ids := CarriedFiles(p.fileIDs); len(ids) > 0 {
-			body.Files = ids
-		}
-	}
-	if p.root != "" {
-		seq, ok, err := b.Store.Seq(ctx, h.name, p.root)
-		if err != nil {
-			return fmt.Errorf("BUS_BRIDGE: %w", err)
-		}
-		if ok {
-			body.Root = seq
-		}
-	}
-	raw, err := EncodePost(body)
-	if err != nil {
-		b.Log.Warn("inbound: a post that does not encode, dropped", "home", h.name, "post", p.id, "error", err)
-		return nil
+	raw, carry, err := b.postBody(ctx, h, p, u)
+	if err != nil || !carry {
+		return err
 	}
 	anchor, err := b.anchorOf(ctx, h, u)
 	if err != nil {
@@ -732,26 +732,88 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 	return b.advance(ctx, h, p.createAt)
 }
 
-// reaction carries one person's reaction or its removal once per kind: the key
-// is the post, emoji, sender and kind, and the opposite kind clears it.
-func (b *Bridge) reaction(ctx context.Context, h *home, postID, userID, emoji string, at int64,
-	added, caught bool) error {
+// reactionAccount is whose reaction it is: the person behind the sender, ok
+// false when the reaction is no person's - a malformed one, the bridge's own, a
+// bot's, or one whose sender is gone. An error is the bridge's to retry.
+func (b *Bridge) reactionAccount(ctx context.Context, h *home, postID, userID, emoji string) (mm.User, bool, error) {
 	if !mmID.MatchString(postID) || !mmID.MatchString(userID) || !emojiRE.MatchString(emoji) {
 		b.Log.Info("inbound: a reaction dropped", "home", h.name, "why", "malformed")
-		return nil
+		return mm.User{}, false, nil
 	}
 	if userID == b.me {
-		return nil
+		return mm.User{}, false, nil
 	}
 	u, err := b.user(ctx, userID)
 	if gone(err) {
 		b.Log.Info("inbound: a reaction dropped", "home", h.name, "post", postID, "why", "no such account")
-		return nil
+		return mm.User{}, false, nil
 	}
+	if err != nil {
+		return mm.User{}, false, err
+	}
+	if u.IsBot {
+		return mm.User{}, false, nil
+	}
+	return u, true, nil
+}
+
+// postAccount is the person a post belongs to, ok false when it is no person's:
+// a sender Mattermost does not know is a drop, an error the bridge retries, a
+// bot's post no one's.
+func (b *Bridge) postAccount(ctx context.Context, h *home, p post) (mm.User, bool, error) {
+	u, err := b.user(ctx, p.user)
+	if gone(err) {
+		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "no such account")
+		return mm.User{}, false, nil
+	}
+	if err != nil {
+		return mm.User{}, false, err
+	}
+	if u.IsBot {
+		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "a bot's")
+		return mm.User{}, false, nil
+	}
+	return u, true, nil
+}
+
+// postBody is what goes out for the post: the text, the sender's readable name,
+// the files where the home carries them, the root's sequence, encoded; ok false
+// when the body does not encode, which is a drop (logged) and no error.
+func (b *Bridge) postBody(ctx context.Context, h *home, p post, u mm.User) ([]byte, bool, error) {
+	body := PostBody{Text: p.text, Name: u.Username, MM: p.id, MMRoot: p.root, Files: p.files}
+	if b.carriesFileIDs(h.name) {
+		// the files themselves, only with an id a host can use: all malformed
+		// keeps the count, never an empty list
+		if ids := CarriedFiles(p.fileIDs); len(ids) > 0 {
+			body.Files = ids
+		}
+	}
+	if p.root != "" {
+		seq, ok, err := b.Store.Seq(ctx, h.name, p.root)
+		if err != nil {
+			return nil, false, fmt.Errorf("BUS_BRIDGE: %w", err)
+		}
+		if ok {
+			body.Root = seq
+		}
+	}
+	raw, err := EncodePost(body)
+	if err != nil {
+		b.Log.Warn("inbound: a post that does not encode, dropped", "home", h.name, "post", p.id, "error", err)
+		return nil, false, nil
+	}
+	return raw, true, nil
+}
+
+// reaction carries one person's reaction or its removal once per kind: the key
+// is the post, emoji, sender and kind, and the opposite kind clears it.
+func (b *Bridge) reaction(ctx context.Context, h *home, postID, userID, emoji string, at int64,
+	added, caught bool) error {
+	u, ok, err := b.reactionAccount(ctx, h, postID, userID, emoji)
 	if err != nil {
 		return err
 	}
-	if u.IsBot {
+	if !ok {
 		return nil
 	}
 	kind := "unreaction"

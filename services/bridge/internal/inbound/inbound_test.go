@@ -52,7 +52,32 @@ type fakeMM struct {
 	// failUser answers a 500 for that user's next reads (a count per id)
 	failUser map[string]int
 	users    map[string]map[string]any // the accounts /users/<id> answers
+	// paths is every REST path asked, in order; failPath answers one of them a
+	// 502 every time (a test's stop at one step of the catch-up).
+	paths    []string
+	failPath map[string]bool
 	srv      *httptest.Server
+}
+
+// asked is every REST path asked so far, in order.
+func (f *fakeMM) asked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.paths...)
+}
+
+// failPathAlways answers path a 502 from now on.
+func (f *fakeMM) failPathAlways(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failPath[path] = true
+}
+
+// clearFailPath answers path as it did, from now on.
+func (f *fakeMM) clearFailPath(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.failPath, path)
 }
 
 // setUser adds or replaces the account id answers with.
@@ -70,7 +95,7 @@ func newFakeMM(t *testing.T) *fakeMM {
 		bobID:   {"id": bobID, "username": "bob", "is_bot": false, "auth_service": "openid", "auth_data": "sub-bob"},
 		otherID: {"id": otherID, "username": "ci-bot", "is_bot": true},
 	}
-	f := &fakeMM{failUser: map[string]int{}, users: users}
+	f := &fakeMM{failUser: map[string]int{}, users: users, failPath: map[string]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v4/", func(w http.ResponseWriter, r *http.Request) {
 		if f.fail.Load() {
@@ -78,6 +103,14 @@ func newFakeMM(t *testing.T) *fakeMM {
 			return
 		}
 		p := strings.TrimPrefix(r.URL.Path, "/api/v4")
+		f.mu.Lock()
+		f.paths = append(f.paths, p)
+		refuse := f.failPath[p]
+		f.mu.Unlock()
+		if refuse {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		switch {
 		case p == "/system/ping":
 			_, _ = w.Write([]byte(`{"status":"OK"}`)) // net/http sets the Date header
