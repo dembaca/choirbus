@@ -112,15 +112,21 @@ def quick(monkeypatch):
     monkeypatch.setattr(nats_read, "RECORD_WAIT_SEC", 0.05)   # no record is delivered here
 
 
-async def started(dialer: Dialer, limit: early.Limit | None = None, *, member: bool = False):
-    async def renew(refresh: str):
+async def started(dialer: Dialer, limit: early.Limit | None = None, *, member: bool = False,
+                  renew: Any = None, record_first: bool = False):
+    async def fresh(refresh: str):
         return auth.Tokens("fresh", refresh)
 
-    r, view = reader_with(dialer, renew=renew, member=member)
+    r, view = reader_with(dialer, renew=renew or fresh, member=member)
     r.dial = dialer  # type: ignore[method-assign,assignment]
     r.relogin.limit = limit or early.Limit(gap=0.001, burst=100)
     r.start()
-    await until(lambda: r.state.startswith("waiting: for the login"))
+    if record_first:                              # a member's reading ends without its record
+        await until(lambda: bool(dialer.conns) and r.deliver_presence in dialer.conns[0].subs)
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
+        await until(lambda: r.state == "reading")
+    else:
+        await until(lambda: r.state.startswith("waiting: for the login"))
     return r, view
 
 
@@ -203,19 +209,99 @@ async def test_a_dead_connection_and_a_renewal_signs_in_anew() -> None:
 
 
 @pytest.mark.parametrize("outcome", ["authz", "timeout"])
-async def test_a_new_key_refused_keeps_the_one_in_use_and_the_session(outcome: str) -> None:
+async def test_a_new_key_refused_stays_on_the_connection_that_stands(outcome: str) -> None:
     dialer = Dialer(outcome)
     r, view = await started(dialer)
     ended: list[bool] = []
     r._on_end = lambda: ended.append(True)
     try:
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
+        await until(lambda: r.state == "reading")
         key, login = r._key, r.login
-        r.credential_exp = 0                                # past what a refusal is retried for
-        await deliver(r, dialer.conns[0], "presence", 1, 5)
-        await until(lambda: len(dialer.logins) >= 3 and r.connects == 2)
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 5))
+        await until(lambda: len(dialer.logins) == 2)
+        await asyncio.sleep(0.2)
+        new = dialer.logins[1]
+        assert new is not None and new.key is None
+        assert len(dialer.logins) == 2 and r.connects == 1 and not dialer.conns[0].is_closed
         assert r.login == login and r._key is key and r.running and not ended
-        assert dialer.logins[1] is not None and dialer.logins[1].key is None
-        assert dialer.logins[2] is None and r.relogin.wanted
+        assert r.state == "reading" and r.relogin.wanted
+        r.early.due.set()                                   # the renewal goes on as ever
+        await until(lambda: r.connects == 2)
+        assert dialer.logins[2] is None and r.login == login
+    finally:
+        await r.aclose()
+
+
+async def test_a_new_key_refused_with_the_connection_gone_connects_with_the_one_in_use() -> None:
+    dialer = Dialer("authz")
+    r, _ = await started(dialer)
+    dialer.hold = asyncio.Event()
+    try:
+        login = r.login
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: len(dialer.logins) == 2)
+        await dialer.conns[0]._lost()
+        dialer.hold.set()
+        await until(lambda: r.connects == 2)
+        assert dialer.logins[2] is None and r.login == login
+    finally:
+        await r.aclose()
+
+
+async def test_a_renewal_asked_for_goes_out_though_the_new_key_is_refused() -> None:
+    dialer = Dialer("authz")
+    r, _ = await started(dialer)
+    dialer.hold = asyncio.Event()
+    try:
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: len(dialer.logins) == 2)
+        r.early._tried["dion"] = r.early.dials              # this connect was to bring it
+        dialer.hold.set()
+        await until(lambda: r.connects == 2)
+        assert dialer.logins[2] is None
+    finally:
+        await r.aclose()
+
+
+@pytest.mark.parametrize("why", ["the gap is filled", "the person's cap is full"])
+async def test_no_new_key_after_the_token_is_fetched_means_no_connect(why: str) -> None:
+    dialer = Dialer()
+    fetched: list[bool] = []
+
+    async def renew(refresh: str) -> auth.Tokens:
+        if why == "the gap is filled":
+            await deliver(r, dialer.conns[0], "presence", 1, 2, 3)   # made anew, read whole
+        else:
+            r.relogin.persons.take(r.relogin.person)
+            r.relogin.persons.take(r.relogin.person)
+        fetched.append(True)
+        return auth.Tokens("fresh", refresh)
+
+    r, _ = await started(dialer, renew=renew)
+    try:
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: bool(fetched))
+        await asyncio.sleep(0.2)
+        assert len(dialer.logins) == 1 and r.connects == 1 and not dialer.conns[0].is_closed
+        assert r.relogin.wanted == (why == "the person's cap is full")
+        r.early.due.set()                                   # the renewal goes on as ever
+        await until(lambda: r.connects == 2)
+        assert dialer.logins[1] is None
+    finally:
+        await r.aclose()
+
+
+async def test_a_gap_of_a_members_reader_signs_in_with_a_new_key() -> None:
+    dialer = Dialer()
+    r, _ = await started(dialer, member=True, record_first=True)
+    try:
+        login = r.login
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 5))
+        await until(lambda: r.connects == 2)
+        assert r.login != login and dialer.logins[1] is not None and r.running
+        assert set(dialer.conns[1].subs) == {
+            f"deliver.person.{r.login}.{s}" for s in [*SUBJECTS, "req.>", "trust"] if s != "stats"}
     finally:
         await r.aclose()
 
@@ -386,7 +472,7 @@ async def test_a_refused_new_login_pauses_the_process() -> None:
     r2, _ = await started(other, limit)
     try:
         await deliver(r, dialer.conns[0], "presence", 1, 5)
-        await until(lambda: r.connects == 2)
+        await until(lambda: limit.held > time.monotonic())
         await deliver(r2, other.conns[0], "presence", 1, 5)
         await asyncio.sleep(0.3)
         assert len(other.conns) == 1 and r2.relogin.wanted
@@ -511,11 +597,12 @@ async def test_a_subscribe_that_fails_at_the_switch_keeps_the_login_in_use() -> 
     try:
         key, login = r._key, r.login
         await deliver(r, dialer.conns[0], "presence", 1, 5)
-        await until(lambda: r.connects == 2)
+        await until(lambda: bool(dialer.stuck) and dialer.stuck[0].is_closed)
+        await asyncio.sleep(0.2)
         new = dialer.logins[1]
-        assert new is not None and new.key is None and dialer.stuck[0].is_closed
+        assert new is not None and new.key is None
         assert r.login == login and r._key is key and r.running and r.relogin.wanted
-        assert not dialer.conns[-1].is_closed
+        assert len(dialer.logins) == 2 and r.connects == 1 and not dialer.conns[0].is_closed
         # the login service holds the new login's consumers all the same: it counted for the person
         assert len(r.relogin.persons._taken[r.relogin.person]) == 1
     finally:

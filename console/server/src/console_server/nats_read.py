@@ -1181,6 +1181,7 @@ class PersonReader(_Publisher):
         self._askcards_logged = False
         self._prompts_logged = False
         self._hurry = asyncio.Event()           # a new login is due: no wait for a record
+        self._renew_at = 0.0                    # when the connection in use renews (Unix seconds)
         limits = self.early.limits
         # `person`: who logged in, for the cap over their sessions; without one, this session alone
         self.relogin = relogin.Relogin(limits.relogin, limits.persons, person or self.public_key,
@@ -1313,38 +1314,48 @@ class PersonReader(_Publisher):
         access: str | None = self._tokens.access   # the login's own, fresh
         backoff = 1.0
         refused = False                            # the last connect, by NATS
+        held: tuple[asyncio.Future[None], float, int] | None = None   # ``_hold``'s, of the connection in use
         while True:
             if refused:
                 await self._for_a_page()
             if time.time() >= self.until:
                 raise Ended("ended: the console session ran out")
+            for_new_key = self.relogin.due         # this connect is wanted for the new login
             if access is None:
                 # every connect after the first takes a fresh access token
                 access = await self._fresh(backoff)
                 if access is None:
                     backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                     continue
+            anew = self.relogin.take()
+            if self._no_connect_due(for_new_key, anew, held):
+                access = None
+                self.early.due.clear()             # set for the new login, which does not come
+                self._hurry.clear()
+                await self._stay(held, False)
+                continue
             closed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
             async def lost(closed: "asyncio.Future[None]" = closed) -> None:
                 if not closed.done():
                     closed.set_result(None)
 
+            issued = self._issued.is_set()
             self._issued.clear()
             self._hurry.clear()
-            self._next = self._new_login() if self.relogin.take() else None
+            self._next = self._new_login() if anew else None
             dial = self.early.dialing()
             dialed = time.time()
             refused = False
             try:
-                nc = await (self.dial(access, lost) if self._next is None
-                            else self.dial(access, lost, self._next))
+                nc = await self._connect(access, lost)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
                 access = None
                 if self._next is not None:
                     self._keep_login(exc)
+                    await self._stay(held, issued)
                 else:
                     refused = self._connect_failed(exc)
                     log.warning("console: login %.10s… cannot connect (%s); retrying in %.0f s",
@@ -1355,6 +1366,7 @@ class PersonReader(_Publisher):
             access = None
             if self._next is not None:
                 if not await self._change_login(nc, closed):
+                    await self._stay(held, issued)
                     continue
             elif not await self._renew_connection(nc, closed):
                 await asyncio.sleep(backoff)
@@ -1364,11 +1376,34 @@ class PersonReader(_Publisher):
             self.failing.passed()
             self.connects += 1
             self.view.count("bus_connect")
-            if self._record.is_set():
-                self.state = "reading"
-            else:
-                self.state = "waiting: for the login's own record"
-            await self._hold(closed, dialed, dial)
+            self.state = "reading" if self._record.is_set() else "waiting: for the login's own record"
+            held = closed, dialed, dial
+            await self._hold(*held)
+
+    def _no_connect_due(self, for_new_key: bool, anew: bool,
+                        held: "tuple[asyncio.Future[None], float, int] | None") -> bool:
+        """A connect wanted for a new login that does not come after all, while the connection in use stands
+        and neither its renewal's time has come nor is an early one owed."""
+        if not for_new_key or anew or held is None or held[0].done():
+            return False
+        return time.time() < self._renew_at and not self.early.owed()
+
+    async def _stay(self, held: "tuple[asyncio.Future[None], float, int] | None", issued: bool) -> None:
+        """No new login came: stay on the connection in use, with no other connect. One that is gone is
+        taken again at once."""
+        if held is None or held[0].done():
+            return
+        if issued:
+            self._issued.set()                     # its record came; the failed connect cleared that
+        if self.early.owed():                      # asked for, and the failed connect was to bring it
+            self.early.due.set()
+        await self._hold(*held)
+
+    async def _connect(self, access: str, lost: Callable[[], Awaitable[None]]) -> Conn:
+        """One connect: with the key in use, or with the new login's."""
+        if self._next is None:
+            return await self.dial(access, lost)
+        return await self.dial(access, lost, self._next)
 
     def _connect_failed(self, exc: Exception) -> bool:
         """Note a failed connect in the state; whether NATS refused it."""
@@ -1538,6 +1573,7 @@ class PersonReader(_Publisher):
         if self._issued.is_set():
             wait = min(wait, self._renew_after(dialed))
             self.early.ready(dial)
+        self._renew_at = dialed + wait
         # from the connect, as _renew_after counts: a capped credential renews at its exp
         rest = max(0.0, wait - (time.time() - dialed))
         if await self.early.hold(closed, rest):

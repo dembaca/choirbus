@@ -1128,6 +1128,9 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | a `Withdrawn:` list stops the bridge | bridge `bridge: stopped` | the log names the entry; fix and upgrade at once |
 | the console's top bar flips between "live" and "reconnecting" about every 15 s | browser, proxy log (`/v1/fleet` answered `200` and cut: `UT`, a 15 s timeout) | a proxy times the response out: see *The fleet stream needs a proxy that lets a response run long* |
 
+The console's own limit, two new login keys per person in 15 minutes after missing deliveries, counts per console
+process: with several replicas (the chart runs one), each counts on its own.
+
 ## Reference
 
 ### The admin API from outside the cluster

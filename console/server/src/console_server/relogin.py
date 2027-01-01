@@ -96,6 +96,11 @@ class Relogin:
             self.wanted = True
             self._after(self._not_before - time.monotonic(), self._reserve)
 
+    @property
+    def due(self) -> bool:
+        """An attempt is due: the next connect is to take it."""
+        return self._due
+
     def refused(self) -> None:
         """The login service refused a new login: it costs the console's address more than a
         connect, so the whole process pauses."""

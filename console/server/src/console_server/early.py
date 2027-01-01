@@ -240,6 +240,11 @@ class Trigger:
             self._credential = (iat, exp)
             self._covered = self._homes()
 
+    def owed(self) -> bool:
+        """A renewal asked for that no connection has stood for yet."""
+        return any(dial > self.standing for asked in (self._tried, self._wished, self._tried_right)
+                   for dial in asked.values())
+
     def scheduled(self) -> None:
         """A renewal in its time: every home may trigger again."""
         self._tried.clear()
