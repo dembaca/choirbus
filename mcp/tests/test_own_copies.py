@@ -146,6 +146,28 @@ async def test_a_note_line_reads_as_the_bridge_s_and_is_never_read_back(restarte
     assert h.events() == [] and await h.wake() == (False, "") and mm(7) not in str(await h.tasks())
 
 
+@pytest.mark.parametrize("sender", ["me", SIBLING], ids=["the agent's own", "another of its owner's"])
+@pytest.mark.parametrize("says_none", [False, True], ids=["no bot record", "records that say no bot"])
+async def test_an_agent_without_a_bot_of_its_own_reads_back_with_and_without_bot_records(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, says_none: bool, sender: str) -> None:
+    """#1612: neither the reading agent nor the other of its owner has a bot: the bridge has no record of one, or
+    records that say there is none. The bridge's word alone reads the thread back, by `list_recent` and
+    `get_thread`."""
+    async def records(p: Any, now: float, alias: bool) -> None:
+        await copies._own_record(p, now, alias)
+        await p.attested(now, SIBLING, copies.ME)
+        await p.presence("bridge.home.v1", {"v": 1, "home": "home", "people": True, "iat": int(now),
+                                            "exp": int(now) + 180, "bot_prefix": PREFIX, "pieces": [5, 6]}, now)
+        for agent in (p.me, SIBLING) if says_none else ():
+            await bot_record(SimpleNamespace(p=p), agent, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(copies, "_records", records)
+    h = await restarted(copy(1, user=BRIDGE_BOT), copy(2, user=BRIDGE_BOT, root_id=mm(1)), record=(),
+                        said=said_by(sender, 1, 2))
+    assert await read(h, mm(1)) == TASK
+    assert await h.thread(mm(2), mm(1)) == TASK == await h.recent(mm(2))
+    assert h.p.bus.bot_record(h.p.me) is None or h.p.bus.bot_record(h.p.me).bot is None
+
+
 FILE = "f" * 26  # the copy's file
 
 
