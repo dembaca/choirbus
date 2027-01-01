@@ -234,6 +234,8 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
         people = tuple(tasks.person_mentions(root.message))
         by_agent = old.by_agent if old else bool(
             named and author and await client.agents({author}))
+    except threadread.Unread:  # the inbox waits no longer: no failure, the next to ask reads it
+        return None
     except Exception as exc:  # noqa: BLE001 — unsure
         log.info("thread root %s not read: %s", root_id, type(exc).__name__)
         _failed.pop(root_id, None)

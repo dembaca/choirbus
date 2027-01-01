@@ -70,7 +70,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from . import ownerkeys, pinning, trust
-from . import a2a, attest, follow, gate, lease, owners, release, stats
+from . import a2a, attest, follow, gate, lease, owners, release, stats, threadread
 from .everpinned import MANDATE_CHECKS, NEVER, ONCE
 from .ids import _ID, NATS_POST
 from .model import CrownNotKnown, Mark, NoMandateEndpoint, Post
@@ -961,7 +961,7 @@ async def _in_task(client: ChatPort, post: Post, home: str) -> bool:
     is a task (by a trusted human or a peer, RT-6.14 step 3)."""
     if not post.root_id:
         return post.kind == TASK
-    root = next((q for q in (await client.thread(post.root_id)).posts if q.id == post.root_id),
+    root = next((q for q in (await threadread.read(client, post.root_id)).posts if q.id == post.root_id),
                 None)
     if (root is None or root.root_id or root.kind != TASK or root.channel_id != home
             or root.delete_at):
@@ -1024,7 +1024,7 @@ async def _marks(client: ChatPort, m: Mandate, name: str, home: str,
     out: dict[str, tuple[str, str]] = {}
     for p in mine:
         if (p.channel_id == home and not p.type and not p.from_webhook and not p.delete_at
-                and m.at_ms <= p.create_at < m.until_ms and await _in_task(client, p, home)):
+                and m.at_ms <= p.create_at < m.until_ms and await threadread.told(_in_task(client, p, home))):
             out[p.id] = (m.post, m.by)
     return out
 

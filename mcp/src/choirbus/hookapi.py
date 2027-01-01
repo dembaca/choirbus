@@ -123,7 +123,7 @@ from . import config
 from . import (
     a2a, asklapse, asks, attach, channel, consoleid, contextreset, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
     rebind, release, rolewake,
-    session_file, stall, startstage, stats, statuspost, tasks, turnend, unanswered, unread, usage,
+    session_file, stall, startstage, stats, statuspost, tasks, threadread, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
 from .ids import NATS_DM, NATS_POST, InvalidId, mm_name, post_id_arg
@@ -1843,12 +1843,13 @@ def _wake_query(query: Mapping[str, str]) -> tuple[int, int | None]:
 
 
 async def worked_on(client: ChatPort, pid: str, root: str = "") -> bool:
-    """Whether an agent of this owner's has dealt with the post (tasks.answerers), by a fresh read
-    of its thread; False where it cannot be read: a post is handed over once too often rather than
+    """Whether an agent of this owner's has dealt with the post (tasks.answerers), by a read of its
+    thread, which may be one up to threadread.KEEP_SEC old (a newer post drops it, a reaction
+    does not); False where it cannot be read: a post is handed over once too often rather than
     lost. Owners are read only where the thread shows an answer to judge, and only for its
     authors: a read for nothing would change what is remembered of them (owners.mine)."""
     try:
-        by = tasks.answerers(pid, (await client.thread(root or pid)).posts)
+        by = tasks.answerers(pid, (await threadread.read(client, root or pid)).posts)
         if not by:
             return False
         agents = tasks.agents_of(by, await client.usernames(by))
