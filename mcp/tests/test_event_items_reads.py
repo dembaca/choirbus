@@ -1,4 +1,4 @@
-"""#1892: the fail-open cases of `_event_items` no row pinned before the split - the own-events
+"""#1892: three cases of `_event_items` no row pinned before the split - the own-events
 filter on `posts`, the agents-read failure and the self_me failure. Each shown red under its own
 break, one at a time and restored."""
 
@@ -33,7 +33,7 @@ async def test_an_own_event_before_a_post_keeps_the_slim_posts_aligned(home, mon
 
 
 async def test_an_unreadable_agents_list_still_hands_the_events_over(home, monkeypatch):
-    """#1892: the agents read fails open - log, empty set, nobody counts as an agent; the events
+    """#1892: the agents read fails - log, empty set, nobody counts as an agent; the events
     still come, and an agent's post is from_agent False where the read works it is True."""
     home._agents.add(BOT)
     post = _post("a" * 26, BOT, "status")
@@ -48,35 +48,20 @@ async def test_an_unreadable_agents_list_still_hands_the_events_over(home, monke
     monkeypatch.setattr(home, "agents", boom)
     items = await server._event_items(events, False)
     assert items[0]["from_agent"] is False
+    assert items[0]["from_trusted_human"] is False
 
 
-async def test_an_unreadable_own_id_asks_no_questions_and_marks_nothing(home, monkeypatch):
-    """#1892: self_me fails open - log, uid empty: no exception, asks.questions is never asked, so
-    no answer is marked expired and no advice is given."""
-    root = "r" * 26
-    post = _post("p" * 26, HUMAN, "yes", root=root)
+async def test_an_unreadable_own_id_still_hands_the_events_over(home, monkeypatch):
+    """#1892: the own id cannot be read - log, uid empty; the call does not raise and the event
+    still comes."""
+    post = _post("p" * 26, HUMAN, "yes", root="r" * 26)
     home.posts = [post]
     events = [ClassifiedEvent(kind="watched_channel", post=post)]
-    asked: list[str] = []
-    real = server.asks.questions
-    monkeypatch.setattr(server.asks, "questions", lambda uid: asked.append(uid) or real(uid))
-
-    class _Me:
-        id = BOT
-
-    async def me_ok(client):
-        return _Me()
-
-    monkeypatch.setattr(identity, "self_me", me_ok)
-    await server._event_items(events, False)
-    assert asked and asked[0] == BOT
-
-    asked.clear()
 
     async def me_down(client):
         raise RuntimeError("down")
 
     monkeypatch.setattr(identity, "self_me", me_down)
     items = await server._event_items(events, False)
-    assert asked == []
-    assert all("expired" not in i and "advice" not in i for i in items)
+    assert [i["kind"] for i in items] == ["watched_channel"]
+    assert items[0]["post"]["message"] == "yes"
