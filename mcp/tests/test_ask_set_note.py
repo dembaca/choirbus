@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from test_ask_forward import _forward
+from test_a_refused_answer_is_told import _ask_still_open, _the_notice
 from test_ask_human import ASK, BOT, _Client
 from test_console_answer import ASK_ID
 from test_nats_port import ME
@@ -186,7 +187,8 @@ def test_the_words_of_the_delete_are_short_and_plain() -> None:
 async def test_a_signature_binds_the_note(client: _Client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                                case: tuple[str, str]) -> None:
     """From ask_human's own card through the digest and the host's check: a yes signed over the card with
-    the note approves; one signed over the same card without it does not."""
+    the note approves; one signed over the same card without it does not. That one is the `card` rule of RT-6.56
+    step 5b (#1881): told once as a notice, `refused: card`, never `signed`; it is no answer and the ask stays open."""
     need, said = case
     await _ask(need, context="Ready.", **WRITE)
     card = asks.card(BOT, ASK)
@@ -206,9 +208,13 @@ async def test_a_signature_binds_the_note(client: _Client, monkeypatch: pytest.M
         sha, env = _approval(w)
         assert sha != bare
         await _send(w, "go", bare, bare_env)
+        ((e, item),) = await w.items()
+        _the_notice(e, item, "card")
+        _ask_still_open()
+        await _send(w, "go", bare, bare_env, seq=902)  # the same once more: a repeat, told no second time
         assert await w.items(timeout=0.3) == []
         await _send(w, "go", sha, env, seq=901)
         ((e, item),) = await w.items()
-        assert item["signed"] is True and server._ask_answer(e, item)
+        assert item["signed"] is True and "refused" not in item and server._ask_answer(e, item)
     finally:
         await w.inbox.close()

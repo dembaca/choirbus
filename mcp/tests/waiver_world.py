@@ -93,6 +93,12 @@ class Host(World):
 
     async def console(self, choice: str = "go", *, proof: bool = False, spoilt: bool = False) -> dict[str, Any] | None:
         """The owner answers on the console, with a signed approval or without; None when the host drops it."""
+        told = await self.console_told(choice, proof=proof, spoilt=spoilt)
+        return told[1] if told else None
+
+    async def console_told(self, choice: str = "go", *, proof: bool = False,
+                           spoilt: bool = False) -> tuple[Any, dict[str, Any]] | None:
+        """The same with its event: the one thing the agent is told of that answer, None when the host drops it."""
         (ask,) = server._open_asks()
         card = natsbus.ask_card_sha256_v3(ask)
         env = self._approval(ask, card, choice, spoilt) if proof else b""
@@ -100,7 +106,8 @@ class Host(World):
         await self.port._on_console_answer(AnswerEvent("home", OWNER, self._seq, self.when(), ConsoleAnswer(
             int(ask.mm.rsplit(":", 1)[1]), choice, card, env)))
         got = await self.items(timeout=0.3)
-        return got[0][1] if got else None
+        assert len(got) <= 1, got
+        return got[0] if got else None
 
     def _approval(self, ask: Any, card: str, choice: str, spoilt: bool) -> bytes:
         now = int(time.time())
@@ -118,4 +125,5 @@ class Host(World):
 
 def counts(item: dict[str, Any]) -> bool:
     """Whether the agent may take the item as the owner's go: what its instructions say of the marks."""
-    return bool(item["from_trusted_human"]) and not any(item.get(k) for k in ("not_approver", "unsigned", "expired"))
+    return bool(item["from_trusted_human"]) and not any(
+        item.get(k) for k in ("not_approver", "unsigned", "expired", "refused"))
