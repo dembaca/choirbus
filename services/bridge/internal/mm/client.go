@@ -199,6 +199,10 @@ type User struct {
 	// CreateAt is the account's creation (ms), set by GetUser: a new agent bot's
 	// first DMs are read from it (RT-6.67 step 3).
 	CreateAt int64
+	// Set by GetUser only: a bot's description, which names the agent it is the
+	// bridge's bot of (the history's agent_reactions); "" for a person or a bot
+	// without one.
+	Description string
 }
 
 // Members lists a channel's members: the bots' usernames and status texts.
@@ -244,6 +248,8 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 		AuthService string `json:"auth_service"`
 		AuthData    string `json:"auth_data"`
 		CreateAt    int64  `json:"create_at"`
+
+		BotDescription string `json:"bot_description"`
 	}
 	path := "/api/v4/users/" + url.PathEscape(userID)
 	if err := c.do(ctx, "GET", path, nil, &raw); err != nil {
@@ -254,7 +260,7 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 	}
 	return User{ID: raw.ID, Username: raw.Username, IsBot: raw.IsBot, Deactivated: raw.DeleteAt != 0,
 		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), AuthService: raw.AuthService,
-		AuthData: raw.AuthData, CreateAt: raw.CreateAt}, nil
+		AuthData: raw.AuthData, CreateAt: raw.CreateAt, Description: raw.BotDescription}, nil
 }
 
 // ListUsers reads one page (from 0) of the active accounts, perPage at a time,

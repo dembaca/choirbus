@@ -53,8 +53,9 @@ its own channel (RT-6.22 step 7, #430), so it stays in its thread; a
 reaction to a post not known is ignored. Reactions are kept by (post, emoji,
 sender); an unreaction removes the reaction of its own sender only. An agent's reaction on
 a person's post (a Mattermost id) is kept the same way per channel, at most MM_REACTS_MAX
-posts (MM_REACTS_PER_SENDER of them with one sender's) for MM_REACTS_SEC, and shown beside the bridge's history, which has no bot's (#845,
-RT-6.62 step 7); a restart forgets them.
+posts (MM_REACTS_PER_SENDER of them with one sender's) for MM_REACTS_SEC, and shown beside the bridge's
+history, whose `reactions` have no bot's (#845, RT-6.62 step 7); a restart forgets them, and the history's
+`agent_reactions` then still name the 👀 (#1841, RT-6.42 step 11).
 
 The bridge's copies (RT-6.36 step 4). The central bridge (services/bridge) mirrors every
 NATS post and reaction of the home into its Mattermost channel with one bot, which
@@ -184,7 +185,7 @@ from .buserror import BusError, BusRuntimeError
 from .events import ChatEvent, EventStream, MembershipEvent, PostEvent, ReactionEvent, RemarkEvent
 from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
-from .model import BusNotFound, Channel, ChannelUser, FileInfo, Me, Post, Reaction, Refused, Thread, UnreadChannel
+from .model import BusNotFound, Channel, ChannelUser, FileInfo, Mark, Me, Post, Reaction, Refused, Thread, UnreadChannel
 from .natsbus import (
     BOT_RE,
     DM_SINCE,
@@ -1379,8 +1380,11 @@ class NatsPort:
         self._mm_claims: OrderedDict[int, str] = OrderedDict()
         self._mm_reactors: dict[str, set[str]] = {}
         # (channel, Mattermost post id) -> {(emoji, author id): ms}: agents' reactions on a person's post as
-        # they came over NATS, for the reads of that very channel (the bridge's history has no bot's, #845)
+        # they came over NATS, for the reads of that very channel (`reactions` of the history has no bot's, #845)
         self._mm_reacts: OrderedDict[tuple[str, str], dict[tuple[str, str], int]] = OrderedDict()
+        # (channel, Mattermost post id, author id): a 👀 this session saw withdrawn, which an answer of the
+        # bridge's history that is older than that may still name (#1841)
+        self._mm_withdrawn: OrderedDict[tuple[str, str, str], None] = OrderedDict()
         # bot id -> NATS name, from every fresh bot record this session read (_bots2), newest last,
         # kept after the record expires: only for the task rows' authors (bot_agents), never for
         # rights, owners or approvals (RT-6.14 step 3, #1586)
@@ -4169,7 +4173,7 @@ class NatsPort:
         """Plan B piece 7 (RT-6.42 step 13): an agent's reaction on a Mattermost post (a
         person's), as the reaction event it was on Mattermost, by the sender's NATS name (the subject's,
         never the body's). Kept for the reads of that channel (`_keep_mm_reaction`): the bridge's history
-        leaves out every bot's reaction (#845). Dropped with the piece off and on a direct message, as a
+        leaves every bot's reaction out of `reactions` (#845). Dropped with the piece off and on a direct message, as a
         reaction without `ref` was before; on a post the session did not see in that channel (the id is
         the sender's word) kept, since the post may come after it, but not told."""
         m, ch = ev.message, ev.where
@@ -4194,6 +4198,7 @@ class NatsPort:
         at most MM_REACTS_MAX posts, MM_REACTS_PER_SENDER of them with one sender's (`_one_sender_room`, so no
         sender pushes out another's) and MAX_REACTIONS each, none MM_REACTS_SEC after its newest."""
         at = (ch, mm)
+        self._note_withdrawn(at, key, kind)
         if kind == "unreaction":
             gone = self._mm_reacts.get(at)
             if gone is not None:
@@ -4212,6 +4217,63 @@ class NatsPort:
             if len(self._mm_reacts) <= MM_REACTS_MAX and max(oldest.values(), default=0) >= floor:
                 break
             self._mm_reacts.popitem(last=False)
+
+    def _note_withdrawn(self, at: tuple[str, str], key: tuple[str, str], kind: str) -> None:
+        """Remember a withdrawn 👀 until its sender sets it again: at most MM_REACTS_MAX of them,
+        MM_REACTS_PER_SENDER with one sender's (its oldest go first, so it pushes out no other's). A
+        person's reply the memory keeps loses it at once, so it stays away when the note goes."""
+        emoji, uid = key
+        if emoji != a2a.receipt_reaction(Mark.SEEN):
+            return
+        gone = (*at, uid)
+        if kind != "unreaction":
+            self._mm_withdrawn.pop(gone, None)
+            return
+        reply = self._person_replies.get(at[1])
+        if reply is not None and reply.channel_id == (self._ids or {}).get(at[0]):
+            left = tuple(r for r in reply.reactions if (r.emoji_name, r.user_id) != key)
+            self._person_replies[at[1]] = dataclasses.replace(reply, reactions=left)
+        self._mm_withdrawn[gone] = None
+        self._mm_withdrawn.move_to_end(gone)
+        mine = [k for k in self._mm_withdrawn if k[2] == uid]
+        for old in mine[:max(0, len(mine) - MM_REACTS_PER_SENDER)]:
+            del self._mm_withdrawn[old]
+        while len(self._mm_withdrawn) > MM_REACTS_MAX:
+            self._mm_withdrawn.popitem(last=False)
+
+    def _with_agent_eyes(self, ch: str, post_id: str, raw: Mapping[str, Any],
+                         reactions: Sequence[Reaction]) -> list[Reaction]:
+        """`reactions` and, after them, the agents' 👀 the answer names on a person's post
+        (`agent_reactions`, #1841, RT-6.42 step 11) that they lack. Its own parser, never the persons'
+        (`_history_reaction_list`): nothing here is judged, so it answers no ask and approves nothing.
+        Only 👀 and only a NATS name; a bot's post has none; one seen withdrawn stays away. Who it takes
+        a post from is judged as for a live one (opencall.counted). The reactions are the answer's: a
+        person's reply the memory keeps (piece 6) holds them until its next read."""
+        out = list(reactions)
+        rows = raw.get("agent_reactions")
+        if raw.get("bot") or not isinstance(rows, list):
+            return out
+        seen = a2a.receipt_reaction(Mark.SEEN)
+        have = {(r.emoji_name, r.user_id) for r in out}
+        for row in rows[:MAX_REACTIONS]:
+            if not isinstance(row, Mapping) or row.get("emoji_name") != seen:
+                continue
+            agent, create_at = row.get("agent"), row.get("create_at")
+            if not isinstance(agent, str) or not is_nats_user(agent) or type(create_at) is not int:
+                continue
+            uid = self._uid(agent)
+            if (seen, uid) in have or (ch, post_id, uid) in self._mm_withdrawn:
+                continue
+            have.add((seen, uid))
+            out.append(Reaction(user_id=uid, post_id=post_id, emoji_name=seen, create_at=create_at))
+        return out
+
+    def _without_withdrawn(self, ch: str, post: Post) -> Post:
+        """`post` without a 👀 seen withdrawn in `ch` since it was read (a kept one, #1841)."""
+        seen = a2a.receipt_reaction(Mark.SEEN)
+        left = tuple(r for r in post.reactions
+                     if r.emoji_name != seen or (ch, post.id, r.user_id) not in self._mm_withdrawn)
+        return post if len(left) == len(post.reactions) else dataclasses.replace(post, reactions=left)
 
     def _one_sender_room(self, at: tuple[str, str], sender: str) -> None:
         """Before `sender`'s reaction on a post `at` that holds none of its: where it has reactions kept on
@@ -6228,7 +6290,8 @@ class NatsPort:
         record = self._history_record(raw, anchor, str(raw.get("user_id") or ""))
         target = copies.get(pid, pid)  # a copy's reactions are the NATS post's
         # with the agents' kept from NATS (none under a copy's NATS id: those are in the memory)
-        reactions = tuple(self._with_kept_mm(channel, target, self._history_reaction_list(channel, target, raw)))
+        kept = tuple(self._with_kept_mm(channel, target, self._history_reaction_list(channel, target, raw)))
+        reactions = tuple(self._with_agent_eyes(channel, pid, raw, kept))
         if anchor and not raw.get("bot"):
             # A person's post: the live path's shape, Mattermost's props dropped.
             uid = person_id(anchor)
@@ -6246,7 +6309,7 @@ class NatsPort:
                 body["file_count"] = raw["file_count"]
         elif raw.get("bot"):
             # A bot's post (an agent's, an ask, a copy): Mattermost's own author, kind and props.
-            body = {k: v for k, v in raw.items() if k not in ("anchor", "account", "bot")}
+            body = {k: v for k, v in raw.items() if k not in ("anchor", "account", "bot", "agent_reactions")}
         else:
             # An account bound to nobody: a person over NATS under `-`, as the live path has it.
             uid = person_id(natsbus.UNBOUND)
@@ -6660,8 +6723,10 @@ class NatsPort:
                         post_id, channel, str(exc)[:200])
             return self._with_kept_mm(channel, post_id, ())
         raw = next((row for row in got if isinstance(row, Mapping) and row.get("id") == post_id), None)
-        read = self._history_reaction_list(channel, post_id, raw) if raw is not None else []
-        return self._with_kept_mm(channel, post_id, read)
+        if raw is None:
+            return self._with_kept_mm(channel, post_id, ())
+        kept = self._with_kept_mm(channel, post_id, self._history_reaction_list(channel, post_id, raw))
+        return self._with_agent_eyes(channel, post_id, raw, kept)
 
     async def thread(self, post_id: str) -> Thread:
         got = parse_post_id(post_id)
@@ -6732,7 +6797,7 @@ class NatsPort:
         """The thread's posts this session's memory holds, people's replies among them (plan B
         piece 6), oldest first."""
         posts = [p for p in self._channel_posts(ch) if root in (p.id, p.root_id)]
-        people = [p for p in self._person_replies.values() if p.root_id == root]
+        people = [self._without_withdrawn(ch, p) for p in self._person_replies.values() if p.root_id == root]
         return sorted([*posts, *people], key=lambda p: p.create_at) if people else posts
 
     async def _bus_thread(self, ch: str, asked: str) -> Thread:
@@ -6920,7 +6985,13 @@ class NatsPort:
             # plan B piece 6: a person's reply to an ask over NATS, in the NATS post's thread
             # (Mattermost has it under the copy's id)
             cid = (self._ids or {}).get(name)
-            got.update({p.id: p for p in self._person_replies.values() if p.channel_id == cid and keep(p)})
+            # The kept copy stands, with the reactions of the post as just read where it was: a copy
+            # that came live holds none (#1841).
+            for p in self._person_replies.values():
+                if p.channel_id == cid and keep(p):
+                    read = got.get(p.id)
+                    p = p if read is None else dataclasses.replace(p, reactions=read.reactions)
+                    got[p.id] = self._without_withdrawn(name, p)
         got.update({p.id: p for p in self._channel_posts(name) if keep(p)})
         return sorted(got.values(), key=lambda p: p.create_at)
 

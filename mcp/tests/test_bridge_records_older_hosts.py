@@ -505,6 +505,10 @@ PROVEN = {
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
         "ed89d29e46945e2887eecb521a3b86cb94e7de8241ebaa574a7858be656a7b78",
+    # #1841: a history answer with `agent_reactions`; its older readers' rows are
+    # test_history_agent_reactions_older_hosts.py
+    "bridge_records/history_agent_reactions.json":
+        "a28e52506205ea8efa27ea4a13c16e8722a6a46e7338fd60f1134697e3f1c437",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
     # ADR-046: the history answer's result with `copies` and `notes`; its rows are test_history_answer_older_hosts.py's

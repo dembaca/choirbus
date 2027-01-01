@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -505,7 +506,7 @@ func validKey(s string) bool {
 // bridge's bot reacts on 1 and unreacts on 0. A sender reacting twice is one
 // reaction, as on the bus, so a replay counts nothing.
 func (s *KV) Reaction(ctx context.Context, home, ref, emoji, sender string, add bool) (int, error) {
-	key := "r." + home + "." + ref + "." + hex.EncodeToString([]byte(emoji))
+	key := countKey(home, ref, emoji)
 	for range 5 {
 		e, err := s.kv.Get(ctx, key)
 		senders := map[string]bool{}
@@ -556,6 +557,28 @@ func (s *KV) Reaction(ctx context.Context, home, ref, emoji, sender string, add 
 		return 0, err
 	}
 	return 0, jetstream.ErrKeyExists
+}
+
+// ReactionSenders is the senders counted in the bridge bot's reaction emoji of
+// a home's message (Reaction), sorted; none where nothing is recorded.
+func (s *KV) ReactionSenders(ctx context.Context, home, ref, emoji string) ([]string, error) {
+	key := countKey(home, ref, emoji)
+	e, err := s.kv.Get(ctx, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	senders := map[string]bool{}
+	if err := json.Unmarshal(e.Value(), &senders); err != nil {
+		return nil, fmt.Errorf("store: %s: %w", key, err)
+	}
+	return slices.Sorted(maps.Keys(senders)), nil
+}
+
+func countKey(home, ref, emoji string) string {
+	return "r." + home + "." + ref + "." + hex.EncodeToString([]byte(emoji))
 }
 
 // OwnReaction says whether sender's own bot holds its reaction of a home's
