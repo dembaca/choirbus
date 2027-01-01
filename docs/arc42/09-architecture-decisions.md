@@ -9939,6 +9939,9 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    (named by the sha256 of the console's address, 16 characters spelled a–p as `keystore.refresh_entry` spells its hash), and `served_confirmed` names its
    console. For one release the old single entries are written as well and read only for their
    own console; an old `served_confirmed` without a console is compared with nothing.
+   *Addendum 2026-12-28 (#1335):* from 0.135.0 the single entries are no longer written; one
+   that is there is still copied to its console's entry. A host older than 0.130.0 sharing the
+   store gets no newer settings through them.
 6. **One device key per store.** The host's NATS user key (`nkey_seed`) stays one per store: each
    installation sees only its public part, which can link the device across installations;
    with one console per organisation that is accepted.
