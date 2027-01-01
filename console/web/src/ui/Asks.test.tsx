@@ -1201,6 +1201,19 @@ describe("The host refused the signature (#1881, RT-6.56 step 5b)", () => {
     expect(unfolded({ ...refused("card"), end: "answered" as const })).not.toContain("The question changed.")
   })
 
+  it("gives the buttons back after an answer this box sent: the host refused it, so the person answers again", () => {
+    const sent = answerStep(answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" }),
+      { type: "done", outcome: { kind: "sent" }, choice: "go" })
+    expect(answerStep(sent, { type: "pick", at: 0 })).toBe(sent)   // locked, as after every answer
+    const told = answerStep(sent, { type: "refused" })
+    expect(told).toEqual(ANSWER_START)
+    expect(answerStep(told, { type: "pick", at: 0 })).toMatchObject({ picked: 0 })
+    const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
+    expect(answerStep(busy, { type: "refused" })).toBe(busy)       // a send under way keeps its lock
+    const served = answerStep(sent, { type: "server", sent: true, answer: "go" })
+    expect(answerStep(served, { type: "refused" })).toBe(served)   // an ended agent's ask: the server's word stays
+  })
+
   it("is a note and never an answer: what can be answered stays as the server said", () => {
     const answerable = { ...base, consoleAnswer: true, cardSha256: "a".repeat(64) }
     expect(canAnswer({ ...refused("signer"), ...answerable })).toBe(canAnswer(answerable))

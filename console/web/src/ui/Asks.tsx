@@ -991,6 +991,7 @@ export interface AnswerState {
 export type AnswerAction =
   | { type: "pick"; at: number; card?: string; again?: boolean } | { type: "cancel" } | { type: "sending" }
   | { type: "card"; card: string } | { type: "server"; sent: boolean; answer?: AnswerChoice }
+  | { type: "refused" }
   | { type: "done"; outcome: Outcome; choice?: AnswerChoice }
 export const ANSWER_START: AnswerState = { picked: null, card: null, busy: false, outcome: null }
 
@@ -1019,6 +1020,10 @@ function serverSays(s: AnswerState, sent: boolean, answer?: AnswerChoice): Answe
   return { ...s, serverSent: true, justSent: caughtUp ? undefined : s.justSent }
 }
 
+/** The asking host refused the answer this box sent (#1881, RT-6.56 step 5b): the box forgets it, so the
+ * buttons answer again as the note below them says. A send under way and the server's own `sent` stay. */
+const hostRefused = (s: AnswerState): AnswerState => s.busy || s.serverSent ? s : ANSWER_START
+
 /** A send's end: the pick is cleared, and an answer that went out is remembered. */
 function sendEnded(s: AnswerState, outcome: Outcome, choice?: AnswerChoice): AnswerState {
   const next: AnswerState = { ...ANSWER_START, outcome, serverSent: s.serverSent, justSent: s.justSent }
@@ -1033,6 +1038,7 @@ export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
     case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
     case "done": return sendEnded(s, a.outcome, a.choice)
     case "server": return serverSays(s, a.sent, a.answer)
+    case "refused": return hostRefused(s)
   }
 }
 
@@ -1135,6 +1141,8 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
     if (ask.sent === undefined) last.current = null   // buttons that come back take no focus
     dispatch({ type: "server", sent: ask.sent !== undefined, answer: ask.sent })
   }, [ask.sent])
+  const refusedAt = refusedText(ask.refused) === null ? undefined : ask.refusedAt
+  useEffect(() => { if (refusedAt !== undefined) dispatch({ type: "refused" }) }, [refusedAt])
   useAnswerFocus(state, { buttons, sendButton, status, last })
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
