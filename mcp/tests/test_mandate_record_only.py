@@ -291,3 +291,26 @@ async def test_a_mandate_counts_nothing_while_the_sessions_own_login_record_is_m
     assert mine.id not in mandate._judged
     monkeypatch.delitem(pattern._kept, WORK)
     assert await mandate.task_marks(c, [mine], now=NOW) == {mine.id: REC}
+
+
+async def test_the_records_only_arm_reads_no_holder_where_the_mandate_names_no_home(monkeypatch):
+    """#1892 (A1 order pin, written against the old code): in the records-only arm `if not
+    m.home_id` comes before the holder read — a mandate that names no home channel gives {}
+    without `_nats_holder` being called at all. Swapping the two checks passes the rest of this
+    suite unnoticed, so the order is pinned here."""
+    called = []
+
+    async def holder_stub(client, m, now):
+        called.append(m.post)
+        return "name", "", None
+
+    async def current_stub(client, now, channel, only):
+        return mandate.Mandate(post="p", home="agents", home_id="", by="dion", by_id="u",
+                               at_ms=0, until_ms=0), ""
+
+    monkeypatch.setattr(mandate, "switches", lambda client: True)
+    monkeypatch.setattr(mandate, "_current", current_stub)
+    monkeypatch.setattr(mandate, "_nats_holder", holder_stub)
+    c = _chat(monkeypatch)
+    assert await mandate._judge(c, [], NOW) == {}
+    assert called == []
