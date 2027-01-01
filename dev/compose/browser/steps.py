@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 import urllib.error
 from collections.abc import Callable
@@ -21,7 +22,9 @@ import logcheck
 import pictures
 from playwright.sync_api import BrowserContext, Error, Locator, Page, expect
 from scrub import home_of, place, scrub
-from smoke_common import CONSOLE, ISSUER, _owned, authd_log, console_browser, console_fetch, homes_act, homes_list
+from smoke_common import (
+    CONSOLE, HERE, ISSUER, PROJECT, _owned, authd_log, console_browser, console_fetch, homes_act, homes_list,
+)
 
 SCREENSHOTS = Path(__file__).resolve().parent / "screenshots"
 KEYCLOAK_HOST = urlsplit(ISSUER).hostname
@@ -50,6 +53,16 @@ def wait_for_console(timeout: float = 120) -> None:
         if time.monotonic() > end:
             raise StepFailed(f"the console's /login did not lead to Keycloak within {timeout:.0f} s")
         time.sleep(2)
+
+
+def service(act: str, name: str) -> None:
+    """One service of the stack by `docker compose` in the folder the stack was seeded from: `stop` and `start` a
+    service of the stack, in its project, as run.sh laid it out (`COMPOSE_FILE` is in the environment there). A stopped
+    service keeps its containers and its volumes: `start` brings the same one back, with its stream's data."""
+    done = subprocess.run(["docker", "compose", "-p", PROJECT, act, name], cwd=HERE,
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise StepFailed(f"docker compose {act} {name}: {scrub(done.stderr)[-300:]}")
 
 
 # The login service takes ten requests of a person at once and then two a second, whoever sends them: the page, the
@@ -267,6 +280,16 @@ def show_view(page: Page, view: str) -> None:
 
 def view_heading(page: Page, view: str) -> Locator:
     return page.get_by_role("heading", name=VIEWS[view], exact=True, level=1)
+
+
+# What the page says when it reads nothing (`console/web/src/ui/BusReading.tsx`): one notice for the whole app, after
+# ten seconds without a read, and gone by itself once there is one again.
+NOT_READING = "The console cannot read the bus right now."
+
+
+def bus_notice(page: Page) -> Locator:
+    """The notice that the console cannot read the bus, on whatever view is open."""
+    return page.get_by_role("alert").filter(has_text=NOT_READING)
 
 
 def add_passkey(page: Page, device: str) -> None:
@@ -730,6 +753,15 @@ def save_follow_unsigned(page: Page, home: str, owner: str) -> None:
         raise StepFailed(f"the follow was not saved; the page says {scrub(str(said))[:300]}") from None
 
 
+def later(page: Page) -> None:
+    """The dialog "Sign N settings" dismissed at "Later": nothing is signed, the settings stay due, and the box's own
+    "Sign" opens the same rows again. The dialog is the one tab's: another tab of the same person knows nothing of it
+    (`useSignAll.ts`, whose `later` only clears this tab's state)."""
+    dialog = page.get_by_role("dialog", name=re.compile(r"^Sign \d+ setting"))
+    dialog.get_by_role("button", name="Later", exact=True).click()
+    dialog.wait_for(state="detached")
+
+
 def sign_settings(page: Page, count: int) -> None:
     """The dialog "Sign N settings", which opens by itself after the first passkey, signed to its end."""
     page.get_by_role("dialog", name=f"Sign {count} settings", exact=True) \
@@ -778,6 +810,22 @@ def send_answer(item: Locator, answer: str) -> None:
 def terminal_line(item: Locator) -> Locator:
     """What the page says once an ask's class has not come for 30 s."""
     return item.get_by_text("answer at the agent's terminal")
+
+
+# The console's own route for a permission prompt's answer (#1380): one section for the person's prompts, each row
+# named by the tool, the agent and the request's id. A test finds a row by what the prompt says instead, since that is
+# the one word of it the test wrote itself.
+PROMPTS = "Permission prompts"
+
+
+def prompt_row(page: Page, says: str) -> Locator:
+    """One permission prompt on the Asks page, by the description the asking host gave it."""
+    return page.get_by_role("region", name=PROMPTS, exact=True).get_by_role("listitem").filter(has_text=says)
+
+
+def prompt_button(item: Locator, name: str) -> Locator:
+    """"Allow" or "Deny" on a prompt's row."""
+    return item.get_by_role("button", name=name, exact=True)
 
 
 def show_asks(page: Page, state: str) -> None:
