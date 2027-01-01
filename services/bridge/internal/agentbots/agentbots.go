@@ -381,20 +381,10 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 	defer e.mu.Unlock()
 	owner := b.owner(name)
 	if owner == "" {
-		// no presence, or no binding of its owner (yet): no backoff, the
-		// presence or the binding may come any moment
-		if !e.noOwner {
-			e.noOwner = true
-			b.Log.Info("agentbots: no binding of the agent's owner; the bridge bot posts for it", "agent", name)
-		}
-		return nil, b.noOwner(name)
+		return b.withoutOwner(e, name)
 	}
 	e.noOwner = false
-	if e.client != nil && e.owner != owner {
-		b.Log.Warn("agentbots: the owner's account record changed; the bot is checked again", "agent", name)
-		e.client, e.joined = nil, map[string]bool{}
-		b.announce(name, noLink) // the record of the earlier owner's bot must not stay
-	}
+	b.forgetOnOwnerChange(e, name, owner)
 	if e.client != nil && join && e.joined[channel] {
 		return e.client, nil
 	}
@@ -402,95 +392,147 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 		return nil, b.backingOff(e)
 	}
 	if e.client == nil {
-		a, err := b.setUp(ctx, name, owner)
-		// both of these log once and fall back to the bridge bot; #413's
-		// no-record costs no backoff — the record may come any moment, as
-		// the owner record may — an admin's disable keeps the backoff.
-		if errors.Is(err, ErrNoRecordYet) {
-			b.once(&e.noRecord, "agentbots: the agent's attestation is not read yet; "+
-				"the bridge bot posts", name)
+		if err := b.openClient(ctx, e, name, owner); err != nil {
 			return nil, err
 		}
-		e.noRecord = false
-		if errors.Is(err, errAdminDisabled) {
-			e.failed = b.now()
-			b.announce(name, noLink) // no bot to link: the record says so
-			b.once(&e.off, "agentbots: bot disabled by an admin, posting as the bridge bot", name)
-			return nil, err
-		}
-		if err != nil {
-			return nil, b.fail(e, name, err)
-		}
-		e.off = false
-		tok, err := b.mint(ctx, a)
-		if err != nil {
-			return nil, b.fail(e, name, err)
-		}
-		e.agent, e.owner, e.client = a, owner, mm.New(b.URL, tok).As(a.ID)
-		b.announce(name, botLink{&a, owner})
 	}
 	if join {
-		// The same record holds for the posting path: a person's removal stands
-		// after a restart too, and this path never posts into a channel the bot
-		// was put back into (#434).
-		joined, jerr := b.joinedOnce(ctx, e, name, channel)
-		if jerr != nil {
-			return nil, b.fail(e, name, jerr)
+		if err := b.joinForPost(ctx, e, name, channel); err != nil {
+			return nil, err
 		}
-		if joined && !e.joined[channel] {
-			member, err := b.Admin.MemberOf(ctx, e.agent, channel)
-			if err != nil {
-				return nil, b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
-			}
-			if !member {
-				return nil, fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
-			}
-		}
-		// The mark first: a process that dies after the join keeps it (#434).
-		e.joined[channel] = true
-		b.markJoined(ctx, name, channel)
-		private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
-		if err != nil {
-			b.unmarkJoined(ctx, e, name, channel)
-			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
-		}
-		b.logJoin(name, channel, private)
 	} else if how == checkChannel {
-		member, err := b.Admin.MemberOf(ctx, e.agent, channel)
-		switch {
-		case err != nil:
-			return nil, b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
-		case !member:
-			// A read joins the bot where the caller's gates already decided the
-			// channel is the agent's (RT-6.44, #434). Once joined, a removal stands:
-			// a bot that is gone again is refused, never re-added.
-			joined, jerr := b.joinedOnce(ctx, e, name, channel)
-			if jerr != nil {
-				return nil, jerr
-			}
-			if joined {
-				return nil, fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
-			}
-			if until := e.joinFailed[channel]; !until.IsZero() && b.now().Before(until) {
-				return nil, fmt.Errorf("the join of ~%s failed before; trying again in %s",
-					channel, until.Sub(b.now()).Round(time.Second).String())
-			}
-			// The mark first: a process that dies after the join keeps it (#434).
-			e.joined[channel] = true
-			b.markJoined(ctx, name, channel)
-			private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
-			if err != nil {
-				b.unmarkJoined(ctx, e, name, channel)
-				// No posting backoff: a read's failed join must not hold a post back.
-				e.joinFailed[channel] = b.now().Add(b.joinBackoff())
-				return nil, fmt.Errorf("join %s for a read: %w", channel, err)
-			}
-			delete(e.joinFailed, channel)
-			b.logJoin(name, channel, private)
+		if err := b.joinForRead(ctx, e, name, channel); err != nil {
+			return nil, err
 		}
 	}
 	e.failed, e.why = time.Time{}, ""
 	return e.client, nil
+}
+
+// withoutOwner is client's way out when no presence or no binding of the
+// agent's owner is known: no backoff, the presence or the binding may come any
+// moment, and the line goes out once.
+func (b *Bots) withoutOwner(e *entry, name string) (*mm.Client, error) {
+	if !e.noOwner {
+		e.noOwner = true
+		b.Log.Info("agentbots: no binding of the agent's owner; the bridge bot posts for it", "agent", name)
+	}
+	return nil, b.noOwner(name)
+}
+
+// forgetOnOwnerChange drops the client of an owner whose account record moved:
+// the bot is checked again, and the earlier owner's bot is announced as gone.
+func (b *Bots) forgetOnOwnerChange(e *entry, name, owner string) {
+	if e.client == nil || e.owner == owner {
+		return
+	}
+	b.Log.Warn("agentbots: the owner's account record changed; the bot is checked again", "agent", name)
+	e.client, e.joined = nil, map[string]bool{}
+	b.announce(name, noLink) // the record of the earlier owner's bot must not stay
+}
+
+// openClient makes the agent's own client from its account record: setUp's bot
+// and a token of it. Both of setUp's refusals log once and fall back to the
+// bridge bot; #413's no-record costs no backoff - the record may come any
+// moment, as the owner record may - an admin's disable keeps the backoff.
+func (b *Bots) openClient(ctx context.Context, e *entry, name, owner string) error {
+	a, err := b.setUp(ctx, name, owner)
+	if errors.Is(err, ErrNoRecordYet) {
+		b.once(&e.noRecord, "agentbots: the agent's attestation is not read yet; "+
+			"the bridge bot posts", name)
+		return err
+	}
+	e.noRecord = false
+	if errors.Is(err, errAdminDisabled) {
+		e.failed = b.now()
+		b.announce(name, noLink) // no bot to link: the record says so
+		b.once(&e.off, "agentbots: bot disabled by an admin, posting as the bridge bot", name)
+		return err
+	}
+	if err != nil {
+		return b.fail(e, name, err)
+	}
+	e.off = false
+	tok, err := b.mint(ctx, a)
+	if err != nil {
+		return b.fail(e, name, err)
+	}
+	e.agent, e.owner, e.client = a, owner, mm.New(b.URL, tok).As(a.ID)
+	b.announce(name, botLink{&a, owner})
+	return nil
+}
+
+// joinForPost joins the bot to the channel of a post. The same record holds
+// here as for a read: a person's removal stands after a restart too, and this
+// path never posts into a channel the bot was put back into (#434).
+func (b *Bots) joinForPost(ctx context.Context, e *entry, name, channel string) error {
+	joined, jerr := b.joinedOnce(ctx, e, name, channel)
+	if jerr != nil {
+		return b.fail(e, name, jerr)
+	}
+	if joined && !e.joined[channel] {
+		member, err := b.Admin.MemberOf(ctx, e.agent, channel)
+		if err != nil {
+			return b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
+		}
+		if !member {
+			return fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
+		}
+	}
+	// The mark first: a process that dies after the join keeps it (#434).
+	e.joined[channel] = true
+	b.markJoined(ctx, name, channel)
+	private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
+	if err != nil {
+		b.unmarkJoined(ctx, e, name, channel)
+		return b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
+	}
+	b.logJoin(name, channel, private)
+	return nil
+}
+
+// joinForRead checks the membership a read needs and joins the bot only where
+// it is missing, under the read's own throttles: a failed join holds no post
+// back, only its own channel's next read.
+func (b *Bots) joinForRead(ctx context.Context, e *entry, name, channel string) error {
+	member, err := b.Admin.MemberOf(ctx, e.agent, channel)
+	switch {
+	case err != nil:
+		return b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
+	case member:
+		return nil
+	}
+	return b.joinForReadOnce(ctx, e, name, channel)
+}
+
+// joinForReadOnce joins the bot where the caller's gates already decided the
+// channel is the agent's (RT-6.44, #434). Once joined, a removal stands: a bot
+// that is gone again is refused, never re-added.
+func (b *Bots) joinForReadOnce(ctx context.Context, e *entry, name, channel string) error {
+	joined, jerr := b.joinedOnce(ctx, e, name, channel)
+	if jerr != nil {
+		return jerr
+	}
+	if joined {
+		return fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
+	}
+	if until := e.joinFailed[channel]; !until.IsZero() && b.now().Before(until) {
+		return fmt.Errorf("the join of ~%s failed before; trying again in %s",
+			channel, until.Sub(b.now()).Round(time.Second).String())
+	}
+	// The mark first: a process that dies after the join keeps it (#434).
+	e.joined[channel] = true
+	b.markJoined(ctx, name, channel)
+	private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
+	if err != nil {
+		b.unmarkJoined(ctx, e, name, channel)
+		// No posting backoff: a read's failed join must not hold a post back.
+		e.joinFailed[channel] = b.now().Add(b.joinBackoff())
+		return fmt.Errorf("join %s for a read: %w", channel, err)
+	}
+	delete(e.joinFailed, channel)
+	b.logJoin(name, channel, private)
+	return nil
 }
 
 // joinedOnce says whether the bridge joined this bot to the channel before, in
@@ -822,12 +864,9 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 	if !username.MatchString(user) {
 		return core.Agent{}, fmt.Errorf("%q is no Mattermost username", user)
 	}
-	owner, err := b.Admin.HumanByID(ctx, ownerID)
+	owner, err := b.accountOf(ctx, ownerID)
 	if err != nil {
-		return core.Agent{}, fmt.Errorf("owner: %w", err)
-	}
-	if owner == nil {
-		return core.Agent{}, errors.New("the owner's account is no active person in Mattermost")
+		return core.Agent{}, err
 	}
 	found, err := b.Admin.FindAgent(ctx, user)
 	if err != nil {
@@ -836,21 +875,49 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 	if found == nil {
 		return b.createBot(ctx, user, name, owner)
 	}
-	// disabled too: the sweep (sweep.go) disables the bots of idle agents
-	// with the swept mark, and one that comes back gets its bot enabled again
-	// below; a disabled bot with the plain mark was an admin's doing
 	bot, err := b.Admin.BotOfAny(ctx, found.ID)
 	if err != nil {
 		return core.Agent{}, err
 	}
+	if err := b.takeOver(ctx, name, user, found, bot, owner); err != nil {
+		return core.Agent{}, err
+	}
+	if err := b.resume(ctx, name, user, found, bot); err != nil {
+		return core.Agent{}, err
+	}
+	b.showAlias(ctx, *found, bot.DisplayName, name)
+	b.remember(ctx, name, user) // #525: a readable bot made before the list
+	return *found, nil
+}
+
+// accountOf is the person the account record names: the owner the bot is bound
+// to, and the account every other owner of a bot is measured against.
+func (b *Bots) accountOf(ctx context.Context, ownerID string) (*core.Human, error) {
+	owner, err := b.Admin.HumanByID(ctx, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("owner: %w", err)
+	}
+	if owner == nil {
+		return nil, errors.New("the owner's account is no active person in Mattermost")
+	}
+	return owner, nil
+}
+
+// takeOver refuses a bot that is not the bridge's for this agent, and finishes
+// the bind of one whose creation was cut short before it.
+func (b *Bots) takeOver(ctx context.Context, name, user string, found *core.Agent,
+	bot *mattermost.Bot, owner *core.Human) error {
 	mark, swept := Marker+name, Marker+name+SweptSuffix
+	// disabled too: the sweep (sweep.go) disables the bots of idle agents
+	// with the swept mark, and one that comes back gets its bot enabled again
+	// (resume); a disabled bot with the plain mark was an admin's doing
 	switch {
 	case bot == nil:
-		return core.Agent{}, fmt.Errorf("%s is no bot", user)
+		return fmt.Errorf("%s is no bot", user)
 	case bot.Description != mark && bot.Description != swept:
-		return core.Agent{}, fmt.Errorf("%s is not the bridge's bot", user)
+		return fmt.Errorf("%s is not the bridge's bot", user)
 	case bot.DeleteAt != 0 && bot.Description == mark:
-		return core.Agent{}, errAdminDisabled
+		return errAdminDisabled
 	case bot.OwnerID == b.adminID && b.adminID != "" && bot.OwnerID != owner.ID:
 		// created by the bridge, but its owner was never bound: a creation cut
 		// short before BindOwner, so the bridge never minted it a token. One
@@ -858,33 +925,37 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 		// it now by someone's hand: another owner's, as below
 		issued, err := b.Admin.Issued(ctx, *found)
 		if err != nil {
-			return core.Agent{}, fmt.Errorf("the bot's tokens: %w", err)
+			return fmt.Errorf("the bot's tokens: %w", err)
 		}
 		if issued {
-			return core.Agent{}, fmt.Errorf("%s has another owner than the agent's account record names", user)
+			return fmt.Errorf("%s has another owner than the agent's account record names", user)
 		}
 		if err := b.Admin.BindOwner(ctx, *found, *owner); err != nil {
-			return core.Agent{}, fmt.Errorf("bind the owner: %w", err)
+			return fmt.Errorf("bind the owner: %w", err)
 		}
 	case bot.OwnerID != owner.ID:
-		return core.Agent{}, fmt.Errorf("%s has another owner than the agent's account record names", user)
+		return fmt.Errorf("%s has another owner than the agent's account record names", user)
 	}
+	return nil
+}
+
+// resume finishes what a sweep or a return cut off between two of its calls: a
+// disabled bot is enabled again, and the swept mark goes back to the plain one -
+// an enabled bot that still has it is one whose sweep or return was cut off.
+// bot is never nil here: takeOver refuses that case before it.
+func (b *Bots) resume(ctx context.Context, name, user string, found *core.Agent, bot *mattermost.Bot) error {
 	if bot.DeleteAt != 0 {
 		if err := b.Admin.EnableBot(ctx, found.ID); err != nil {
-			return core.Agent{}, fmt.Errorf("enable: %w", err)
+			return fmt.Errorf("enable: %w", err)
 		}
 		b.Log.Info("agentbots: enabled again", "agent", name, "bot", user)
 	}
-	// the swept mark goes back to the plain one; an enabled bot that still
-	// has it is one whose sweep or return was cut off between two calls
-	if bot.Description == swept {
-		if err := b.Admin.UpdateBotDescription(ctx, found.ID, mark); err != nil {
-			return core.Agent{}, fmt.Errorf("restore the mark: %w", err)
+	if bot.Description == Marker+name+SweptSuffix {
+		if err := b.Admin.UpdateBotDescription(ctx, found.ID, Marker+name); err != nil {
+			return fmt.Errorf("restore the mark: %w", err)
 		}
 	}
-	b.showAlias(ctx, *found, bot.DisplayName, name)
-	b.remember(ctx, name, user) // #525: a readable bot made before the list
-	return *found, nil
+	return nil
 }
 
 // mint revokes the bot's earlier bridge tokens and mints a new one.

@@ -44,6 +44,7 @@ type fakeMM struct {
 	toggled     []string        // "disable <id>", "enable <id>"
 	failDisable string          // a bot id whose disable and enable fail
 	failPatch   string          // a bot id whose description cannot be changed
+	failAssign  string          // a bot id whose owner bind fails
 	private     map[string]bool // channels whose type is P
 	noChannel   map[string]bool // channels the team does not have (a 404 join)
 	failRevoke  bool            // token revocations answer 500
@@ -218,6 +219,10 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		f.toggled = append(f.toggled, p[2]+" "+p[1])
 		out(b)
 	case r.Method == "POST" && len(p) == 4 && p[0] == "bots" && p[2] == "assign":
+		if p[1] == f.failAssign {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		f.bots[p[1]]["owner_id"] = p[3]
 		out(f.bots[p[1]])
 	case (key == "POST users/tokens/revoke" || len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET") && f.count():
@@ -1410,5 +1415,501 @@ func TestARefusedDisplayNameKeepsTheBot(t *testing.T) {
 	readableBot(t, f)
 	if display, _ := shown(f); display != "agent-a" {
 		t.Fatalf("display name %v, want the NATS name kept", display)
+	}
+}
+
+// #434, half a step: a join that fails is undone again - the mark is set before
+// the join so a process dying after it keeps it, and taken back when the join
+// fails - and nothing is retried before its own backoff, for the read and for
+// the post alike. No line and no error of it carries a token.
+func TestAFailedJoinIsUndoneAndRetriedOnlyAfterItsBackoff(t *testing.T) {
+	f := newFake(t)
+	f.noChannel["ghost"] = true
+	ctx := context.Background()
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	joins := &fakeJoins{m: map[string]bool{}}
+	adm, err := mattermost.New(mattermost.Config{URL: f.srv.URL, Token: "admin-token", Team: "team",
+		HideBotDM: true, TokenDescription: TokenDescription}, quiet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Bots{Admin: adm, Presence: aliceAgent(), Owners: aliceRecord(), Prefix: "bb-",
+		URL: f.srv.URL, Log: log, Joins: joins}
+	if err := b.Check(ctx, "post-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	// the read: its join fails, the mark it set first is taken back
+	if _, err := b.Client(ctx, "agent-a", "ghost"); err == nil ||
+		!strings.Contains(err.Error(), "join ghost for a read:") {
+		t.Fatalf("a failed read join: %v", err)
+	}
+	if joined, jerr := joins.Joined(ctx, "agent-a", "ghost"); jerr != nil || joined {
+		t.Fatalf("the failed join stays marked: %v %v", joined, jerr)
+	}
+	// inside its backoff the read asks the membership again, as it must, and
+	// never tries the join again
+	var keys []string
+	var kmu sync.Mutex
+	f.onKey = func(key string) {
+		kmu.Lock()
+		defer kmu.Unlock()
+		keys = append(keys, key)
+	}
+	seen := func() []string {
+		kmu.Lock()
+		defer kmu.Unlock()
+		return append([]string{}, keys...)
+	}
+	if _, err := b.Client(ctx, "agent-a", "ghost"); err == nil ||
+		!strings.Contains(err.Error(), "the join of ~ghost failed before; trying again in") {
+		t.Fatalf("a second read inside the throttle: %v", err)
+	}
+	for _, key := range seen() {
+		if key == "GET channels/name/ghost" || key == "POST channels/c-ghost/members" {
+			t.Fatalf("the throttled read tried the join again: %s in %v", key, seen())
+		}
+	}
+
+	// the post path: its own failure is not the read's throttle, so it tries,
+	// ends in the posting backoff, and undoes its mark too
+	if b.Bot(ctx, "agent-a", "ghost") != nil {
+		t.Fatal("a post on a channel the join cannot reach")
+	}
+	if joined, jerr := joins.Joined(ctx, "agent-a", "ghost"); jerr != nil || joined {
+		t.Fatalf("the failed post join stays marked: %v %v", joined, jerr)
+	}
+	if b.Bot(ctx, "agent-a", "home") != nil {
+		t.Fatal("the posting path is not backed off after its own failed join")
+	}
+
+	// what reaches the log: the posting path's one warning, never a join that
+	// was made, never a token
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if strings.Contains(out, "joined the agent's bot") {
+		t.Fatalf("a join that failed is logged as made:\n%s", out)
+	}
+	if !strings.Contains(out, "agentbots: the agent's bot is not available") ||
+		!strings.Contains(out, `agent=agent-a`) {
+		t.Fatalf("the posting path's failure is not in the log:\n%s", out)
+	}
+	f.mu.Lock()
+	tokens := []string{}
+	for _, ts := range f.tokens {
+		for _, tok := range ts {
+			tokens = append(tokens, tok["token"].(string))
+		}
+	}
+	f.mu.Unlock()
+	for _, secret := range append(tokens, "admin-token", "post-token") {
+		if strings.Contains(out, secret) {
+			t.Fatalf("a credential in the log (%q):\n%s", secret, out)
+		}
+	}
+}
+
+// #1892: the token comes after the bot setup, and a mint that fails leaves a
+// posting backoff behind: inside it the next call asks Mattermost nothing, and
+// the bot the setup made is used again after it, not made a second time.
+func TestAFailedMintIsNotTriedAgainInsideTheBackoff(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	now := time.Unix(1000, 0)
+	b := newBots(t, f, aliceAgent())
+	b.Now = func() time.Time { return now }
+	f.mu.Lock()
+	f.loseIssue = true // a token is minted, its answer a 500
+	f.mu.Unlock()
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil || !strings.Contains(err.Error(), "mint:") {
+		t.Fatalf("a mint whose answer is lost: %v", err)
+	}
+	f.mu.Lock()
+	created, calls := f.created, f.calls
+	f.mu.Unlock()
+	if created != 1 {
+		t.Fatalf("the bot was created %d times", created)
+	}
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil ||
+		!strings.Contains(err.Error(), "its bot failed before (mint:") {
+		t.Fatalf("a second read inside the backoff: %v", err)
+	}
+	f.mu.Lock()
+	after := f.calls
+	f.mu.Unlock()
+	if after != calls {
+		t.Fatalf("the backoff asked Mattermost %d more times", after-calls)
+	}
+	// the setup stands, only the token failed: after the backoff the same bot
+	// gets its token, and no second bot is made
+	f.mu.Lock()
+	f.loseIssue = false
+	f.mu.Unlock()
+	now = now.Add(DefaultBackoff)
+	if c, err := b.Client(ctx, "agent-a", "home"); err != nil || c == nil {
+		t.Fatalf("after the backoff: %v %v", c, err)
+	}
+	f.mu.Lock()
+	again := f.created
+	f.mu.Unlock()
+	if again != 1 {
+		t.Fatalf("the retry made a second bot: %d", again)
+	}
+}
+
+// #1892: a bot an admin disabled never reaches fail - openClient marks the
+// entry itself - so the one backoff it costs is pinned here: inside it the next
+// call asks Mattermost nothing at all.
+func TestABotAnAdminDisabledIsNotTriedAgainInsideTheBackoff(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	if _, err := newBots(t, f, aliceAgent()).Client(ctx, "agent-a", "home"); err != nil {
+		t.Fatalf("the first bot: %v", err)
+	}
+	f.mu.Lock()
+	f.bots["bot1"]["delete_at"] = int64(1) // an admin disabled it
+	f.users["bot1"]["delete_at"] = int64(1)
+	f.mu.Unlock()
+	now := time.Unix(1000, 0)
+	b := newBots(t, f, aliceAgent()) // a restart: no client yet
+	b.Now = func() time.Time { return now }
+	if _, err := b.Client(ctx, "agent-a", "home"); !errors.Is(err, errAdminDisabled) {
+		t.Fatalf("a bot disabled by an admin: %v", err)
+	}
+	f.mu.Lock()
+	calls := f.calls
+	f.mu.Unlock()
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil ||
+		!strings.Contains(err.Error(), "its bot failed before;") {
+		t.Fatalf("a second read inside the backoff: %v", err)
+	}
+	f.mu.Lock()
+	after := f.calls
+	f.mu.Unlock()
+	if after != calls {
+		t.Fatalf("the backoff asked Mattermost %d more times", after-calls)
+	}
+}
+
+// #1892: the posting path stores its mark before the join, as the read path
+// does: a bridge that dies right after the join keeps the mark, so a removal
+// by a person stands after a restart (#434).
+func TestThePostingPathStoresItsMarkBeforeTheJoin(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b := newBots(t, f, aliceAgent())
+	b.Joins = joins
+	var mu sync.Mutex
+	var seen, marked bool
+	f.onKey = func(key string) {
+		if key != "POST channels/c-home/members" {
+			return
+		}
+		joins.mu.Lock()
+		m := joins.m["j.agent-a.home"]
+		joins.mu.Unlock()
+		mu.Lock()
+		defer mu.Unlock()
+		seen, marked = true, m
+	}
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the posting path did not get a client")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !seen {
+		t.Fatal("the posting path did not join at all")
+	}
+	if !marked {
+		t.Fatal("the join was asked for before its mark was stored")
+	}
+}
+
+// #1892: after the creation the bot is whole - the bridge mark, the agent
+// account as its owner, the readable name, one token - and the creation runs
+// in the order that leaves no bot without an owner; a second run writes
+// nothing at all, and a restart finds the same bot instead of making one.
+func TestACreatedBotIsWholeAndASecondRunWritesNothing(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	var keys []string
+	f.onKey = func(k string) {
+		mu.Lock()
+		defer mu.Unlock()
+		keys = append(keys, k)
+	}
+	b := newBots(t, f, aliceAgent())
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the first run")
+	}
+	f.mu.Lock()
+	n := len(f.bots)
+	mark, owner, shown := f.bots["bot1"]["description"], f.bots["bot1"]["owner_id"], f.bots["bot1"]["display_name"]
+	tokens := len(f.tokens["bot1"])
+	f.mu.Unlock()
+	if n != 1 || mark != Marker+"agent-a" || owner != "alice" || shown != "agent-a" || tokens != 1 {
+		t.Fatalf("after the creation: %d bots, mark %v, owner %v, shown %v, tokens %d",
+			n, mark, owner, shown, tokens)
+	}
+	mu.Lock()
+	created := slices.Index(keys, "POST bots")
+	bound := -1
+	for i, k := range keys {
+		if strings.HasPrefix(k, "POST bots/") && strings.Contains(k, "/assign/") {
+			bound = i
+		}
+	}
+	mu.Unlock()
+	if created < 0 || bound < 0 || bound < created {
+		t.Fatalf("the bot was bound before it was made: create at %d, bind at %d", created, bound)
+	}
+	// the second run: the warm client answers, Mattermost is asked nothing
+	mu.Lock()
+	keys = nil
+	mu.Unlock()
+	f.mu.Lock()
+	calls := f.calls
+	f.mu.Unlock()
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the second run")
+	}
+	f.mu.Lock()
+	after := f.calls
+	f.mu.Unlock()
+	if after != calls {
+		t.Fatalf("the second run asked Mattermost %d times", after-calls)
+	}
+	// a restart: the same bot, found, never made again
+	r := newBots(t, f, aliceAgent())
+	if r.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the restart")
+	}
+	f.mu.Lock()
+	again, bots := f.created, len(f.bots)
+	f.mu.Unlock()
+	if again != 1 || bots != 1 {
+		t.Fatalf("the restart made a bot: created %d, bots %d", again, bots)
+	}
+}
+
+// #1892: a sweep or a return cut off between two of its calls leaves a swept
+// mark behind, disabled or not; the next run finishes the job - plain mark back,
+// enabled again - and the bot is usable. A restart, so nothing of this run
+// remembers the sweep.
+func TestARestartFinishesASweepThatWasCutOff(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		disabled bool
+	}{{"the return cut off before the mark was put back", false},
+		{"swept and disabled, the return never got to the enable", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			ctx := context.Background()
+			f.mu.Lock()
+			f.users["bot9"] = map[string]any{"id": "bot9", "username": "bb-agent-a", "is_bot": true, "roles": "system_user"}
+			f.bots["bot9"] = map[string]any{"user_id": "bot9", "username": "bb-agent-a",
+				"description": Marker + "agent-a" + SweptSuffix, "owner_id": "alice"}
+			if tc.disabled {
+				f.bots["bot9"]["delete_at"], f.users["bot9"]["delete_at"] = int64(1), int64(1)
+			}
+			f.mu.Unlock()
+			if newBots(t, f, aliceAgent()).Bot(ctx, "agent-a", "home") == nil {
+				t.Fatal("a bot left swept is not usable")
+			}
+			f.mu.Lock()
+			mark := f.bots["bot9"]["description"]
+			disabled := f.bots["bot9"]["delete_at"] != nil
+			toggled := append([]string{}, f.toggled...)
+			f.mu.Unlock()
+			if mark != Marker+"agent-a" {
+				t.Fatalf("the mark is %v, the sweep is not finished", mark)
+			}
+			if disabled {
+				t.Fatal("the bot stays disabled")
+			}
+			if tc.disabled && !slices.Contains(toggled, "enable bot9") {
+				t.Fatalf("the bot was not enabled again: %v", toggled)
+			}
+		})
+	}
+}
+
+// #1892: every call of the join cycle that can fail leaves the bot as it was,
+// returns its error and mints no token; once the cause is gone, a run after the
+// backoff finishes the job. The enable comes before the mark goes back - a
+// failed enable must leave the swept mark, or the next run reads a plain-mark
+// disabled bot as an admin's doing and never finishes it.
+func TestAFailedCallLeavesTheBotAndMintsNoToken(t *testing.T) {
+	// cutShort is the bot a creation left before its bind: made by the bridge,
+	// owned by the admin account, never minted a token.
+	cutShort := func(f *fakeMM) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.users["bot9"] = map[string]any{"id": "bot9", "username": "bb-agent-a", "is_bot": true, "roles": "system_user"}
+		f.bots["bot9"] = map[string]any{"user_id": "bot9", "username": "bb-agent-a",
+			"description": Marker + "agent-a", "owner_id": "admin"}
+		f.team["bot9"] = true
+	}
+	own := func(f *fakeMM, description string, disabled bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.users["bot9"] = map[string]any{"id": "bot9", "username": "bb-agent-a", "is_bot": true, "roles": "system_user"}
+		f.bots["bot9"] = map[string]any{"user_id": "bot9", "username": "bb-agent-a",
+			"description": description, "owner_id": "alice"}
+		f.team["bot9"] = true
+		if disabled {
+			f.bots["bot9"]["delete_at"], f.users["bot9"]["delete_at"] = int64(1), int64(1)
+		}
+	}
+	owner := func(t *testing.T, f *fakeMM) string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.bots["bot9"]["owner_id"].(string)
+	}
+	mark := func(t *testing.T, f *fakeMM) (string, bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.bots["bot9"]["description"].(string), f.bots["bot9"]["delete_at"] != nil
+	}
+
+	for _, tc := range []struct {
+		name    string
+		prepare func(f *fakeMM)
+		fail    func(f *fakeMM)
+		clear   func(f *fakeMM)
+		want    string
+		after   func(t *testing.T, f *fakeMM) // the state the failing run leaves
+		done    func(t *testing.T, f *fakeMM) // the state the run after the backoff leaves
+	}{{
+		name:    "the token list of a cut-short creation fails",
+		prepare: cutShort,
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failTokens = map[string]bool{"bot9": true} },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failTokens = nil },
+		want:    "the bot's tokens:",
+		after: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "admin" {
+				t.Fatalf("a failed token list bound the owner: %v", got)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "alice" {
+				t.Fatalf("the owner after the backoff: %v", got)
+			}
+		},
+	}, {
+		name:    "the bind of a cut-short creation fails",
+		prepare: cutShort,
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failAssign = "bot9" },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failAssign = "" },
+		want:    "bind the owner:",
+		after: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "admin" {
+				t.Fatalf("a failed bind left an owner behind: %v", got)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "alice" {
+				t.Fatalf("the owner after the backoff: %v", got)
+			}
+		},
+	}, {
+		name: "revoking the earlier tokens fails",
+		prepare: func(f *fakeMM) {
+			own(f, Marker+"agent-a", false)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.tokens["bot9"] = []map[string]any{{"id": "tid0", "token": "tok-old",
+				"description": TokenDescription, "is_active": true}}
+		},
+		fail:  func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failRevoke = true },
+		clear: func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failRevoke = false },
+		want:  "revoke the earlier tokens:",
+		after: func(t *testing.T, f *fakeMM) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.tokens["bot9"]) != 1 || f.tokens["bot9"][0]["is_active"] != true {
+				t.Fatalf("a failed revoke touched the earlier tokens: %v", f.tokens["bot9"])
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.tokens["bot9"]) != 2 || f.tokens["bot9"][0]["is_active"] != false {
+				t.Fatalf("after the backoff: %v", f.tokens["bot9"])
+			}
+		},
+	}, {
+		name:    "the enable of a swept bot fails",
+		prepare: func(f *fakeMM) { own(f, Marker+"agent-a"+SweptSuffix, true) },
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failDisable = "bot9" },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failDisable = "" },
+		want:    "enable:",
+		after: func(t *testing.T, f *fakeMM) {
+			// the mark goes back only after the enable: a failed enable leaves the
+			// swept one, so the next run still knows this was a sweep
+			if got, disabled := mark(t, f); got != Marker+"agent-a"+SweptSuffix || !disabled {
+				t.Fatalf("after a failed enable: mark %v, disabled %v", got, disabled)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got, disabled := mark(t, f); got != Marker+"agent-a" || disabled {
+				t.Fatalf("after the backoff: mark %v, disabled %v", got, disabled)
+			}
+		},
+	}, {
+		name:    "putting the swept mark back fails",
+		prepare: func(f *fakeMM) { own(f, Marker+"agent-a"+SweptSuffix, false) },
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failPatch = "bot9" },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failPatch = "" },
+		want:    "restore the mark:",
+		after: func(t *testing.T, f *fakeMM) {
+			if got, _ := mark(t, f); got != Marker+"agent-a"+SweptSuffix {
+				t.Fatalf("a failed mark change moved the mark: %v", got)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got, _ := mark(t, f); got != Marker+"agent-a" {
+				t.Fatalf("the mark after the backoff: %v", got)
+			}
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			ctx := context.Background()
+			now := time.Unix(1000, 0)
+			tc.prepare(f)
+			tc.fail(f)
+			b := newBots(t, f, aliceAgent())
+			b.Now = func() time.Time { return now }
+			f.mu.Lock()
+			tokens := len(f.tokens["bot9"])
+			f.mu.Unlock()
+			if _, err := b.Client(ctx, "agent-a", "home"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("the failing call: %v", err)
+			}
+			f.mu.Lock()
+			minted := len(f.tokens["bot9"])
+			f.mu.Unlock()
+			if minted != tokens {
+				t.Fatalf("a token was minted behind the failure: %d, then %d", tokens, minted)
+			}
+			tc.after(t, f)
+			// the cause is gone: a run after the backoff finishes the job
+			tc.clear(f)
+			now = now.Add(DefaultBackoff)
+			if c, err := b.Client(ctx, "agent-a", "home"); err != nil || c == nil {
+				t.Fatalf("after the backoff: %v %v", c, err)
+			}
+			tc.done(t, f)
+		})
 	}
 }
