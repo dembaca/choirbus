@@ -470,7 +470,7 @@ def test_with_another_nats_extra_env_may_set_the_count():
 
 def _sets_without(name: str) -> list[str]:
     """CLUSTER_SETS minus the --set pair of one value (the part after `nats.`)."""
-    pairs = list(zip(CLUSTER_SETS[::2], CLUSTER_SETS[1::2]))
+    pairs = list(zip(CLUSTER_SETS[::2], CLUSTER_SETS[1::2], strict=True))
     return [x for pair in pairs if not pair[1].startswith(f"nats.{name}=") for x in pair]
 
 
