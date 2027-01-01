@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import json
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +66,67 @@ class Machine:
             [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT),
              "--workspace", str(workspace or self.project), *args],
             env=env, cwd=self.top, capture_output=True, text=True, timeout=60)
+
+    def install_pty(self, answer: bytes = b"", *, early: bytes = b"",
+                    settings: dict[str, str] | None = None,
+                    workspace: Path | None = None) -> tuple[int, str, str]:
+        """Install with stdin and stdout on one pseudo-terminal (#1904).
+
+        `early` is typed when the build starts ("building the server's environment");
+        `answer` is typed only once the question "[y/N]" appears, so an answer the parser
+        flushed before the question cannot count. `workspace` overrides the project folder
+        (a name with control characters, for the %q test). Returns (returncode, terminal
+        text with CRLF normalized, stderr). The child is killed in `finally`, so a hang
+        leaves nothing running (#1377).
+        """
+        env = {"PATH": f"{self.top}/bin:{os.environ['PATH']}", "HOME": f"{self.top}/home", "LANG": "en_US.UTF-8",
+               "TMPDIR": str(self.top), "CB_AGENT_HOMES": "lab", **(settings or {})}
+        master, slave = pty.openpty()
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            proc = subprocess.Popen(
+                [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT),
+                 "--workspace", str(workspace or self.project)],
+                env=env, cwd=self.top, stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+            os.close(slave)
+            slave = -1
+            out = b""
+            sent = not answer
+            early_sent = not early
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], max(0.0, deadline - time.monotonic()))
+                if not ready:
+                    break
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break  # the child exited: EIO on Linux, EOF on macOS
+                if not chunk:
+                    break
+                out += chunk
+                if not early_sent and b"building the server's environment" in out:
+                    try:
+                        os.write(master, early)
+                    except OSError:
+                        pass  # the child already exited
+                    early_sent = True
+                if not sent and b"[y/N]" in out:
+                    try:
+                        os.write(master, answer)
+                    except OSError:
+                        pass  # the child already exited
+                    sent = True
+            proc.wait(timeout=10)
+            err = proc.stderr.read().decode()
+            return proc.returncode, out.decode().replace("\r\n", "\n"), err
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+            os.close(master)
+            if slave >= 0:
+                os.close(slave)
 
     def server_env(self) -> dict[str, str]:
         env = json.loads((self.plugin / "mcp.json").read_text())["mcpServers"]["choirbus-vibe"]["env"]
@@ -171,6 +235,95 @@ def test_a_join_url_needs_the_person_named_beside_it(machine: Machine, human: di
     assert not (machine.project / ".vibe").exists()
 
 
+JOIN_URL = "https://Console.INVALID/join/lab?owner=Alex"
+
+
+def test_a_terminal_asks_and_a_typed_yes_writes_the_urls_owner(machine: Machine) -> None:
+    code, term, err = machine.install_pty(b"y\n", settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 0, err + term
+    env = machine.server_env()
+    assert env["CB_RESPONSIBLE_HUMAN"] == "Alex"  # exactly as the URL has it
+    assert env["CB_JOIN_URL"] == JOIN_URL
+    # the console's address is shown too, lowercased as joinfile.parse_url reads it
+    assert "This join goes to https://console.invalid and names Alex as the owner" in term
+    assert "Is that you? [y/N]" in term
+
+
+@pytest.mark.parametrize("answer", [b"n\n", b"\n", b"\x04"])  # no, empty line, ctrl-D: all default to no
+def test_a_terminal_no_or_eof_writes_nothing(machine: Machine, answer: bytes) -> None:
+    code, term, err = machine.install_pty(answer, settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 1
+    assert "Is that you? [y/N]" in term  # the question was asked and not answered yes
+    assert "export CB_RESPONSIBLE_HUMAN=" in err  # the way to set it yourself is named
+    assert not (machine.project / ".vibe").exists()  # a no leaves the project untouched
+
+
+@pytest.mark.parametrize("url, reason, forbidden", [
+    ("https://console.invalid/join/lab?owner=al%20ex", "the owner is a login username", ["al ex", "al%20ex"]),
+    ("https://console.invalid/join/lab?owner=alex&owner=sam", "?owner=<username> alone", ["alex", "sam"]),
+    ("https://console.invalid/join/lab?owner=al%01ex", "the owner is a login username", ["al\x01ex"]),
+])
+def test_a_refused_url_shows_the_reason_never_the_value(
+        machine: Machine, url: str, reason: str, forbidden: list[str]) -> None:
+    code, term, err = machine.install_pty(b"", settings={"CB_JOIN_URL": url})
+    assert code == 1
+    assert reason in err
+    assert not (machine.project / ".vibe").exists()
+    shown = term + err
+    assert url not in shown
+    for value in forbidden:
+        assert value not in shown
+
+
+def test_a_hand_set_name_is_not_asked(machine: Machine) -> None:
+    code, term, err = machine.install_pty(b"", settings={"CB_JOIN_URL": JOIN_URL, "CB_RESPONSIBLE_HUMAN": "sam"})
+    assert code == 0, err + term
+    assert "Is that you?" not in term
+    assert machine.server_env()["CB_RESPONSIBLE_HUMAN"] == "sam"
+
+
+def test_a_terminal_url_without_owner_stops_as_before(machine: Machine) -> None:
+    code, term, err = machine.install_pty(b"", early=b"y\n",
+                                         settings={"CB_JOIN_URL": "https://console.invalid/join/lab"})
+    assert code == 1
+    assert "pass through the model" in err  # the usual text; no name to confirm, no question
+    assert "Is that you?" not in term
+    assert not (machine.project / ".vibe").exists()
+
+
+def test_an_answer_typed_before_the_question_does_not_count(machine: Machine) -> None:
+    # a y typed during the build is flushed before the question (#1904 review), so only the
+    # answer given after it counts
+    code, term, err = machine.install_pty(b"n\n", early=b"y\n", settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 1
+    assert "Is that you? [y/N]" in term  # the question was asked after the flush
+    assert not (machine.project / ".vibe").exists()  # the early y did not install
+
+
+@pytest.mark.parametrize("answer, installs", [
+    (b"y\n", True), (b"Y\n", True), (b"yes\n", True), (b"YES\n", True),
+    (b" y\n", False), (b"y \n", False), (b"ja\n", False), (b"yn\n", False),
+])
+def test_only_a_typed_yes_installs(machine: Machine, answer: bytes, installs: bool) -> None:
+    code, term, err = machine.install_pty(answer, settings={"CB_JOIN_URL": JOIN_URL})
+    assert (code == 0) == installs, err + term
+    assert "Is that you? [y/N]" in term
+    if installs:
+        assert machine.server_env()["CB_RESPONSIBLE_HUMAN"] == "Alex"
+    else:
+        assert not (machine.project / ".vibe").exists()
+
+
+def test_the_question_escapes_a_control_character_folder_name(machine: Machine) -> None:
+    """%q holds (#1904 review): a folder name with ESC and CR must not reach the terminal
+    raw — with %s put back this test goes red, which is what pins the escaping."""
+    ws = machine.top / "bad\x1b[2K\rname"
+    ws.mkdir()
+    code, term, err = machine.install_pty(b"n\n", workspace=ws, settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 1
+    assert "Is that you? [y/N]" in term  # the question was asked, in the escaped folder
+    assert "\x1b" not in term and "\r" not in term  # no raw escape or carriage return reaches the terminal
+    assert not (ws / ".vibe").exists()
 #: `CORRAL_SANDBOX` set: the sandbox's `$HOME` is not the person's, so a venv built there is
 #: invisible to a Vibe outside the sandbox (README, *Under corral*).
 CORRAL = {"CORRAL_SANDBOX": "1"}

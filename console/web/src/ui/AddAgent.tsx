@@ -177,11 +177,15 @@ export function vibeClone(me: Operator): string {
   return `git clone${v ? ` --branch v${v}` : ""} ${REPO} ${VIBE_CHECKOUT}`
 }
 
-/** Step 2: the settings the installer reads — the home, the join's URL and the person, all quoted. */
+/** Step 2: the settings the installer reads — the home, the join's URL and, where the URL
+ *  names no owner, the person; with an owner in the URL the installer asks for it itself (#1904). */
 export function vibeSettings(entry: JoinEntry, owner: string, home: string): string {
   const lines = envLines(entry, owner)
-  const named = lines.some((l) => l.startsWith("export CB_AGENT_HOMES="))
-  return [...(named ? [] : [`export CB_AGENT_HOMES=${shellQuote(home)}`]), ...lines].join("\n")
+  const kept = /[?&]owner=/.test(entry.url)
+    ? lines.filter((l) => !l.startsWith("export CB_RESPONSIBLE_HUMAN="))
+    : lines
+  const named = kept.some((l) => l.startsWith("export CB_AGENT_HOMES="))
+  return [...(named ? [] : [`export CB_AGENT_HOMES=${shellQuote(home)}`]), ...kept].join("\n")
 }
 
 /** Step 3: the install into the project, run from the checkout (vibe/README.md, "Install, from a release"). */
@@ -202,6 +206,7 @@ function VibeSteps({ me, entry, home }: { me: Operator; entry: JoinEntry; home?:
       </Step>
       <Step n={3} title="Install into the project (once per project)">
         <Copyable label="Copy the install" text={VIBE_INSTALL} />
+        {note("The installer asks 'This join goes to <console> and names <owner> as the owner of the agents in <folder>. Is that you? [y/N]' — answer y; it writes CB_RESPONSIBLE_HUMAN itself from the URL's ?owner=. Without a terminal it stops and names the variable (#1904).")}
       </Step>
       <Step n={4} title="Start vibe in the project, choose Trust folder and send a first message. If a login waits, type /choirbus-join">
         <Copyable label="Copy vibe" text={VIBE_START} />

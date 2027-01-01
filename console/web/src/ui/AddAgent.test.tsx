@@ -170,7 +170,8 @@ describe("the tabs", () => {
     expect(body("vibe", me({ release: null }))).toContain("git clone https://github.com/dembaca/choirbus /ABS/PATH/choirbus-vibe")
     expect(v).toContain("export CB_AGENT_HOMES=&#x27;&lt;home&gt;&#x27;")
     expect(v).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;")
-    expect(v).toContain("export CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;")
+    expect(v).not.toContain("export CB_RESPONSIBLE_HUMAN")   // #1904: the installer asks for it itself
+    expect(v).toContain("Is that you? [y/N]")
     expect(v).toContain(`/adapters/vibe.md"`)
     expect(v).toContain("scripts/vibe-plugin-install.sh --checkout &quot;$PWD&quot; --workspace /ABS/PATH/project")
     expect(v).toContain("cd /ABS/PATH/project &amp;&amp; vibe")
