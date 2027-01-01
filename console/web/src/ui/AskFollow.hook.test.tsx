@@ -83,21 +83,30 @@ describe("the Asks page's read for the follow offers (RT-6.54 step 9)", () => {
   })
 
   it("offers nothing where the homes list has no home of another person, and nothing where a list does not come", async () => {
+    // each case draws once so the read starts, waits until it was called, flushes its outcome and only then
+    // draws again: a first draw after the flush would see the empty start and prove nothing
     const empty = api({ homes: vi.fn(async () => ({ ...ANSWER, member: [] })) })
     const readEmpty = () => render(() => useFollowOffers(empty, me, onFollow))
+    readEmpty()
+    await vi.waitFor(() => { expect(empty.homes).toHaveBeenCalled() })
     await flush()
-    await flush()
-    expect(readEmpty()).toBeNull()
+    expect(readEmpty()).toBeNull() // no home of another person: nothing to offer
+    forget()
+    for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
     const down = api({ homes: vi.fn(async () => { throw new Error("down") }) })
     const readDown = () => render(() => useFollowOffers(down, me, onFollow))
-    await flush()
+    readDown()
+    await vi.waitFor(() => { expect(down.homes).toHaveBeenCalled() })
     await flush()
     expect(readDown()).toBeNull() // an offer is never an error
+    forget()
+    for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
     const noAgents = api({ myAgents: vi.fn(async () => { throw new Error("down") }) })
     const readNoAgents = () => render(() => useFollowOffers(noAgents, me, onFollow))
+    readNoAgents()
+    await vi.waitFor(() => { expect(noAgents.homes).toHaveBeenCalled() })
     await flush()
-    await flush()
-    expect(readNoAgents()).toBeNull()
+    expect(readNoAgents()).toBeNull() // her own agents unread: the read fails, no offer
   })
 
   it("sets nothing where the page went while the read ran", async () => {

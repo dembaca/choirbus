@@ -14,7 +14,7 @@ import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
 import { loadPattern, onPatterns, savePattern, type SavedPattern } from "../trust/patternStore"
 import { forget, leave, pageGlobals, render, listing } from "./hookTestHelper"
 import { CLICK_AGAIN } from "./signRun"
-import { olderHosts, patternNow, patternStated, PatternSwitch, Renew, reviewersNow, tooOld, type PatternBy } from "./PatternSwitch"
+import { olderHosts, patternNow, patternStated, PatternSwitch, Renew, reviewersNow, signPattern, tooOld, type PatternBy } from "./PatternSwitch"
 
 const card = (over: Partial<AgentCard>): AgentCard =>
   ({ name: "a", displayName: "agent-a", home: "alpha", state: "idle", version: "0.134.0", pattern: null, ...over }) as AgentCard
@@ -472,6 +472,116 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(p.shown()).not.toContain("Changed meanwhile")
   })
 
+  it("sends nothing where the number at the click is null but a switch was co-signed (RT-6.70)", async () => {
+    const sent: TrustSend[] = []
+    const by: PatternBy = { api: { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi,
+      anchor: "hu-dion", view: VIEW, reread: async () => ownOf({ iat: fresh - 5, until: fresh + 600 }) }
+    await expect(signPattern(by, "alpha", "coordinator", fresh, true, { reviewers: true, iat: null }))
+      .rejects.toThrow("Not sent: could not read the current setting.")
+    expect(sent).toEqual([])
+  })
+
+  it("sends nothing where the second read cannot tell and a switch was co-signed (RT-6.70)", async () => {
+    const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 })
+    const doubt: OwnPatterns = { found: new Map([["alpha", { state: "doubt", why: "suspended", iat: fresh - 10 }]]), full: [] }
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => doubt)
+    p.pick("Reviewers", "Yes") // the coordinator switch is co-signed from what was read
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(p.shown()).toContain("Not sent: could not read the current setting.") })
+    expect(sent).toEqual([])
+  })
+
+  it("sends nothing where only the reviewers were co-signed and the second read cannot tell (#1892)", async () => {
+    // the mirror of the row above, for the other co-signed switch: the coordinator was picked, the
+    // reviewers come from what was read, and a read in doubt is no read to send on either
+    const shown = ownOf({ pattern: "ad-hoc", iat: fresh - 10, until: fresh + 600 })
+    const doubt: OwnPatterns = { found: new Map([["alpha", { state: "doubt", why: "suspended", iat: fresh - 10 }]]), full: [] }
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => doubt)
+    p.pick("Coordinator", "Yes") // switched from the ad-hoc that stands; the reviewers switch is co-signed
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(p.shown()).toContain("Not sent: could not read the current setting.") })
+    expect(sent).toEqual([])
+  })
+
+  it("compares the co-signed switches with the bus's second read, not with a copy a second tab stored meanwhile (#1892)", async () => {
+    // the crown's case: another tab of this browser shares the store and signs a newer record while
+    // this tab's gesture is out. `stillStands` asks the bus, so that copy decides nothing here and
+    // the page sends; passing it to `readPattern` as `saved` would refuse its own co-signed switch
+    const shown = ownOf({ pattern: "ad-hoc", iat: fresh - 10, until: fresh + 600 })
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => {
+      savePattern("hu-dion", "alpha", { pattern: "coordinator", iat: fresh - 5, until: fresh + 900, reviewers: true })
+      return shown
+    })
+    p.pick("Coordinator", "Yes") // the reviewers switch is co-signed, at the No that stands
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) }, 3000)
+    expect(sent[0]?.home).toBe("alpha") // the page sent its own gesture, not the other tab's record
+  })
+
+  it("sends nothing where the co-signed reviewers flipped in the second read (RT-6.70)", async () => {
+    const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600, reviewers: "designated" })
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 }))
+    p.pick("Coordinator", "No") // the reviewers switch is co-signed from what was read
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(p.shown()).toContain("Changed meanwhile") })
+    expect(sent).toEqual([])
+  })
+
+  it("compares a co-signed pattern with the second read's none as \"coordinator\", and moves on ad-hoc (RT-6.70)", async () => {
+    const endedOwn = (over: Partial<PatternRecord>): OwnPatterns =>
+      ({ found: new Map([["alpha", { state: "ended" as const, record: record(over), at: 0 }]]), full: [] })
+    // the read says none since: a co-signed "coordinator" still matches the default and the save goes,
+    // a co-signed "ad-hoc" against the same none is a change and nothing is sent
+    for (const [standing, sends] of [["coordinator", true], ["ad-hoc", false]] as const) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      const sent: TrustSend[] = []
+      const p = page([], sent, ownOf({ pattern: standing, iat: fresh - 10, until: fresh + 600 }), VIEW,
+        async () => endedOwn({ iat: fresh - 10 }))
+      p.pick("Reviewers", "Yes") // the coordinator switch is co-signed from what was read
+      p.click("Save with passkey")
+      if (sends) {
+        await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+        expect(p.shown()).not.toContain("Changed meanwhile")
+      } else {
+        await vi.waitFor(() => { expect(p.shown()).toContain("Changed meanwhile") })
+        expect(sent).toEqual([])
+      }
+    }
+  })
+
+  it("reads the own copy only where it is newer than the read, in term and within the settle (RT-6.70)", () => {
+    const hosts = [card({ pattern: "ad-hoc", patternCounts: true, reviewers: true })]
+    const at = (saved: SavedPattern | null, own: OwnPatterns | undefined, now = 1600) =>
+      [patternStated(saved, hosts, "alpha", now, own), reviewersNow(saved, hosts, "alpha", now, own)]
+    const read = (over: Partial<PatternRecord> = {}): OwnPatterns => ownOf({ iat: 1500, until: 1500 + TERM_MAX, ...over })
+    // the read is newer than this browser's copy: the read wins, not the copy
+    expect(at({ pattern: "ad-hoc", iat: 1400, until: 1400 + TERM_MAX }, read({ pattern: "coordinator" }))).toEqual(["coordinator", false])
+    // the copy is past its term: it counts nowhere, and the read's none stands as the default
+    const ended: OwnPatterns = { found: new Map([["alpha", { state: "ended" as const, record: record({ iat: 500 }), at: 0 }]]), full: [] }
+    expect(at({ pattern: "ad-hoc", iat: 1500, until: 1590 }, ended, 1600)).toEqual(["coordinator", false])
+    // an in-force read without reviewers says No, whatever the hosts state
+    expect(at(null, read({ pattern: "coordinator" }))).toEqual(["coordinator", false])
+  })
+
+  it("states nothing from another home's agents, and co-signs the default where the read says none (RT-6.70)", async () => {
+    const foreign = [card({ home: "beta", pattern: "ad-hoc", patternCounts: true, reviewers: true })]
+    expect([patternStated(null, foreign, "alpha", 1600), reviewersNow(null, foreign, "alpha", 1600)]).toEqual([null, null])
+    // the read says none (ended): an unpicked switch co-signs the default "coordinator", and the save signs it
+    const ended: OwnPatterns = { found: new Map([["alpha", { state: "ended" as const, record: record({ iat: fresh - 10 }), at: 0 }]]), full: [] }
+    const sent: TrustSend[] = []
+    const p = page([], sent, ended, VIEW)
+    p.pick("Reviewers", "Yes")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+    const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ pattern: "coordinator", reviewers: "designated" })
+  })
+
   it("renews nothing while Reviewers is unknown", () => {
     expect(page([card({ pattern: "ad-hoc", patternCounts: true })]).renew()).toBeUndefined()
   })
@@ -634,6 +744,28 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     cancelled.click("Save with passkey")
     await vi.waitFor(() => { expect(cancelled.shown()).toContain("The gesture was cancelled.") })
     expect(sent).toEqual([])
+  })
+
+  it("takes the gesture's start after the window, not at the click: a slow pop-up still reads click again (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    vi.mocked(sign).mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError"))
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const freshMe = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    // the pop-up costs five seconds of the clock, advanced in its /v1/me reread: begun after the window, the
+    // cancel lands within a second of it and reads click again; begun at the click, it would read as a cancel
+    let fake = Date.now()
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => fake)
+    try {
+      const sent: TrustSend[] = []
+      const p = page([], sent, undefined, VIEW, undefined, undefined, { me: stale }, async () => { fake += 5000; return freshMe })
+      p.pick("Coordinator", "No")
+      p.pick("Reviewers", "No")
+      p.click("Save with passkey")
+      await vi.waitFor(() => { expect(p.shown()).toContain(CLICK_AGAIN) }, 3000)
+      expect(sent).toEqual([])
+    } finally { clock.mockRestore() }
   })
 
   it("reads the key list once after the gesture, a 429 waited out, and judges the second read with it (#1768, RT-6.70 step 8)", async () => {
