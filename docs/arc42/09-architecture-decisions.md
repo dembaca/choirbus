@@ -2016,6 +2016,8 @@ that front end: it is the operators' view of the bus itself.
      Since 0.134.0 (#201) there are no task rows (the card never carried one), and the PR is a link to
      `https://github.com/<owner>/<repo>/pull/<n>`, which the console server builds from the presence's two checked
      fields, the number as text where it states no repository; no URL from an agent is ever followed.
+     The repo stands beside a branch and is cut at its owner first (the owner with an ellipsis, the repository's
+     name whole), so a long branch never takes the name away; the full text stays in the row's title.
    - **Not shown until the bus carries it:** effort, sub-agents' own work, a running turn's length, the time in the
      current state (the presence stream keeps one message per subject, so no history; point 9).
 
@@ -2029,7 +2031,8 @@ that front end: it is the operators' view of the bus itself.
      people between them. The browser's fullscreen takes the whole document, so the detail drawer is drawn there
      too; where it is missing or refused, the graph fills the window
      ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 12). The same data, no new read,
-     nothing stored.
+     nothing stored. The page's notices stay over the graph, but in a narrow window they stand under the head, so
+     the open asks and today's posts beside it stay visible.
    - **The server filters by the scope:** `GET /v1/graph?scope=…` takes the scope by the same function as
      `/v1/groups`, from the login's own record's anchor, and answers only the agents of that scope, their owners and
      their channels, so the graph names no more of another owner's agents than the list does.

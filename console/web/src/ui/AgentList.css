@@ -155,6 +155,11 @@
   white-space: nowrap;
 }
 .agents__task-text { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The repository beside a branch (#201): the owner yields with an ellipsis first, the
+   repository's name stays whole, so a long branch cannot cut the name away. */
+.agents__repo { display: flex; min-width: 0; }
+.agents__repo-owner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agents__repo-name { flex: none; }
 
 .agents__empty {
   margin: 0;

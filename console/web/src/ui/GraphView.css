@@ -30,13 +30,15 @@
   font-family: var(--font);
 }
 
-/* Handles are anchors only: nothing connects by hand. */
+/* Handles are anchors only: nothing connects by hand. Invisible, so their 5 px
+   dot does not straddle the card's border and read as a gap before the line;
+   size and place stay, so the line still starts on the border. */
 .graph__canvas .react-flow__handle {
   width: 5px;
   height: 5px;
   min-width: 0;
   min-height: 0;
-  opacity: .6;
+  opacity: 0;
 }
 
 /* edges: owners blue, homes navy, guests dashed navy */
@@ -204,7 +206,6 @@
 .graph__canvas--full .gnode { box-sizing: border-box; width: 100%; height: 100%; align-content: center; }
 .graph__canvas--full .gnode--person,
 .graph__canvas--full .gnode--channel { justify-content: center; }
-.graph__canvas--full .react-flow__handle { opacity: 0; }
 .gzone {
   width: 100%;
   height: 100%;
