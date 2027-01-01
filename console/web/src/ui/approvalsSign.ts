@@ -88,7 +88,11 @@ async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uin
 /** What a sent record keeps of its delivery: `chat-approvals` and `foreign-requests` alike. */
 export interface Delivery { envelope: string; iat: number; until: number; exp: number; took: string[]; failed: string[]; old: Record<string, number> }
 
-export interface Sent<R> { saved: R | null; problem: string | null; login: string | null }
+/** How the round ended where it ended early (#1910): `no-answer` and `rate` leave the record's fate open, so a
+ * caller tells them apart from a plain refusal by this field, never by the sentence in `problem`. */
+export type RoundEnd = "rate" | "no-answer" | "login_stale"
+
+export interface Sent<R> { saved: R | null; problem: string | null; login: string | null; end?: RoundEnd | null }
 
 /** One home's send, waiting at the console's own limit (429 `rate`) and only there. `left`: the round ends with
  * nothing more sent or kept, because the page was left or another record replaced the kept one meanwhile. */
@@ -110,7 +114,8 @@ async function sendWaiting(send: () => ReturnType<typeof refusalOf>, waiting: Wa
 interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => Delivery | null }
 
 /** Who has the record and who does not, as a round goes. */
-interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null }
+interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null;
+  end: RoundEnd | null }
 
 /** The round ends at these: an old login, a limit not waited out, a console that does not answer. */
 const ENDS: ReadonlySet<string> = new Set(["login_stale", "rate", "no-answer"])
@@ -127,6 +132,7 @@ function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>
   if (no === null || passedOver) { t.failed.delete(home); return false }
   t.failed.add(home)
   t.why = no.why
+  if (ENDS.has(no.state)) t.end = no.state as RoundEnd
   if (no.state === "login_stale") t.login = no.login
   return ENDS.has(no.state)
 }
@@ -142,7 +148,7 @@ async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { hom
   patience?: Patience<R>) {
   const send = sender(api)
   const raw = new TextEncoder().encode(record.envelope)
-  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), old: { ...record.old }, why: null, login: null }
+  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), old: { ...record.old }, why: null, login: null, end: null }
   const kept = (failed = t.failed): R => ({ ...record, took: [...t.took], failed: [...failed], old: t.old })
   const checkpoint = (rest: string[]) => (): (() => boolean) => {
     const sofar = new Set(t.failed)
@@ -159,7 +165,7 @@ async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { hom
       break
     }
   }
-  return { record: kept(), problem: t.why, login: t.login }
+  return { record: kept(), problem: t.why, login: t.login, end: t.end }
 }
 
 function addMissed(failed: Set<string>, rest: string[], took: Set<string>): void {
@@ -176,11 +182,11 @@ export async function sendRecord<R extends Delivery>(i: {
 }): Promise<Sent<R>> {
   const patience = i.patient && { ...i.patient, keep: i.keep }
   const got = await deliver(i.api, i.record, i, patience)
-  if (got === null) return { saved: null, problem: null, login: null }
-  const { record, problem, login } = got
-  if (!worthKeeping(record)) return { saved: null, problem: NOWHERE, login }
+  if (got === null) return { saved: null, problem: null, login: null, end: null }
+  const { record, problem, login, end } = got
+  if (!worthKeeping(record)) return { saved: null, problem: NOWHERE, login, end }
   i.keep(record)
-  return { saved: record, problem, login }
+  return { saved: record, problem, login, end }
 }
 
 const keepApprovals = (anchor: string) => (r: SavedApprovals): void => { saveApprovals(anchor, r) }

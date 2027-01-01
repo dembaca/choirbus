@@ -10,6 +10,7 @@ import { mockApi } from "../api/mock"
 import { TrustRefused, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
+import { NO_ANSWER_TEXT, NoAnswer } from "../trust/limit"
 import { sign } from "../trust/passkey"
 import { loads, unb64u } from "../trust/signedobj"
 import { keyState } from "../trust/unsigned"
@@ -461,17 +462,46 @@ describe("RT-6.64 step 8: a row signs what it shows, as storage holds it at that
     expect([p.now().run, trustSend.mock.calls.length, vi.mocked(sign).mock.calls.length]).toEqual([null, 0, 0])
   })
 
-  it("Try again gets on where the refused row was stopped meanwhile", async () => {
+  it("a 429 ends the run at its row, and Continue asks that row first (#1910)", async () => {
     trustSend.mockResolvedValueOnce().mockRejectedValueOnce(new TrustRefused("rate", 429))
     const p = open(me, { real: true })
     p.now().act.sign()
     await idle(p)
-    expect(footOf(p.now().run!)).toEqual({ kind: "again", count: "2 of 3 signed" })
+    // nothing is asked after it, and the row keeps its text instead of going on
+    expect([states(p), footOf(p.now().run!), Boolean(p.now().run!.rows[1].why)])
+      .toEqual([["ok", "open", "open"], { kind: "paused", count: "2 of 3" }, true])
     docs({ on: false, unsigned: undefined })
     p.now().act.sign()
     await idle(p)
     expect(footOf(p.now().run!)).toEqual({ kind: "done" })
     expect(vi.mocked(sign)).toHaveBeenCalledTimes(3)
+  })
+
+  it("no answer in time ends the run too, and the record that some home took stays signed (#1910)", async () => {
+    // the two follows go; the foreign requests' record reaches its first home and its second never answers
+    let calls = 0
+    trustSend.mockImplementation(async () => { calls += 1; if (calls >= 4) throw new NoAnswer(NO_ANSWER_TEXT) })
+    const p = open(me, { real: true })
+    p.now().act.sign()
+    await idle(p)
+    const run = p.now().run!
+    const row = run.rows.find((r) => r.item.id === "foreign")!
+    // signed, because a home took it; the text says what is open about it, and no row after it was asked
+    expect([row.state, row.why]).toEqual(["ok", NO_ANSWER_TEXT])
+    // it is the last row, so the dialog is done: what the doubt is stands on the row itself, the missing homes in the box
+    expect(footOf(run).kind).toBe("done")
+  })
+
+  it("the foreign requests no home took stay open with their text where the send got no answer (#1910)", async () => {
+    // the two follows go; the foreign requests' record's very first home gets no answer
+    let calls = 0
+    trustSend.mockImplementation(async () => { calls += 1; if (calls >= 3) throw new NoAnswer(NO_ANSWER_TEXT) })
+    const p = open(me, { real: true })
+    p.now().act.sign()
+    await idle(p)
+    const run = p.now().run!
+    const row = run.rows.find((r) => r.item.id === "foreign")!
+    expect([row.state, row.why, footOf(run)]).toEqual(["open", NO_ANSWER_TEXT, { kind: "paused", count: "3 of 3" }])
   })
 
   it("the foreign requests no home took are repeated at one click: the dialog's own record is no change", async () => {

@@ -1,7 +1,7 @@
 // Reading what a passkey signed, and signing it once more with another one before the first is removed (#1768,
 // RT-6.55 step 5): every gesture first, the removal last, since a removed key never comes back.
 import type { ConsoleApi, HomesAnswer, KeysView, PersonKey } from "../api/types"
-import { alone, Busy } from "../trust/alone"
+import { alone } from "../trust/alone"
 import { doubtedWithout } from "../trust/approvalKeys"
 import { loadApprovals, saveApprovals } from "../trust/approvalsStore"
 import { signedAgain } from "../trust/build"
@@ -9,16 +9,16 @@ import { saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign } from "../trust/foreignStore"
 import type { ApprovalsRecord, FollowRecord, MandateRecord, PatternRecord, RequestsRecord } from "../trust/ownSettings"
 import { noteEnd, saveMandate } from "../trust/mandateStore"
-import { NO_ANSWER_TEXT, NoAnswer, within } from "../trust/limit"
+import { NO_ANSWER_TEXT, within } from "../trust/limit"
 import { savePattern } from "../trust/patternStore"
 import { LIFE, unb64u, type Bytes } from "../trust/signedobj"
 import { held, homesFor, NOWHERE, sendRecord, targetsFor, type Delivery, type Targets } from "./approvalsSign"
 import { approvalsCopy, followCopy, requestsCopy } from "./ownRead"
 import { endsMore, endStands, keptNumber, leftWithout, mustTake, planRemoval, reachesOther, type Again, type RemovalPlan, type Sent } from "./removal"
-import { RunStopped, StaleLogin, type SignItem } from "./signRun"
+import { RunStopped, StaleLogin, stops, type SignItem } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
 import { followSignerOf } from "./TrustFollow"
-import { loadKey, nowSec, sender } from "./TrustParts"
+import { failureText, loadKey, nowSec, sender } from "./TrustParts"
 import { mineOf, type Mine } from "./useMyAgents"
 
 /** Beside a row whose setting could not be read again after its gesture. */
@@ -158,8 +158,8 @@ async function sendWhole(by: By, a: Again, s: Signed, now: Judged): Promise<void
     api: by.api, record: s.sent, homes: homesFor(targets, s.sent.old).filter((h) => !took.includes(h)), required: targets.required,
     keep: (d) => { s.sent = d; if (d.took.length > 0) keepWhole(by, a, d) },
   })
-  if (got.login !== null) throw new StaleLogin()
-  if (got.problem === NO_ANSWER_TEXT) throw new RunStopped(got.problem)
+  if (got.login !== null || got.end === "login_stale") throw new StaleLogin()
+  if (got.end === "no-answer" || got.end === "rate") throw new RunStopped(got.problem ?? NO_ANSWER_TEXT)
   if (got.problem !== null) throw new Error(got.problem)
   if (s.sent.took.length === 0) throw new Error(NOWHERE)
 }
@@ -195,8 +195,9 @@ async function mustStillHold(by: By): Promise<Judged> {
   return now
 }
 
-/** What a further gesture would only run into again ends the run: another tab that still sends, no answer. */
-const stopping = (e: unknown): unknown => e instanceof Busy || e instanceof NoAnswer ? new RunStopped(e.message) : e
+/** What a further gesture would only run into again ends the run: another tab that still sends, no answer, the
+ * console's limit (#1910, `signRun.stops` — the same rule the dialog that signs all settings uses). */
+const stopping = (e: unknown): unknown => stops(e) ? new RunStopped(failureText(e)) : e
 
 /** The rows of the run: one gesture each, over the record as it is but for its number and the key. */
 export function itemsOf(by: By): SignItem[] {

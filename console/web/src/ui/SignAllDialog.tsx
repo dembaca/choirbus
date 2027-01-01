@@ -17,6 +17,9 @@ const MARKS: Record<RowState, { label: string; icon: () => JSX.Element }> = {
 function Outcome({ row: { state, why, changed } }: { row: SignRow }) {
   if (state === "cancelled") return <span className="homes-chip homes-chip--wait">Cancelled</span>
   if (state === "refused") return <span className="chip chip--danger" title={why}>Refused</span>
+  // #1910: a run that stopped at this row says why, in its own words — no answer, the limit, another tab — not only
+  // in a tooltip, and beside a record some home took it stands next to "signed".
+  if (why) return <span className="chip chip--danger">{why}</span>
   return changed ? <span className="homes-chip homes-chip--wait">Changed</span> : null
 }
 
