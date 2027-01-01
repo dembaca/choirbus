@@ -135,7 +135,6 @@
   "services/bridge/internal/history/history.go::Piece": [26],
   "services/bridge/internal/history/history.go::parts": [30],
   "services/bridge/internal/history/history.go::threadRead": [20],
-  "services/bridge/internal/inbound/accounts.go::consume": [20],
   "services/bridge/internal/inbound/inbound.go::anonymous__0": [18],
   "services/bridge/internal/inbound/inbound.go::post": [19],
   "services/bridge/internal/inbound/inbound.go::reaction": [18],
@@ -145,9 +144,7 @@
   "services/bridge/internal/mirror/mirror.go::Handle": [35],
   "services/bridge/internal/permission/permission.go::prompt": [16],
   "services/bridge/internal/presence/attest.go::DecodeAttestation": [20],
-  "services/bridge/internal/presence/attest_consumer.go::consume": [20],
   "services/bridge/internal/presence/crownview.go::Of": [16],
-  "services/bridge/internal/presence/members_consumer.go::consume": [20],
   "services/bridge/internal/store/store.go::Reaction": [17]
  }
 }

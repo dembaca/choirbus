@@ -122,16 +122,6 @@ func (r *MembersReader) consume(ctx context.Context, nc *nats.Conn) error {
 	heartbeat, _ := r.beats()
 	silence := time.NewTimer(3 * heartbeat)
 	defer silence.Stop()
-	caught := func() {
-		r.Into.MarkMembersRead()
-		if r.CaughtUp != nil {
-			select {
-			case <-r.CaughtUp:
-			default:
-				close(r.CaughtUp)
-			}
-		}
-	}
 	var last uint64
 	for {
 		select {
@@ -142,32 +132,56 @@ func (r *MembersReader) consume(ctx context.Context, nc *nats.Conn) error {
 			return nil
 		case m := <-ch:
 			silence.Reset(3 * heartbeat)
-			if m.Header.Get("Status") == "100" && strings.Contains(m.Header.Get("Description"), "Idle") {
-				if seen, err := strconv.ParseUint(m.Header.Get("Nats-Last-Consumer"), 10, 64); err == nil && seen != last {
-					r.Log.Warn("memberships: a record was lost on the way; making a new consumer")
-					return nil
-				}
-				caught()
-				continue
-			}
-			if m.Header.Get("Status") != "" || !strings.HasPrefix(m.Reply, prefix) {
-				continue
-			}
-			md, err := m.Metadata()
-			if err != nil {
-				continue
-			}
-			if md.Sequence.Consumer != last+1 {
-				r.Log.Warn("memberships: a record was lost on the way; making a new consumer")
+			if r.delivery(m, prefix, &last) {
 				return nil
-			}
-			last = md.Sequence.Consumer
-			r.one(m, md.Timestamp, md.Sequence.Stream)
-			if md.NumPending == 0 {
-				caught()
 			}
 		}
 	}
+}
+
+// caught says the memberships are read: the snapshot stops counting a read as
+// short, and whoever waits on the channel goes on.
+func (r *MembersReader) caught() {
+	r.Into.MarkMembersRead()
+	if r.CaughtUp != nil {
+		select {
+		case <-r.CaughtUp:
+		default:
+			close(r.CaughtUp)
+		}
+	}
+}
+
+// delivery reads one message of the consumer, and says whether it was the last
+// one this consumer reads: the idle heartbeat says nothing is pending, what is
+// no delivery of this consumer is dropped, and a gap in the consumer's sequence
+// starts over with a new consumer.
+func (r *MembersReader) delivery(m *nats.Msg, prefix string, last *uint64) (stop bool) {
+	if m.Header.Get("Status") == "100" && strings.Contains(m.Header.Get("Description"), "Idle") {
+		if seen, err := strconv.ParseUint(m.Header.Get("Nats-Last-Consumer"), 10, 64); err == nil && seen != *last {
+			r.Log.Warn("memberships: a record was lost on the way; making a new consumer")
+			return true
+		}
+		r.caught()
+		return false
+	}
+	if m.Header.Get("Status") != "" || !strings.HasPrefix(m.Reply, prefix) {
+		return false
+	}
+	md, err := m.Metadata()
+	if err != nil {
+		return false
+	}
+	if md.Sequence.Consumer != *last+1 {
+		r.Log.Warn("memberships: a record was lost on the way; making a new consumer")
+		return true
+	}
+	*last = md.Sequence.Consumer
+	r.one(m, md.Timestamp, md.Sequence.Stream)
+	if md.NumPending == 0 {
+		r.caught()
+	}
+	return false
 }
 
 // one records one membership: its subject names the channel and the agent, its
