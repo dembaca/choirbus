@@ -85,6 +85,7 @@ class Gate:
     answers: dict[str, Any] = field(default_factory=dict, repr=False)  # post -> the owner's answer waiting for the lock
     _reacted: dict[str, Any] = field(default_factory=dict, repr=False)  # server's ask -> its newest answer not read yet
     _unjudged: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # ask -> its reactions that wait (_own_anew)
+    _noticed: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # ask -> its notices that wait (_notices_anew)
     # the held_back events that may still reach the agent, by their `held_stamp`: one nobody holds any more is gone
     _blanked: weakref.WeakValueDictionary[int, Any] = field(default_factory=weakref.WeakValueDictionary, repr=False)
     _text_at: dict[str, int] = field(default_factory=dict, repr=False)  # post -> `edit_at` of its newest text judged here
@@ -877,7 +878,7 @@ class Gate:
         if not asks.is_open(self.me, ask):
             return False
         if notice:
-            return self._notice_for_model(ask)
+            return self._notice_for_model(ask, again)
         if asks.is_reset(self.me, ask):  # RT-6.68: the server's, never the model's
             await contextreset.reaction(self.client, self.me, ask, user, emoji)
             return False
@@ -892,20 +893,27 @@ class Gate:
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
 
-    def _notice_for_model(self, ask: str) -> bool:
+    def _notice_for_model(self, ask: str, again: Callable[[], Awaitable[Any]] | None) -> bool:
         """A notice answers no question of the server (RT-6.56 steps 5a and 5b): a console answer whose signed
         approval ran out or was refused is told for the agent's own ask and is nothing for the server's, the one for
         `/clear` (RT-6.68) and the one for a held post (RT-6.63), by its card or by an entry that names it. Nothing
         of it waits or counts as the owner's newest answer (`_newest`), so it displaces none; where the store cannot
-        tell whose ask it is (Busy) it is the server's in doubt, and the notice is not told."""
+        tell whose ask it is (Busy) it is the server's in doubt and the notice is not told now: `again` takes it anew
+        in RETRY_SEC, still a notice, on a list of its own (`_noticed`), never among the answers that wait."""
         try:
             own = (not asks.is_reset(self.me, ask) and not asks.is_foreign(self.me, ask)
                    and foreignopenask.entry_of_ask(self.me, ask) is None)
         except foreignhold.Busy:
             own = False
+            if again is not None:
+                self._noticed.setdefault(ask, []).append(_retry(again))
+                self.once_in(f"{_AGAIN}{ask} notice", foreignsweep.RETRY_SEC, lambda: self._notices_anew(ask))
         if not own:
             log.info("a notice on the ask %s is not told: no answer, and the ask is not the agent's own for sure", ask)
         return own
+
+    async def _notices_anew(self, ask: str) -> None:
+        await asyncio.gather(*(again() for again in self._noticed.pop(ask, [])))
 
     async def _judged(self, r: foreignanswer.Reaction) -> bool:
         """True: the agent's own ask, no entry names it. Busy where the store cannot tell. An ask an entry names is the
