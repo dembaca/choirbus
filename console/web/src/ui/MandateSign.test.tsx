@@ -11,6 +11,7 @@ import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentsDraft } from "./Homes"
 import { actFailure, CoordinationSettings, SIGNED_OUT } from "./Homes"
 import { SignedOutError } from "../api/http"
+import { TrustRefused } from "../api/types"
 import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { endNoted, loadMandate, noteEnd, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
@@ -172,6 +173,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const click = (word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
     click("Save with passkey"); click("Sign") // the first save starts and hangs in the gesture
     await vi.waitFor(() => { expect(vi.mocked(sign)).toHaveBeenCalledTimes(1) })
+    expect((p.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(true) // the locked look, not only the guard
     click("Save with passkey"); click("Sign") // a second click while the first still runs
     expect(vi.mocked(sign)).toHaveBeenCalledTimes(1) // no second gesture was asked for
     release()
@@ -190,6 +192,32 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const [, obj] = parse(unb64u(env.object))
     expect(obj).toMatchObject({ home: "alpha", coordinator: "", note: "" })
     expect(Number(obj.until) - Number(obj.iat)).toBe(MANDATE_TERM)
+  })
+
+  it("keeps \"Save with passkey\" off while the choice breaks a rule, and says the rule beside the button (#1892)", () => {
+    const p = page()
+    p.pick("web")
+    const until = p.tree().find((e) => e.type === "input" && e.props["aria-label"] === "Mandate of alpha until (optional)")
+    ;((until as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value: "2020-01-01" } }) // a day in the past
+    expect(p.text()).toContain("The end date must lie after today.") // the rule's own word, where the button stands
+    expect((p.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(true) // off while the choice breaks a rule
+  })
+
+  it("names the right thing in the last line: a set says \"take this mandate\", an end says \"end the mandate\" (#1892)", async () => {
+    const set = page()
+    set.pick("web")
+    ;(set.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(set.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(set.acts).toHaveLength(1) })
+    expect(set.text()).toContain("take this mandate")
+    expect(set.text()).not.toContain("end the mandate")
+    const end = page({ mandate: STANDING })
+    end.pick("")
+    ;(end.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(end.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(end.acts).toHaveLength(1) })
+    expect(end.text()).toContain("end the mandate")
+    expect(end.text()).not.toContain("take this mandate")
   })
 
   it("sends nothing on where the signed record fails, and a later click tries both again", async () => {
@@ -253,6 +281,48 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     })
   })
 
+  it("shows the refusal's own login link where the send is refused: a failed end, and both steps failed (#1812)", async () => {
+    const refused = new TrustRefused("refused", 403, "/login?fresh=1")
+    const build = (second: string | null) => {
+      const acts: HomeAct[] = []
+      const api = { ...listing("b2xk"), trustSend: async () => { throw refused } } as unknown as ConsoleApi
+      const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
+      let draft: AgentsDraft = {}
+      const tree = () => all(render(() => CoordinationSettings({
+        home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } },
+        onAct: async (b: HomeAct) => { acts.push(b); return second },
+        by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+      })))
+      const link = () => tree().find((e) => e.type === "a" && e.props.href === "/login?fresh=1")
+      const words = () => tree().map((e) => textOf(e.props.children)).join("|")
+      const pick = (value: string) => {
+        const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+        ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value } })
+      }
+      const click = (word: string): void => { (tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))?.props as { onClick: () => void }).onClick() }
+      return { acts, link, words, pick, click }
+    }
+    // a failed end: the record could not be signed, the entry is ended anyway, and the link shows
+    const end = build(null)
+    end.pick("")
+    end.click("Save with passkey")
+    end.click("Sign")
+    await vi.waitFor(() => { expect(end.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }]) })
+    expect(end.link()).toBeDefined()
+    expect(textOf(end.link()?.props.children)).toBe("Sign in again")
+    expect(end.words()).toContain("The record could not be signed")
+    expect(end.words()).toContain("was ended anyway")
+    // both steps failed: the link shows there too
+    const both = build("the login service refused")
+    both.pick("")
+    both.click("Save with passkey")
+    both.click("Sign")
+    await vi.waitFor(() => { expect(both.acts).toHaveLength(1) })
+    expect(both.link()).toBeDefined()
+    expect(textOf(both.link()?.props.children)).toBe("Sign in again")
+    expect(both.words()).toContain("Nothing was ended")
+  })
+
   it("shows no working button while the key list is not read, and the old ones only where no key ever was", () => {
     const api = {} as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
@@ -296,6 +366,55 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(vi.mocked(sign)).not.toHaveBeenCalled() // no gesture was asked for
     expect(sent).toEqual([]) // nothing sent
     expect(tree().some((e) => (e.props as { href?: string }).href === "/login?fresh=1")).toBe(true)
+  })
+
+  it("opens the window inside the click, then checks the page, then asks the passkey, then sends (#1812)", async () => {
+    const events: string[] = []
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const freshMe = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => { events.push("window"); return pop }, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    const push = sent.push.bind(sent)
+    sent.push = (...a: TrustSend[]) => { events.push("send"); return push(...a) }
+    const api = { ...listing("b2xk"), me: async () => { events.push("me"); return freshMe }, trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    vi.mocked(sign).mockImplementation(async () => { events.push("passkey"); return { authenticator_data: "AA", client_data_json: "AA", signature: "AA" } })
+    const home: HomeRecord = { name: "alpha", owner: "dion", public: true }
+    let draft: AgentsDraft = {}
+    const tree = () => all(render(() => CoordinationSettings({
+      home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: () => {},
+      by: { api, anchor: "hu-dion", view: VIEW, fresh: { me: stale } }, homes: { own: ["web"], member: [] },
+    })))
+    const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
+    const pick = (value: string) => {
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value } })
+    }
+    const click = (word: string): void => { (button(word)?.props as { onClick: () => void }).onClick() }
+    pick("web")
+    click("Save with passkey")
+    click("Sign")
+    expect(events).toEqual(["window"]) // the pop-up opens inside the click: nothing is awaited before it
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    pop.closed = true // the pop-up closes; /v1/me says the login is fresh now
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) }, 3000)
+    expect(events).toEqual(["window", "me", "passkey", "send"])
+    // the page left while the window stood open: the check stops the save before the passkey
+    events.length = 0
+    vi.mocked(sign).mockClear()
+    pop.closed = false
+    leave()
+    pick("ops") // a change the saved mandate does not stand for
+    click("Save with passkey")
+    click("Sign")
+    expect(events).toEqual(["window"])
+    pop.closed = true
+    await vi.waitFor(() => { expect(events).toContain("me") }, 3000)
+    expect(events).toEqual(["window", "me"])
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(1) // still only the first save's
   })
 
   it("locks its fields while the fresh login's pop-up is open: what is signed is what stands there (#1812)", async () => {

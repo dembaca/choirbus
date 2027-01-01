@@ -13,7 +13,7 @@ import { gated } from "./useMyAgents"
 import { loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
-import { freshFirst, popsUp, type Fresh } from "./freshLogin"
+import { loginWindow, type Fresh } from "./freshLogin"
 import { gestureText } from "./signRun"
 import { listedIn, listNow } from "./stillListed"
 import { useLeft } from "./useLeft"
@@ -415,10 +415,9 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
     const what = again ? signAgain(again) : { pattern: signs, reviewers: signsReviewers, unpicked }
     if (busy || what.pattern === null || what.reviewers === null) return
     setNote(null)
-    const byClick = !popsUp(by.fresh)
-    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote }) || left()) return
-    setBusy(true)
-    const began = Date.now()
+    const win = await loginWindow(by.api, by.fresh, left, { setBusy, setNote })
+    if (win === null) return
+    const { byClick, began } = win
     try {
       await signPattern(by, home, what.pattern, nowSec(), what.reviewers, what.unpicked)
       setPicked(null)

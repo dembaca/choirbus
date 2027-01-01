@@ -17,7 +17,7 @@ import { keyState, type KeyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents, agentIn, gated, maySave, NO_RIGHT_TIP, type Mine } from "./useMyAgents"
-import { freshFirst, popsUp } from "./freshLogin"
+import { loginWindow } from "./freshLogin"
 import { gestureText } from "./signRun"
 import { useLeft } from "./useLeft"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
@@ -286,7 +286,7 @@ function MandateSaveButton({ h, mandate, problem, busy, off, onClick }: {
  * where both steps fail the entry was not ended either (#1383); a second that fails leaves the signature
  * counting, with the page's notice saying so — another click tries both again. A cancelled gesture changes
  * nothing (#1383): neither step goes on. A login too old to send gets its fresh one in the pop-up before the
- * passkey is asked for (#1812, `freshFirst`); where none comes, the line says why, and a page left meanwhile
+ * passkey is asked for (#1812, `loginWindow`); where none comes, the line says why, and a page left meanwhile
  * sends nothing. `noRight` keeps a mandate from being set; its end is not disabled — without an agent of hers
  * in the home the bus refuses the signed record, the line names that, and the entry is ended over the login
  * service all the same. An end whose record did not arrive is noted in this browser (`noteEnd`), whatever
@@ -317,11 +317,9 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields 
   const save = async (): Promise<void> => {
     if (busy || mandate === undefined) return
     setAsk(false)
-    // before the passkey: the login would refuse the send anyway
-    const byClick = !popsUp(by.fresh)
-    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote: setLine }) || left()) return
-    setBusy(true) // one gesture at a time: a second click starts no second passkey request
-    const began = Date.now()
+    const win = await loginWindow(by.api, by.fresh, left, { setBusy, setNote: setLine })
+    if (win === null) return
+    const { byClick, began } = win
     setLine({ text: "Waiting for your passkey…", login: null })
     let signed: string | null = null
     let refused: unknown = null
@@ -1255,7 +1253,7 @@ function PageHead({ on, operator, tab, onTab, onAddAgent }: {
 
 /** The page's error, where one stands. */
 function ErrorNote({ error }: { error: string | null }) {
-  if (error === null) return null
+  if (!error) return null
   return <div className="notice" role="alert"><span>{error}</span></div>
 }
 

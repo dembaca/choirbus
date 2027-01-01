@@ -8,7 +8,7 @@ vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(aw
 import { mockApi } from "../api/mock"
 import { mockOwn } from "../api/mockOwn"
 import { httpApi } from "../api/http"
-import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
+import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, HomeRecord, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
 import { TrustRefused } from "../api/types"
 import { CLICK_AGAIN } from "./signRun"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
@@ -25,7 +25,7 @@ import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan }
 import { forget, leave, pageGlobals, render, scoped } from "./hookTestHelper"
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { NO_RIGHT_TIP } from "./useMyAgents"
-import { HomeRow, Homes } from "./Homes"
+import { HomeRow, Homes, Inbox } from "./Homes"
 import { PatternSwitch, signPattern, type PatternBy } from "./PatternSwitch"
 import { useHomeSettings } from "./homeSettings"
 import { LATER_TEXT, readOwn } from "./ownRead"
@@ -747,6 +747,46 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
     expect(loadFollows("ann").recipes?.left).toBe("erin")
   })
 
+  it("draws the notice for an error text and none for an empty one (#1892)", async () => {
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    const inner = () => render(() => {
+      const shell = Homes({ api, me }) as unknown as El & { type: (p: unknown) => unknown }
+      return elementsNamed(shell.type(shell.props), ["ErrorNote"])
+    })
+    const notice = () => inner().find((e) => e.props.className === "notice")
+    api = { ...api, homes: vi.fn(async () => { throw new Error("boom") }) }
+    await vi.waitFor(() => { expect(notice()).toBeDefined() })
+    expect(inner().some((e) => e.props.children === "boom")).toBe(true)
+    forget() // a thrown Error with no message lands as "" — no notice may stand, not an empty box
+    const empty = vi.fn(async () => { throw new Error("") })
+    api = { ...api, homes: empty }
+    inner() // mounts anew: the load runs and its catch sets the empty error
+    await vi.waitFor(() => { expect(empty).toHaveBeenCalled() })
+    await new Promise((ok) => setTimeout(ok, 0)) // the rejection's catch has run
+    await new Promise((ok) => setTimeout(ok, 0))
+    expect(notice()).toBeUndefined()
+  })
+
+  it("draws the inbox only where the answer offers something (#1892)", async () => {
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    const inner = () => render(() => {
+      const shell = Homes({ api, me }) as unknown as El & { type: (p: unknown) => unknown }
+      return elementsNamed(shell.type(shell.props), ["OfferedInbox"])
+    })
+    const inbox = () => inner().find((e) => e.type === Inbox)
+    const offered = vi.fn(async () => ({ ...data, offered: [{ name: "projekt-x", owner: "sub-alice", public: true } as HomeRecord] }))
+    api = { ...api, homes: offered }
+    await vi.waitFor(() => { expect(inbox()).toBeDefined() })
+    forget()
+    const none = vi.fn(async () => ({ ...data, offered: [] }))
+    api = { ...api, homes: none }
+    inner() // mounts anew: the load runs with the empty offered list
+    await vi.waitFor(() => { expect(none).toHaveBeenCalled() })
+    await new Promise((ok) => setTimeout(ok, 0))
+    await new Promise((ok) => setTimeout(ok, 0))
+    expect(inbox()).toBeUndefined() // offered: [] draws no inbox node
+  })
+
   describe("a passkey removed while a form stands open, another one is left (#1768)", () => {
     const home = data.member?.[0] as NonNullable<HomesAnswer["member"]>[number]
     const on = { ...FOLLOW_DEFAULT, on: true }
@@ -903,6 +943,39 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       expect(form().note).toBeNull()
       expect(onMe).toHaveBeenCalled()
       expect(trustSend).toHaveBeenCalledTimes(1)
+    })
+
+    it("opens the window inside the click, then checks the form, then asks the passkey, then sends (#1812)", async () => {
+      const form = await ready()
+      const events: string[] = []
+      const pop = { closed: false }
+      vi.stubGlobal("window", { open: () => { events.push("window"); return pop }, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+      api = { ...api, me: async () => { events.push("me"); return { ...stale, loginFreshUntil: Date.now() + 600_000 } } }
+      const real = soft.credentials.get
+      const get = signs()
+      get.mockImplementation(async (o) => { events.push("passkey"); return real(o) })
+      trustSend.mockImplementation(async () => { events.push("send") })
+      const pending = form().save(on)
+      expect(events).toEqual(["window"]) // the pop-up opens inside the click: nothing is awaited before it
+      expect(get).not.toHaveBeenCalled()
+      pop.closed = true // the pop-up closes; /v1/me says the login is fresh now
+      await pending
+      expect(events).toEqual(["window", "me", "passkey", "send"])
+      // the page left while the window stood open: the check after the window stops the save before the passkey
+      events.length = 0
+      get.mockClear()
+      trustSend.mockClear()
+      pop.closed = false
+      login = stale // old again: the window comes first
+      const pending2 = form().save(on)
+      expect(events).toEqual(["window"])
+      leave() // the page goes while the pop-up stands open
+      pop.closed = true
+      expect(await pending2).toBe(false)
+      expect(events).toEqual(["window", "me"])
+      expect(get).not.toHaveBeenCalled()
+      expect(trustSend).not.toHaveBeenCalled()
+      expect(form().state).toBe(CHANGED_TEXT)
     })
 
     it("sends nothing, and asks for no passkey, where the follow changed while the pop-up was open", async () => {
@@ -1594,6 +1667,19 @@ function elementsDeep(node: unknown, out: El[] = []): El[] {
     if (typeof el.type === "function") elementsDeep((el.type as (p: unknown) => unknown)(el.props), out)
     else elementsDeep(el.props.children, out)
   }
+  return out
+}
+
+/** Every element of a tree, calling only the named hook-free wrappers on the way (ErrorNote, OfferedInbox):
+ * the page's other components keep their element, not their drawing, so no hook slots move under the walk. */
+function elementsNamed(node: unknown, names: string[], out: El[] = []): El[] {
+  if (Array.isArray(node)) { node.forEach((n) => elementsNamed(n, names, out)); return out }
+  if (typeof node !== "object" || node === null || !("props" in node)) return out
+  const el = node as El
+  out.push(el)
+  const type = el.type as { name?: string } | string
+  if (typeof type === "function" && names.includes(type.name ?? "")) elementsNamed((type as (p: unknown) => unknown)(el.props), names, out)
+  else elementsNamed((el.props as { children?: unknown }).children, names, out)
   return out
 }
 
