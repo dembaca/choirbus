@@ -1314,12 +1314,15 @@ async def _replayed_foreign(client: ChatPort, events: Sequence[Any],
 
 
 async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
-                 crown: set[str] | None = None, *, home: bool = True) -> list[dict[str, Any]]:
+                 crown: set[str] | None = None, *, home: bool = True,
+                 bots: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     """The task rows; with trusted humans configured, a TASK root by anyone
     but them and the peer agents is no task (RT-6.16, ADR-001). In doubt
     (the check fails): no root counts (ADR-016). `crown`: who may close any task, when not the home's
     roster (another channel's crown holder, RT-6.14 step 9). In the home a
-    root the home's mandate covers is marked `mandated` (RT-6.26 step 5)."""
+    root the home's mandate covers is marked `mandated` (RT-6.26 step 5). `bots`: the bridge's bot
+    records, when the caller has them at hand for the rows it keeps (`_live_tasks`); None reads them,
+    as every other caller leaves it."""
     untrusted: set[str] = set()
     roots = [p for p in posts if not p.root_id]
     try:
@@ -1342,7 +1345,8 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
+                       mandated=marks, followed=follows,
+                       bots=await lease.bot_agents(client, posts) if bots is None else bots)
 
 
 async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str],
@@ -1358,9 +1362,10 @@ async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str
     # as an approval would be - never by a post's time (#438).
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                if await gate.active(client) else {})
-    live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
-    rows = await _tasks(client, posts, names)
-    return {"tasks": rows, "asks": live + await _queued_rows(client), **gone,
+    roster = await lease.roster(client)
+    live, gone = await _live_asks(client, posts, names, trusted, set(foreign), roster)
+    rows, gone_tasks = await _live_tasks(client, posts, names, roster)
+    return {"tasks": rows, "asks": live + await _queued_rows(client), **gone, **gone_tasks,
             **_reach_note(reach)}  # #1861: how far this read reached, #1862: its window
 
 
@@ -1440,6 +1445,23 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
                             await lease.channel_over_nats(client, channel_id))
     gone = len(found) - len(live)
     return live, {"gone_asks": gone} if gone else {}
+
+
+async def _live_tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
+                      roster: Sequence[Any], *,
+                      home: bool = True) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """The task rows that still stand, and `{"gone_tasks": [ids]}` for those left out ({} for none,
+    RT-6.14 step 3): a task in `active` or `review` whose agent is off the roster once nobody has
+    written in its thread for three days (tasks.standing). An empty roster is unknown, not "nobody
+    live": every row stays listed, as with `gone_asks`. The ids are the rows' own, oldest first, so
+    a reader sent to this list opens each with `get_thread`: a task gone this way is never hidden
+    without a way to it. Its crown is the roster's (tasks.coordinators), as `_tasks` reads it."""
+    bots = await lease.bot_agents(client, posts)
+    rows = await _tasks(client, posts, names, tasks.coordinators(roster), home=home, bots=bots)
+    if not roster:
+        return rows, {}
+    live, gone = tasks.standing(rows, posts, bots, tasks.reachable(roster), int(time.time() * 1000))
+    return live, {"gone_tasks": gone} if gone else {}
 
 
 def _guest_id(ch: Mapping[str, str]) -> str:
@@ -1555,9 +1577,9 @@ async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, kn
     # as an approval would be - never by a post's time (#438).
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                if await gate.active(client) else {})
-    row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents), home=ch["role"] == "home")
+    row["tasks"], gone_tasks = await _live_tasks(client, posts, names, agents, home=ch["role"] == "home")
     row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents, _guest_id(ch))
-    return row | gone | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
+    return row | gone | gone_tasks | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
 
 
 async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
