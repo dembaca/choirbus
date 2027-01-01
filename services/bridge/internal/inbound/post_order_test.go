@@ -83,8 +83,3 @@ func TestTheReasonAPostIsRefusedIsTheFirstTheOrderNames(t *testing.T) {
 		})
 	}
 }
-
-// writerFunc is a slog writer over a function.
-type writerFunc func([]byte) (int, error)
-
-func (w writerFunc) Write(p []byte) (int, error) { return w(p) }
