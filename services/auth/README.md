@@ -111,7 +111,11 @@ HTTPS gateway every WebSocket login has the gateway's address: name the gateway
 in `CB_AUTH_CALLOUT_GATEWAYS`, which gives it 20 times the rate and burst and a
 bucket that is never evicted, and let the gateway limit per source itself, since
 only it sees the clients' addresses (RISK-26). The limit holds per process, like
-the theft guard: a restart forgets it. Rate, burst and gateways:
+the theft guard: a restart forgets it, and the service runs as one instance
+(what else it keeps only in its process, the rate of the console's reads of a
+home's posts and the pauses it lifts among them: [replicas and availability of
+the central services](../../docs/arc42/07-deployment-view.md#replicas-and-availability-of-the-central-services)).
+Rate, burst and gateways:
 `CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`, `CB_AUTH_CALLOUT_GATEWAYS`
 below.
 
