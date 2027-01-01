@@ -22,9 +22,14 @@ const renewDebounce = 5 * time.Second
 // reconnects.
 //
 // The first list once the records are read is taken as the one the first
-// credential holds: that credential was issued from the directory a moment
-// earlier. A home bound in between gets its rights at the next change, at the
-// latest when the credential runs out (an hour).
+// credential holds and is renewed once (#1882): that credential was issued
+// from the directory a moment earlier, so a home bound in between is in the
+// list and not in the credential, and the renewal gives it its rights. The
+// renewal is bounded: the list the reconnect's handler takes is the
+// credential's, and the bridge compares the carried homes with that list,
+// never with what the credential grants (its claims live in the server's copy,
+// which the bridge cannot read), so a home the login service grants no rights
+// for is asked for once and not again.
 type renewer struct {
 	reconnect func() error
 	list      func() []string
@@ -89,7 +94,9 @@ func (r *renewer) holds(home string) bool {
 	return !r.known || slices.Contains(r.at, home)
 }
 
-// check reconnects when the carried homes are not the credential's.
+// check reconnects when the carried homes are not the credential's: once for
+// the first list, since the first credential was issued from the directory
+// before those records were read (#1882), and after that at every change.
 func (r *renewer) check() {
 	if !r.caughtUp() {
 		return
@@ -99,6 +106,12 @@ func (r *renewer) check() {
 	if !r.known {
 		r.at, r.known = now, true
 		r.mu.Unlock()
+		// A home bound between the credential and this list is in it and not in
+		// the credential: one renewal gives every carried home its rights.
+		if len(now) > 0 {
+			r.renew("bridge: the first list of homes; connecting again so a home bound since the credential was issued gets its rights",
+				"homes", now)
+		}
 		return
 	}
 	same := slices.Equal(now, r.at)
@@ -107,7 +120,15 @@ func (r *renewer) check() {
 	if same {
 		return
 	}
-	r.log.Info("bridge: the carried homes changed; connecting again for their rights", "homes", now, "before", before)
+	r.renew("bridge: the carried homes changed; connecting again for their rights", "homes", now, "before", before)
+}
+
+// renew connects again, saying why, so the login service issues the credential
+// from the directory as it is now. A failed reconnect is only logged: the list
+// it was for is taken already, so neither caller asks for it again before the
+// carried homes change again.
+func (r *renewer) renew(why string, args ...any) {
+	r.log.Info(why, args...)
 	if err := r.reconnect(); err != nil {
 		r.log.Warn("bridge: the reconnect for the homes' rights failed", "error", err)
 	}
