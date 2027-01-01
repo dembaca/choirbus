@@ -301,20 +301,22 @@ _KIND_TYPES = (("ssl", "tls"), ("certificate", "tls"), ("gaierror", "dns"), ("ur
                ("httperror", "fetch"), ("timeout", "fetch"), ("connect", "fetch"), ("reset", "fetch"))
 
 
+def _first_kind(pairs: tuple[tuple[str, str], ...], text: str) -> str:
+    """The kind of the first pair whose word stands in `text`, else "": the pair order is the rule, so a word that sits
+    inside another comes first in its list."""
+    return next((kind for word, kind in pairs if word in text), "")
+
+
 def _reason_kind(reason: object) -> str:
     """One reason as its kind, by the words or the exception type it names and never by the reason itself."""
     if not isinstance(reason, str) or not reason.strip():
         return "none"
     text = reason.lower()
-    for word, kind in _KIND_WORDS:
-        if word in text:
-            return kind
+    found = _first_kind(_KIND_WORDS, text)
+    if found:
+        return found
     named = re.findall(r"\(([a-z_]*error[a-z_]*)\)", text)  # an exception class, wherever the start names it
-    if named:
-        for part, kind in _KIND_TYPES:
-            if part in named[-1]:
-                return kind
-    return "other"
+    return (_first_kind(_KIND_TYPES, named[-1]) if named else "") or "other"
 
 
 def _settings_words(settings: object) -> str:
