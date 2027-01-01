@@ -3856,7 +3856,8 @@ class NatsBus:
                 await asyncio.sleep(BACKLOG_TICK_SEC)
             else:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(kick.wait(), BACKLOG_TICK_SEC)
+                    async with asyncio.timeout(BACKLOG_TICK_SEC):  # as the heartbeat's wait
+                        await kick.wait()
                 kick.clear()
             try:
                 await self._backlog_tick()
@@ -5089,8 +5090,10 @@ class NatsBus:
         slept = 0.0
         while True:
             try:  # the gap after an early presence is part of the heartbeat's wait, never on top of it
-                await asyncio.wait_for(self._presence_soon.wait(), max(0.0, self._heartbeat_sec - slept))
-            except asyncio.TimeoutError:
+                # asyncio.timeout, not wait_for: a cancel stays a cancel on 3.11 too
+                async with asyncio.timeout(max(0.0, self._heartbeat_sec - slept)):
+                    await self._presence_soon.wait()
+            except TimeoutError:
                 pass
             slept = 0.0
             soon = self._presence_soon.is_set()
@@ -5472,8 +5475,9 @@ class NatsBus:
     async def _announce_members(self) -> None:
         while not self._stopping:
             try:
-                await asyncio.wait_for(self._member_now.wait(), self._member_renew_sec)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout(self._member_renew_sec):  # as the heartbeat's wait
+                    await self._member_now.wait()
+            except TimeoutError:
                 pass
             self._member_now.clear()
             if self._stopping or not self.connected:
@@ -5689,8 +5693,9 @@ class NatsBus:
         states the home, #367); checked every heartbeat, at once after asks_changed."""
         while not self._stopping:
             try:
-                await asyncio.wait_for(self._ask_now.wait(), self._heartbeat_sec)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout(self._heartbeat_sec):  # as the heartbeat's wait
+                    await self._ask_now.wait()
+            except TimeoutError:
                 pass
             self._ask_now.clear()
             self._gaps_silent()

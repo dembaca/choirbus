@@ -493,7 +493,9 @@ PROVEN = {
         # lease.py; no reader of a bridge record changed: the tags pass again
         # the 0.135.0 splits above together with those of _event_items and departed: recomputed with
         # the release tags fetched: the tags pass
-        "78a4001c37ef9e02a0a13ea1fffea8743623ec3f7ca8c8dd050fc67c5596a80d",
+        # the bus loops' waits with asyncio.timeout, which this walk reaches; no reader of a bridge
+        # record changed: the tags pass again
+        "dbc9c38a9f0e669040976772808fa2984f99b41db5e5505a0f12f888271674a1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -4,6 +4,7 @@ and a connect that is cancelled or fails half way leaves nothing that reads as
 connected."""
 
 import asyncio
+import contextlib
 
 import pytest
 
@@ -83,6 +84,25 @@ async def test_a_quiet_caller_gets_false_when_the_inbox_is_closed_under_its_conn
     await asyncio.sleep(0.05)
     await inbox.close()
     assert await quiet is False
+
+
+async def test_a_close_waits_for_a_cancelled_connect_no_longer_than_its_limit(inbox, monkeypatch, caplog):
+    release = asyncio.Event()
+
+    async def keeps_on():
+        while not release.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await release.wait()
+
+    monkeypatch.setattr(inbox, "_open", keeps_on)
+    monkeypatch.setattr("choirbus.websocket_inbox.CLOSE_CONNECT_SEC", 0.05)
+    call = asyncio.ensure_future(inbox.ensure_connected(quiet=True))
+    await asyncio.sleep(0.05)
+    async with asyncio.timeout(2):
+        await inbox.close()
+    assert "did not end in" in caplog.text
+    release.set()
+    await call
 
 
 async def test_closing_the_inbox_ends_a_connect_under_way(inbox, monkeypatch):
