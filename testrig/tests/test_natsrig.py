@@ -446,7 +446,7 @@ def test_user_entry_grants_what_perms_go_grants():
     sub = re.search(r"subscribe: \{allow: \[(.*?)\]\}", entry).group(1)
     assert set(re.findall(r'"([^"]+)"', pub)) == _grants(body, "Pub")
     assert set(re.findall(r'"([^"]+)"', sub)) == _grants(body, "Sub") == {"deliver.agent-x.>"}
-    assert len(_grants(body, "Pub")) == 12
+    assert len(_grants(body, "Pub")) == 13
 
 
 def test_consumer_specs_follow_since():
