@@ -139,8 +139,10 @@ call — Vibe cuts a tool call at 60 s — and never treat silence as an answer.
 
 ## corral
 
-corral has no Vibe agent yet (the owner is talking to corral's maintainer), so run Vibe in
-a container. What it must keep out: the host's home (with its keys, its Vibe login and its
+corral has no Vibe agent of its own yet, but a session under `corral run vibe` works: keep
+the checkout and the venv inside the project and run the installer outside the sandbox
+([`vibe/README.md`](../vibe/README.md), *Under corral*). Where corral is not in play, run
+Vibe in a container. What it must keep out: the host's home (with its keys, its Vibe login and its
 gopass store), any registration secret, and the Docker socket. The mounts, read as grants:
 
 - the release checkout, read-only (the server's code);
