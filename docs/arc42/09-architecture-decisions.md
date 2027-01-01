@@ -2836,6 +2836,8 @@ row on the Manage page shows a "No coordinator" chip and, beside the 👑, the o
 **Addition (2026-12-30): the login service's wait reaches the Manage page (#1883).** The admin API's two 429s name
 their wait in `Retry-After`, in whole seconds rounded up and at least one, and the limiter that refuses takes no
 token, so a refusal never pushes its own next wait back (the address limiter still spent one on the way in).
+Those two are the limit per address and the limit per person; the third 429, of the console's post read
+(`internal/admin/read.go`), names no wait, and its limiter takes no token at a refusal either.
 The console passes that one header of the login service's answer on
 and no other, so that the page can wait as named instead of guessing (RT-6.50 step 10). Two reads of one session and one
 route that are under way at the same time share one request of the login service (`app._UnderWay`); a caller that goes
