@@ -93,6 +93,10 @@ tasks by it. It counts for your own agents only, so each owner of agents signs t
 
 **With `nats.reloader.enabled: false` this upgrade also restarts NATS,** because comments in its configuration changed. The bus is down until the pod is back, and the sessions reconnect by themselves.
 
+## Upgrading to 0.134.0: the coordinator reads less far back
+
+**Nothing to order for it.** `coordinator("tasks")` and `coordinator("roster")` read a member's last 6 hours and the crown holder's last day, `days` (1 to 14) asks for more, and the answer names the window it read ([RT-6.14](../arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes), ADR-047, #1862). A task whose thread has been quiet for 6 hours (a day for the crown holder) no longer shows in the list.
+
 ## Upgrading to 0.133.0: the console and the bridge first
 
 **Order: the console and the bridge, then the login service, then the hosts**, as for 0.132.0. The console goes
