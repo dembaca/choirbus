@@ -10,7 +10,7 @@ import time
 import pytest
 from fakes import BOT, WORK, FakeChat, FakeEvents
 
-from choirbus import a2a, channel, compose, gate, lease, ownpost, server
+from choirbus import a2a, channel, compose, gate, lease, ownpost, server, threadread
 from choirbus.mmjson import post_of
 from choirbus.model import ChannelUser, StatusMark, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -239,6 +239,7 @@ def _peer(home: Home) -> None:
 
 def _forget_threads() -> None:
     """Each case gives the same root id another thread: nothing read or remembered of the last one counts."""
+    threadread.stop()  # no post event tells of the next history
     server._my_threads.clear()
     server._my_roots.clear()
     ownpost.mine_path(BOT).unlink(missing_ok=True)
@@ -333,7 +334,7 @@ async def test_a_humans_thread_naming_a_peer_is_its_once_it_answered(home, monke
     assert await _judge_reply(home, HUMAN, ask, answered=AGENT, webhook=True) == (True, True)
     # B answers after the first read: within ROOT_TTL_SEC the record stands (the
     # 👑 wakes: two answers), then the thread is read again and the reply is B's.
-    gate._roots.clear()
+    _forget_threads()
     home.posts = [post_of({"id": ROOT, "user_id": HUMAN, "channel_id": WORK, "message": ask})]
     reads = []
     thread = home.thread

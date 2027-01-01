@@ -367,8 +367,9 @@ def _held(item: Mapping[str, Any]) -> bool:
 
 def without_thread(item: Mapping[str, Any]) -> str | None:
     """wake_reason where the item alone decides, before its thread is read; None: the thread counts."""
-    if item.get("gated"):
-        return ""  # data for the digest (RT-6.16)
+    own = _own_rules({**item, "guest": False}, False, False)  # one held back is data for the digest (RT-6.16)
+    if own is not None:
+        return own
     status = str(item.get(statuspost.MARK) or "")
     if status == statuspost.TAKES:
         return ADDRESSED

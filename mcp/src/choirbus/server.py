@@ -1155,11 +1155,16 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
     return await _judged(await _wake_items(events))
 
 
+def _reads_in_time() -> contextlib.AbstractContextManager[None]:
+    """RT-6.63 step 7: the thread reads of the hand-over wait in the same time as the inbox's."""
+    return threadread.bounded(getattr(_inbox, "_thread_time", None) or threadread.Allowance())
+
+
 async def _judged(items: list[_PushItem]) -> tuple[list[str], list[dict[str, Any]]]:
     """`_wake_waiting`'s two lists."""
     now: list[str] = []
     later: list[dict[str, Any]] = []
-    with gate.thread_reads(hookapi.MAX_THREAD_READS):
+    with gate.thread_reads(hookapi.MAX_THREAD_READS), _reads_in_time():
         for item in items:
             if channel.skipped(item):
                 continue
@@ -3089,7 +3094,8 @@ async def _debug_items(events: list[Any], payload: list[dict[str, Any]]) -> None
         if where != home and channel_type(e) != "D":
             continue
         try:
-            trace = await asyncio.wait_for(lines(e, item), DEBUG_EVENT_SEC)
+            async with asyncio.timeout(DEBUG_EVENT_SEC):  # in this task, whose reads are bounded (_reads_in_time)
+                trace = await lines(e, item)
         except Exception as exc:  # noqa: BLE001 — this event goes out without lines
             log.info("debug lines of %s not made: %s", e.post.id, type(exc).__name__)
             continue
@@ -5096,7 +5102,8 @@ async def wait_for_events(
     finally:
         _tool_idle.set()
     async with _handing_over(inbox, events):
-        return await _waited_result(inbox, events, raw)
+        with _reads_in_time():
+            return await _waited_result(inbox, events, raw)
 
 
 @contextlib.asynccontextmanager
@@ -5642,7 +5649,7 @@ async def _roots_from_trusted(client: ChatPort, roots: set[str],
     out: dict[str, str] = {}
     for root in sorted(roots):
         try:
-            thread = await client.thread(root)
+            thread = await threadread.read(client, root)
         except Exception as exc:  # noqa: BLE001 — unsure: no mark
             log.info("thread %s not read for its root's author: %s", root, exc)
             continue
@@ -6146,7 +6153,8 @@ async def _view_before_judging(events: list[Any]) -> None:
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
     """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason; one that waits
     for the bundle is marked so for the pusher."""
-    why = await _push_reason(item, unsure=unsure, look=look)
+    with _reads_in_time():
+        why = await _push_reason(item, unsure=unsure, look=look)
     if why == channel.BUNDLE:
         item[channel.BUNDLED] = True
     elif getattr(getattr(item, "event", None), "ack_open", False):
@@ -6472,7 +6480,8 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:
-        items = await _items_judged(inbox, events)
+        with _reads_in_time():
+            items = await _items_judged(inbox, events)
     except BaseException:
         inbox.nack(events)
         raise
@@ -6496,8 +6505,9 @@ async def _push_delivered(*dealt: dict[str, Any]) -> None:
         return
     inbox = _get_inbox()
     await inbox.ack([i.event for i in items])
-    for item in items:
-        await _push_noted(item)
+    with _reads_in_time():
+        for item in items:
+            await _push_noted(item)
 
 
 async def _push_noted(item: _PushItem) -> None:

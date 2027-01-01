@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import (a2a, asks, comeback, contextreset, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
-               foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate)
+               foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate, threadread)
 from .backlog import Retry
 from .foreignarrival import ADDRESSED, DECIDED, LATER, OLD, PASS, SKIP, TOLD, _Arrival, _Author, _Verdict
 from .foreignask import PERSON
@@ -116,7 +116,16 @@ class Gate:
                 self._waiting.pop(event.post.id, None)
                 self.let_go(event.post.id)
                 return False
+            event.unread = False
             await self.inbox._gate(event, channel_type)
+            if event.unread:
+                await self.wait(event, channel_type)
+                if _too_old(event.post):  # `wait` sets no timer for it, and it is no release: judged beside the inbox
+                    self._pin(event)
+                    self._wait_unkept(event, channel_type)
+                else:
+                    self._judged_later(event)
+                return False
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
             self._pin(event, entry=True)  # RT-6.65: a person's durable position waits for its ask's answer
@@ -1048,6 +1057,8 @@ async def _judged_now(a: _Arrival, kept: Held | None, copy: str) -> str:
     if kept is not None and kept.kind in ADDRESSED:
         a.event.kind = kept.kind  # it addressed the agent when it came; a name not read now does not undo that
     v = await (foreignnames.copy_verdict(a) if copy else foreignjudge.verdict(a))
+    if threadread.unread() and v.got not in (PASS, AS_TODAY, fr.OUTSIDE):
+        v = _Verdict(LATER)  # what its thread says may change it: judged again beside the inbox, which waits no longer
     if v.got == SKIP:
         if kept is not None:
             await _off_loop(foreignhold.drop, kept.key)  # a copy that waited for the names, and names the agent

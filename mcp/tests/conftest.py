@@ -115,6 +115,18 @@ def _own_owner_forgotten(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_thread_kept(monkeypatch):
+    """The threads read (threadread._reads, kept for a minute) and the places for reads are process-wide: a test
+    starts with none kept and every place free."""
+    import asyncio
+
+    from choirbus import threadread
+
+    monkeypatch.setattr(threadread, "_reads", {})
+    monkeypatch.setattr(threadread, "_places", asyncio.Semaphore(threadread.MAX_READS))
+
+
+@pytest.fixture(autouse=True)
 def _forget_the_no_bot_decision():
     """A test that decides its session runs without a bot (`identity.settle`) must not make the
     next one bot-less: the decision is process-wide state."""
