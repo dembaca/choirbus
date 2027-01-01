@@ -5090,7 +5090,7 @@ class NatsBus:
         slept = 0.0
         while True:
             try:  # the gap after an early presence is part of the heartbeat's wait, never on top of it
-                # not wait_for: on 3.11 it drops a cancel that meets the event, and stop() waits for ever
+                # asyncio.timeout, not wait_for: a cancel stays a cancel on 3.11 too
                 async with asyncio.timeout(max(0.0, self._heartbeat_sec - slept)):
                     await self._presence_soon.wait()
             except TimeoutError:

@@ -727,7 +727,7 @@ class WebSocketInbox:
             except asyncio.CancelledError:
                 pass
             self._reader = None
-        if self._connect_task is not None:  # its cancel has arrived on return: on 3.11 that takes more turns
+        if self._connect_task is not None:  # close returns once the connect it cancelled has ended
             await asyncio.wait({self._connect_task})
         await self._foreign.rests()
         if self._source is not None:
