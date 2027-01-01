@@ -298,7 +298,8 @@ async def test_the_server_wires_ack_and_give_back(monkeypatch):
 async def test_the_servers_own_events_go_to_the_inbox_of_the_session(monkeypatch):
     """jm53's first point (#1879): a stall, a crown moved or a home that came or went is made once
     and the join re-makes none of them, so such an event goes back into the inbox of this session;
-    a post goes back into the inbox it came from, which keeps it for the join."""
+    a post goes back into the inbox it came from, which the close then drops — unread, so the join
+    reads it again."""
     from choirbus import server
 
     old, _ = _inbox()

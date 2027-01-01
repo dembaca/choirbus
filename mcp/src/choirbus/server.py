@@ -6613,9 +6613,11 @@ def _push_give_back(items: list[dict[str, Any]]) -> None:
     """Items the pusher did not deal with before its connection ended or a push
     failed: back into the inbox, unhandled, for the next connection or
     wait_for_events. A post or a reaction goes back into the inbox it came from
-    (#1879), which keeps it after the leave, so the join brings it once; the
-    server's own events — a stall, a crown moved, a home that came or went — go
-    to the inbox of this session as before, since the join re-makes none of them."""
+    (#1879), unhandled; that inbox is dropped at the close and the event stays
+    unread, so the join reads it again — a push slower than the leave's short
+    wait may come twice; the server's own events — a stall, a crown moved, a
+    home that came or went — go to the inbox of this session as before, since
+    the join re-makes none of them."""
     own = [i for i in items if isinstance(i, _PushItem) and i.event.kind in OWN_EVENTS]
     posts = [i for i in items if isinstance(i, _PushItem) and i.event.kind not in OWN_EVENTS]
     for inbox, events in _by_inbox(posts):
