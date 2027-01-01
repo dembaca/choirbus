@@ -192,6 +192,8 @@ OTHER = frozenset({
     "CB_SIGNOFF", "CB_UPDATE",
     # the status line's symbols (RT-6.10 step 3, cli/choirbus-symbols.sh)
     "CB_AGENTS", "CB_ARROW", "CB_ASK_HAND", "CB_DOT_CONNECTING", "CB_DOT_OFF", "CB_DOT_ON", "CB_KEY", "CB_LAST_POST", "CB_MAIL",
+    # the compose parts' own (#1810): a run's words, its record and the stack as a lab - nothing a session reads
+    "CB_SMOKE_NO_DETAIL", "CB_SMOKE_RESULTS", "CB_STACK_LAB",
 })
 
 

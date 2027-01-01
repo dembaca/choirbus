@@ -828,7 +828,7 @@ starts.
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0 |
 | `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode, the commit of the package's `build-info.json`; empty in checkout mode, so an inherited one never reaches a checkout's server (RT-6.27 step 1) |
 
-### Tests and CI (6)
+### Tests and CI (9)
 
 The test suites read these; the workflows in `.github/workflows/` set them.
 They need no fallback: the tests and the workflows change in one pull request. One
@@ -845,6 +845,9 @@ sets `CB_TEST_KEYCLOAK`, which the test reads (#703).
 | `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/hook_rig.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |
+| `CB_SMOKE_NO_DETAIL` | `CB_SMOKE_NO_DETAIL` | no | `dev/compose/smoke_common.py`, `dev/compose/ci.sh` | new with [#1810](https://github.com/dembaca/choirbus/issues/1810), no old spelling: `1` makes a run drop a failed check's detail, since a runner's job log is public |
+| `CB_SMOKE_RESULTS` | `CB_SMOKE_RESULTS` | no | `dev/compose/smoke_common.py`, `dev/compose/ci.sh` | new with #1810, no old spelling: the path of the run's record, each result a row number, a check number and a boolean, so a part whose log is withheld still says where it stood |
+| `CB_STACK_LAB` | `CB_STACK_LAB` | no | `testrig/tests/test_scripted_agent.py`, `dev/compose/ci.sh` | new with #1810, no old spelling: `1` gives the scripted rows the compose stack as their lab (`dev/compose/stack_lab.py`) instead of the testrig's `LocalLab` |
 
 ### Goes with the registrar (9)
 
