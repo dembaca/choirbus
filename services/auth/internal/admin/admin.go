@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -235,15 +236,18 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	if !h.allow(h.byAddr, ip, h.cfg.PreAuthRatePerSec, h.cfg.PreAuthBurst) {
+	if ok, wait := h.allow(h.byAddr, ip, h.cfg.PreAuthRatePerSec, h.cfg.PreAuthBurst); !ok {
+		retryAfter(w, wait)
 		h.refuse(w, r, http.StatusTooManyRequests, "too many requests", "rate limit per address", nil)
 		return
 	}
 	h.mux.ServeHTTP(w, r)
 }
 
-// allow takes one token from key's limiter in m.
-func (h *handler) allow(m map[string]*rate.Limiter, key string, perSec float64, burst int) bool {
+// allow takes one token from key's limiter in m; refused, the wait until one is free.
+// A refused try takes no token: its reservation is cancelled, or each refusal would
+// push the next one further back (#1883).
+func (h *handler) allow(m map[string]*rate.Limiter, key string, perSec float64, burst int) (bool, time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	l, ok := m[key]
@@ -254,7 +258,27 @@ func (h *handler) allow(m map[string]*rate.Limiter, key string, perSec float64, 
 		l = rate.NewLimiter(rate.Limit(perSec), burst)
 		m[key] = l
 	}
-	return l.Allow()
+	// one clock for the three: after `CancelAt`, a wait that has just passed returns nothing
+	now := time.Now()
+	r := l.ReserveN(now, 1)
+	if !r.OK() {
+		return false, time.Second // one token is always within the burst
+	}
+	if wait := r.DelayFrom(now); wait > 0 {
+		r.CancelAt(now)
+		return false, wait
+	}
+	return true, 0
+}
+
+// retryAfter names the wait in whole seconds, rounded up, at least one (#1883): the page
+// waits as named instead of guessing.
+func retryAfter(w http.ResponseWriter, wait time.Duration) {
+	secs := int(math.Ceil(wait.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
 }
 
 // refuse answers a 401, 403 or 429 and logs it: event, reason, remote
@@ -312,7 +336,8 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if !h.allow(h.bySub, id.Subject, h.cfg.RatePerSec, h.cfg.Burst) {
+		if ok, wait := h.allow(h.bySub, id.Subject, h.cfg.RatePerSec, h.cfg.Burst); !ok {
+			retryAfter(w, wait)
 			h.refuse(w, r, http.StatusTooManyRequests, "too many requests", "rate limit per identity", &id)
 			return
 		}

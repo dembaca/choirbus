@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
-import { TrustRefused } from "../api/types"
+import { TrustRefused, type ConsoleApi } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
 import { failed, footOf, RunStopped, signRows, StaleLogin, startOf, titleOf, type SignItem, type SignRun } from "./signRun"
+import { sender } from "./TrustParts"
 
 const UNTIL = 1_807_776_000
 const cancelled = (): DOMException => new DOMException("no", "NotAllowedError")
@@ -160,5 +161,14 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
 
   it("counts one setting as one", () => {
     expect(titleOf(startOf([item("a", [])]))).toBe("Sign 1 setting")
+  })
+})
+
+describe("#1883: a signed send is not resent by the retry", () => {
+  it("a signed send answered with a 429 is sent exactly once by sender", async () => {
+    const send = vi.fn().mockRejectedValue(new TrustRefused("rate", 429))
+    const sent = sender({ trustSend: send } as unknown as ConsoleApi)
+    await expect(sent("dev", new Uint8Array([7]))).rejects.toBeInstanceOf(TrustRefused)
+    expect(send).toHaveBeenCalledTimes(1)
   })
 })

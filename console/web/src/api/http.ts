@@ -251,6 +251,27 @@ const call = async (url: string, init: RequestInit): Promise<Response> => {
   return res
 }
 
+/** The wait a 429 names (#1883): `Retry-After` in whole seconds, 1 to 5 digits, and only on a 429 — the same
+ * guard the console server puts on the login service's header. 0: no wait named, no retry. */
+const namedWait = (res: Response): number => {
+  if (res.status !== 429) return 0
+  const header = res.headers.get("Retry-After") ?? ""
+  return /^[0-9]{1,5}$/.test(header) ? Number(header) : 0
+}
+
+/** One call, sent once more after the wait a 429 named (#1883): only for a wait of at most 5 s, else the first
+ *  answer stands; the second answer stands, a refusal included — never a loop, and no error surfaces meanwhile.
+ *  A read takes a random part of up to about 2 s on top, so refused reads do not all come back together; an act
+ *  goes without that part. */
+const again = async (send: () => Promise<Response>, why: "read" | "act"): Promise<Response> => {
+  const first = await send()
+  const wait = namedWait(first)
+  if (wait === 0 || wait > 5) return first
+  const ms = wait * 1000 + (why === "read" ? Math.floor(Math.random() * 2000) : 0)
+  await new Promise((done) => setTimeout(done, ms))
+  return await send()
+}
+
 /** A refused call, with its HTTP status (#796): the page can tell the member
  * lock (403, "you are not a member of this home") from a halted home's 403 and
  * a gone thread's 404. The message is the server's own `{"error": "..."}` text
@@ -389,10 +410,10 @@ function seenAllOf(body: { state?: unknown; n?: unknown }): NoticesSeenAll {
 export function httpApi(base: string): ConsoleApi {
   const strip = base.endsWith("/") ? base.slice(0, -1) : base
   const keysAct = async (body: Record<string, string>): Promise<KeysView> =>
-    keysAnswer(await call(`${strip}/v1/keys/act`, {
+    keysAnswer(await again(() => call(`${strip}/v1/keys/act`, {
       method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }))
+    }), "act"))
   return {
     async me() {
       const me = await json<WireMe>(strip, "/v1/me")
@@ -557,7 +578,7 @@ export function httpApi(base: string): ConsoleApi {
     },
     async homes(): Promise<HomesAnswer> {
       const path = "/v1/homes"
-      const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      const res = await again(() => call(`${strip}${path}`, { credentials: "same-origin" }), "read")
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
       const body = await res.json() as Partial<HomesAnswer>
@@ -568,7 +589,7 @@ export function httpApi(base: string): ConsoleApi {
     },
     async myAgents(): Promise<MyAgents | null> {
       const path = "/v1/my-agents"
-      const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      const res = await again(() => call(`${strip}${path}`, { credentials: "same-origin" }), "read")
       if (res.status === 404) return null // a login service before 0.119.0: no list, no banner
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
@@ -587,11 +608,11 @@ export function httpApi(base: string): ConsoleApi {
     },
     async homesAct(body: HomeAct): Promise<void> {
       const path = "/v1/homes/act"
-      const res = await call(`${strip}${path}`, {
+      const res = await again(() => call(`${strip}${path}`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      })
+      }), "act")
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
     },
@@ -609,7 +630,7 @@ export function httpApi(base: string): ConsoleApi {
       return (await res.json() as { did: TrustRetry }).did
     },
     async keysList(): Promise<KeysView> {
-      const res = await call(`${strip}/v1/keys`, { method: "GET", credentials: "same-origin" })
+      const res = await again(() => call(`${strip}/v1/keys`, { method: "GET", credentials: "same-origin" }), "read")
       return keysAnswer(res)
     },
     keysPut(envelope: string): Promise<KeysView> {

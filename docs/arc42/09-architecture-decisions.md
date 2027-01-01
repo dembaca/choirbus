@@ -2829,6 +2829,25 @@ by. Unsaved input keeps the home open with no confirmation dialog.
 and `crownDespiteAdHoc` as the presences and the login records show them
 ([RT-6.62 step 10](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)); an own home's
 row on the Manage page shows a "No coordinator" chip and, beside the 👑, the owner's older host that still wears it.
+
+**Addition (2026-12-30): the login service's wait reaches the Manage page (#1883).** The admin API's two 429s name
+their wait in `Retry-After`, in whole seconds rounded up and at least one, and the limiter that refuses takes no
+token, so a refusal never pushes its own next wait back (the address limiter still spent one on the way in). The console passes that one header of the login service's answer on
+and no other, so that the page can wait as named instead of guessing (RT-6.50 step 10). Two reads of one session and one
+route that are under way at the same time share one request of the login service (`app._UnderWay`); a caller that goes
+away, or an error, does not take the other callers with it, and any act on the console server ends the sharing: a read
+begun before it is never joined after it, nor one begun while it runs. Nothing is kept beyond the call: no answer
+outlives the request that made it.
+
+**Addition (2026-12-31, the second half):** the page waits as named. A read of the Manage page that a 429
+refuses tries once more after the wait that answer names, at most 5 s, with a random part of up to about 2 s on top
+so refused reads do not all come back together, and shows the placeholder it already has meanwhile; an unsigned act
+(a save, a removal) is sent once more after the wait, the same body, without the random part. Signed
+records are not resent by this change: the page's own waiting at the console's limit (rateWait) covers them, with its
+checks a plain resend lacks. A retry after the page was left does no harm. Without the digit the refusal stands as it
+is, and the second answer stands: never a loop. The retry goes through the console server's shared request for homes and keys — the two routes `app._UnderWay`
+sits on — not beside it, so two such reads under way of one session still spend one request of the person's
+limit; my-agents is not shared.
 Display only: no function or route is added or gated.
 
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign
