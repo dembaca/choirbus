@@ -24,7 +24,7 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 			t.Errorf("publish right on the default presence prefix: %s", got)
 		}
 	}
-	if len(p.Pub.Allow) != 13 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
+	if len(p.Pub.Allow) != 14 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
 		len(p.Pub.Deny) != 3 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
 		!p.Pub.Deny.Contains("bus.note.>") || // the console's remarks (#770)
 		!p.Pub.Deny.Contains("bus.relay.>") { // the bridge's report of a refused post (RT-6.47 step 13)
