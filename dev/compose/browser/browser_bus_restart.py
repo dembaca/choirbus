@@ -39,7 +39,7 @@ def test_the_page_reads_again_after_the_bus_was_away(
     one = agent(PERSON, here)
     sign_in(page, PERSON)
     page.goto(f"{CONSOLE}/?view=asks")
-    _, need = one.ask_to_merge(5)
+    first, need = one.ask_to_merge(5)
     item = unfold_ask(page, need)
     expect(bus_notice(page)).to_have_count(0)
     at = page.url
@@ -62,6 +62,9 @@ def test_the_page_reads_again_after_the_bus_was_away(
     assert page.evaluate("window.__cbBusTest") == "the page that was already open", "the same page, not a new one"
 
     # and it reads the bus, not only what it kept: a question asked now arrives on its own, and the agent is listed
+    # The first question is still open, and an agent's second question to the same person waits behind it by design:
+    # it is closed here, as `browser_closing_a_home.py` does, so the next one is posted and not queued.
+    one.call("resolve_ask", post_id=first)
     _, need_again = one.ask_to_merge(6)
     show_view(page, "asks")
     expect(ask_item(page, need_again)).to_be_visible(timeout=BACK_SEC * 1000)
