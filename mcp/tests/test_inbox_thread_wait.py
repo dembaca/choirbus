@@ -292,7 +292,8 @@ async def test_the_wait_for_a_place_counts(world: Callable[..., Any]) -> None:
     others = [asyncio.create_task(threadread.read(w.p.inbox.client, _root(n))) for n in range(threadread.MAX_READS)]
     await until(lambda: len(w.asked) == threadread.MAX_READS, 10, "every place taken")
     with threadread.bounded(threadread.Allowance()), pytest.raises(threadread.Unread):
-        await asyncio.wait_for(threadread.read(w.p.inbox.client, _root(50)), LONG)
+        async with asyncio.timeout(LONG):  # in this task, whose reads are bounded
+            await threadread.read(w.p.inbox.client, _root(50))
     w.go.set()
     await asyncio.gather(*others)
 
@@ -307,7 +308,8 @@ async def test_a_thread_in_memory_waits_for_no_place(world: Callable[..., Any], 
         return bus
     monkeypatch.setattr(w.p.port, "thread", thread)
     with threadread.bounded(threadread.Allowance()):
-        assert await asyncio.wait_for(threadread.read(client, "n1:home:9"), LONG) is bus
+        async with asyncio.timeout(LONG):
+            assert await threadread.read(client, "n1:home:9") is bus
     w.go.set()
     await asyncio.gather(*others)
 
@@ -396,5 +398,5 @@ async def test_whether_a_reply_is_a_task_waits_for_its_thread_no_longer(world: C
     post = Post(id="n1:home:600", channel_id=WORK, user_id=BOB, message="x", root_id=_root(0))
     with threadread.bounded(threadread.Allowance()), pytest.raises(threadread.Unread):
         ask = follow._Ask(client, time.time(), await follow._basis(client, time.time()), None)
-        await asyncio.wait_for(mandate._in_task(client, post, WORK) if judge == "mandate"
-                               else follow._in_task(ask, post, WORK, BOB), LONG)
+        async with asyncio.timeout(LONG):  # in this task, whose reads are bounded
+            await (mandate._in_task(client, post, WORK) if judge == "mandate" else follow._in_task(ask, post, WORK, BOB))

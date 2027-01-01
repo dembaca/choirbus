@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from fakes import WORK
-from test_fewer_wakes import _ended, _pushed, _pushing, _until, fresh  # noqa: F401
+from test_fewer_wakes import _pushed, _pushing, _until, fresh  # noqa: F401
 from test_listener_opens_inbox import HUMAN, UID
 
 from choirbus import a2a, channel, follow, gate, lease, mandate, server, threadread
@@ -84,11 +84,19 @@ def bridge(fresh: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
     threadread.stop()
 
 
+async def _stopped(running: asyncio.Task[Any]) -> None:
+    """The pusher's run, cancelled until it is done: up to Python 3.11 a `wait_for` on its way may take a cancel."""
+    while not running.done():
+        running.cancel()
+        await asyncio.wait({running}, timeout=0.1)
+    await asyncio.gather(running, return_exceptions=True)
+
+
 async def _by_push(b: Bridge, monkeypatch: pytest.MonkeyPatch, say: Callable[[], None], _n: int) -> None:
     running = await _pushing(b.fresh, monkeypatch)
     say()
     await _until(lambda: STOP in _pushed())
-    await _ended(running)
+    await _stopped(running)
 
 
 async def _by_push_behind(b: Bridge, monkeypatch: pytest.MonkeyPatch, say: Callable[[], None], _n: int) -> None:
@@ -100,7 +108,7 @@ async def _by_push_behind(b: Bridge, monkeypatch: pytest.MonkeyPatch, say: Calla
     await _until(lambda: bool(b.fresh.inbox._out or _pushed()))
     real(*late[0])
     await _until(lambda: STOP in _pushed())
-    await _ended(running)
+    await _stopped(running)
 
 
 async def _by_wake(b: Bridge, _monkeypatch: pytest.MonkeyPatch, say: Callable[[], None], n: int) -> None:
@@ -181,7 +189,7 @@ async def test_a_bridge_that_answers_brings_no_wake_and_is_asked_once_a_thread(
     running = await _pushing(bridge.fresh, monkeypatch)
     await _until(lambda: len(server._pusher.held) == 10)
     assert _pushed() == [] and sorted(bridge.asked) == [_root(n) for n in range(10)]
-    await _ended(running)
+    await _stopped(running)
 
 
 async def test_a_reply_is_not_judged_by_a_thread_read_before_it(bridge: Bridge, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,7 +201,7 @@ async def test_a_reply_is_not_judged_by_a_thread_read_before_it(bridge: Bridge, 
     bridge.mine = True
     bridge.says("b" * 26, OWN, "two", _root(0))
     await _until(lambda: _pushed() == ["b" * 26])
-    await _ended(running)
+    await _stopped(running)
 
 
 # --- the time used up -------------------------------------------------------------------------------------------
@@ -263,4 +271,4 @@ async def test_a_persons_reply_not_read_in_time_is_pushed_once(bridge: Bridge, m
     bridge.go.set()
     await asyncio.sleep(0.1)
     assert len(set(_pushed())) == len(_pushed()) == 3 and not bridge.fresh.inbox._waiting()
-    await _ended(running)
+    await _stopped(running)
