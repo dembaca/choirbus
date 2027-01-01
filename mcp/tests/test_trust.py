@@ -207,3 +207,30 @@ def test_the_module_reads_no_file_of_the_settings_directory_and_writes_nothing()
         assert word not in src, word
     for gone in ("FILE", "MARK", "reset", "load_file", "encode_file"):
         assert not hasattr(trust, gone), gone
+
+
+# --- #1881 (RT-6.56 step 5b): a host that can take no signed answer at all ------------------------
+
+def _no_key(anchor: str = "u2") -> trust.Pin:
+    """The pin whose key counts for no approval (RT-6.55): an older key that no counted one signed in."""
+    return trust.Pin(anchor, "bob", (_key("cred-" + anchor),), NOW + 86400 * 30, NOW, frozenset({"cred-old"}))
+
+
+def test_bus_info_says_no_signed_answer_counts_where_no_key_of_the_owner_approves(pins: Pins) -> None:
+    """#1881: pinned and no problem, yet no key of the owner's counts for approvals: every signature is refused
+    there and the console offers no gesture, so `bus_info` says it once, in its own words."""
+    pins(_no_key())
+    line = asyncio.run(server._trust_line())["trust"]
+    assert line["pinned"] is True and line["warning"] == trust.NO_APPROVING_KEY_WARNING
+    assert "no signed answer can be taken" in line["warning"] and "Your Passkeys" in line["warning"]
+
+
+def test_bus_info_stays_quiet_where_a_key_approves(pins: Pins) -> None:
+    pins(_pin("u2", "bob", until=NOW + 86400 * 30))
+    assert "warning" not in asyncio.run(server._trust_line())["trust"]
+
+
+def test_a_problem_speaks_for_itself_and_the_new_warning_stays_out_of_it(pins: Pins) -> None:
+    pins(_no_key(), problem="the owner's key list is not read yet: nothing counts")
+    line = asyncio.run(server._trust_line())["trust"]
+    assert "problem" in line and "warning" not in line

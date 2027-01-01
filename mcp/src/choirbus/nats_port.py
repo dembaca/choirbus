@@ -143,6 +143,7 @@ from typing import Any, NamedTuple, NoReturn, Protocol, TypeGuard, cast
 from . import (
     a2a,
     askhint,
+    askrefused,
     askstate,
     asks,
     backlog,
@@ -802,6 +803,21 @@ NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears a
 REPEAT = "the same answer again"  # a person's repeat of their last answer, the console part of it
 # RT-6.56 step 5a (#1656): _verify_proof's word for an approval that holds in everything but the time; never logged
 RAN_OUT = "the signed approval ran out before it was read"
+EXPIRED = "expired"  # what a notice of that one says (RT-6.56 step 5a): the console answer's `expired`
+CARD = "card"  # RT-6.56 step 5b: the answer names a card the ask does not have any more (or a cut one)
+CARD_MISMATCH = "the card does not match the ask's"  # _card_mismatch's word for the first of the two
+# RT-6.56 step 5b (#1881): the rules of approvals.verify whose refusal is told to the agent and the person instead of
+# being logged. Every other one is a garbled, forged or another ask's approval: a log line, nothing told.
+NOTICED = frozenset({"card", "iat-future", "not-pinned", "signer", "certificate"})
+
+
+class Refusal(NamedTuple):
+    """RT-6.56 step 5b (#1881): a refusal _verify_proof hands to a notice, `rule` being approvals.verify's word for it.
+    Never logged: _console_answer tells it as a notice, or logs the rule where the person's answer could not count."""
+
+    rule: str
+
+
 MAX_ANSWERED_ASKS = 512  # asks whose answerers are remembered (_answered), the oldest forgotten
 
 
@@ -1338,9 +1354,10 @@ class NatsPort:
         # CHAT) and whether it was signed (#1168), by (ask id, its time) -> anchor; at most
         # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
         self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
-        # RT-6.56 step 5a (#1656): the notices told of approvals that ran out, per ask id and the ask's time:
-        # (anchor, answer). Apart from _answered: a notice is no answer of its person
-        self._ran_out: OrderedDict[tuple[str, int], set[tuple[str, str]]] = OrderedDict()
+        # RT-6.56 steps 5a (#1656) and 5b (#1881): the notices told, per ask id and the ask's time, as
+        # (anchor, answer, the notice — `expired` or the rule that refused it). Apart from _answered: a notice is no
+        # answer of its person
+        self._notices: OrderedDict[tuple[str, int], set[tuple[str, str, str]]] = OrderedDict()
         self._spent_before: OrderedDict[tuple[str, ...], float] = OrderedDict()  # #1596
         self._foreign = foreign_answers.ForeignAnswers()  # other sessions' asks, for reads only
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
@@ -1465,6 +1482,9 @@ class NatsPort:
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
+        # The answers this host refused, for the record of its own on
+        # `<presence>.askrefused.<home>.<name>` (#1881, RT-6.56 step 5b); None: no record.
+        self.refused_source: Callable[[], list[askrefused.Refused]] | None = None
         # An ask lapsed (RT-6.11): the server tells the agent (asklapse).
         self.on_ask_lapsed: Callable[[], None] = lambda: None
         # The open asks that need no signature at a level, for the presence (RT-6.52 step 13).
@@ -1671,6 +1691,7 @@ class NatsPort:
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.bye_ask_source = self.bye_ask_source  # #1547: the asks kept at a clean bye
                 bus.hint_source = self.hint_source
+                bus.refused_source = self.refused_source
                 bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
                 bus.on_synced = self._on_synced  # #1401: the held posts judged again
@@ -4845,6 +4866,17 @@ class NatsPort:
         unknown = self._live() is None or (self._piece4() and self._own_attestation() is None)
         return unknown or self._person_approves(anchor)
 
+    def _notice_may_count(self, anchor: str) -> bool:
+        """Whether a notice is told for `anchor` (RT-6.56 step 5b, #1881): `_may_count`, but never in doubt — while
+        this session's own attestation cannot be read, or its live is unknown, the person's rights are unknown, and a
+        notice could call one to sign again whose answer never counts. A notice asks for an act, so it waits for the
+        rights to be known; the answer itself still takes `_may_count`'s benefit of the doubt."""
+        if anchor == natsbus.UNBOUND or self._live() is None:
+            return False
+        if self._piece4() and self._own_attestation() is None:
+            return False
+        return self._person_approves(anchor)
+
     def lapsed_asks(self) -> tuple[str, ...]:
         """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own (RT-6.63
         step 7, RT-6.68)."""
@@ -5456,7 +5488,7 @@ class NatsPort:
         plain = asks.answer_of(str(raw.get("emoji") or "")) == "no" and (not posted or asks.go_no_go_of(posted))
         return (att.owner_name or att.owner_anchor) if raw.get("withdrawn") or plain else ""
 
-    def _unread_why(self, ev: natsbus.AnswerEvent, why: str, emoji: str) -> str:
+    def _unread_why(self, ev: natsbus.AnswerEvent, why: str | Refusal, emoji: str) -> str | Refusal:
         """RT-6.42 step 9b: `why` the proof of an answer does not hold; a plain no needs none while the keys are not read."""
         no = self.refuser(person_id(ev.anchor), {"ask": post_id(ev.where, ev.answer.ask), "emoji": emoji})
         return "" if no else why
@@ -5497,25 +5529,21 @@ class NatsPort:
             return NOT_OWN_ASK
         if ch != self._s.home:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
-        try:
-            shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
-            full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
-        except (UnicodeError, ValueError) as exc:  # no card a console could hash
-            return f"the card cannot be hashed ({type(exc).__name__})"
-        if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
-            return why
-        emoji = console_emoji(got.choice, len(shown.answers))
-        if emoji is None:
-            return "the choice is none of the ask's answers"
-        # a proof is checked off the loop (a lock on the nonces may wait); an answer without one never yields here
-        bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
-        why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
-                      if got.proof else ("", None))
-        why = why and self._unread_why(ev, why, emoji)
-        if why == RAN_OUT:
-            return self._tell_ran_out(ev, ask, emoji, cid)
+        why, emoji, full = self._card_and_choice(ev, ask, got, cid)
         if why:
             return why
+        # a proof is checked off the loop (a lock on the nonces may wait); an answer without one never yields here
+        bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
+        checked: str | Refusal
+        checked, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
+                          if got.proof else ("", None))
+        checked = checked and self._unread_why(ev, checked, emoji)
+        if checked == RAN_OUT:
+            return self._tell_notice(ev, ask, emoji, cid, EXPIRED)
+        if isinstance(checked, Refusal):
+            return self._refusal(ev, ask, emoji, cid, checked.rule)
+        if checked:
+            return checked
         if why := await self._take_answer(ask, ev.anchor, emoji, nonce, bound):
             return why
         signed = nonce is not None
@@ -5530,25 +5558,74 @@ class NatsPort:
                                         signed=signed, mark=self._pin(ch, ev.stream_seq)))
         return ""
 
-    def _tell_ran_out(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str) -> str:
-        """RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time
-        (_only_ran_out) is told as a notice, `expired` and never `signed`: the person signed, and this process read
-        it after the approval's end. It approves nothing: no nonce is spent, nothing is judged or kept for the
-        reads, and the ask stays open. "" when told, REPEAT for the same answer of that person to the ask again in
-        this process, under any stream sequence (_new_notice); across processes its key in the asks file's SEEN
-        says that it was handed over, as for any console answer (RT-6.11 step 8). It is no answer of the person:
-        what _new_answer remembers (_answered) is never written, so an unsigned 👍 before it does not hide it, and
-        one after it, in the chat or on the console, is told as ever. It is read for one case only
-        (_has_signed): the agent already has that person's signed answer, the same one, to the ask; the notice
-        would then say that nothing is approved and to ask again, which is wrong."""
-        if self._has_signed(ask, ev.anchor, emoji) or not self._new_notice(ask, ev.anchor, emoji):
+    def _card_and_choice(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer,
+                         cid: str) -> tuple[str, str, str]:
+        """The card and the choice a console answer carries: (why it does not count, "", "") or ("", the emoji its
+        choice stands for, the ask's full card hash, which a proof must name). #1881: a console that showed an older
+        card sends that hash in the answer and in the approval alike, so the `card` rule's real case ends at
+        `_card_mismatch` — told as step 5b's notice where the proof parses as this ask's, this choice's and this
+        card's (approvals.names, as far as verify itself gets before a signature) and the person's answer could count
+        for sure (`_notice_may_count`). An answer without a proof, one whose proof does not parse or names another
+        ask, and a cut card, keep the log line."""
+        try:
+            shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
+            full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
+        except (UnicodeError, ValueError) as exc:  # no card a console could hash
+            return f"the card cannot be hashed ({type(exc).__name__})", "", ""
+        emoji = console_emoji(got.choice, len(shown.answers))
+        if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
+            if emoji is not None and why == CARD_MISMATCH and self._notice_may_count(ev.anchor) \
+                    and approvals.names(got.proof, ask.mm, got.card, got.choice):
+                return self._tell_notice(ev, ask, emoji, cid, CARD), "", ""
+            return why, "", ""
+        return ("", emoji, full) if emoji is not None else ("the choice is none of the ask's answers", "", "")
+
+    @staticmethod
+    def _answer_counts(signed: bool, approves: bool) -> bool:
+        """Whether an answer of a person to an open ask approves it (RT-6.52, RT-6.56): a signed one does, an unsigned
+        one only where this host pins no key, and neither does one of a person who does not approve now."""
+        return approves and (signed or not trust.pinned())
+
+    def _refusal(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str, rule: str) -> str:
+        """RT-6.56 step 5b (#1881): a refusal is told only where the person's answer could count for this ask
+        (`_notice_may_count`): `approvals._check_ask` and the times come before any key is checked, so another
+        member's answer would be no notice of theirs. "" when told, REPEAT for one told before, else the log line."""
+        if not self._notice_may_count(ev.anchor):
+            return f"the signed approval was refused ({rule})"
+        return self._tell_notice(ev, ask, emoji, cid, rule)
+
+    def _tell_notice(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str,
+                     notice: str) -> str:
+        """RT-6.56 steps 5a and 5b (#1656, #1881): a console answer this process does not take is told as a notice —
+        `expired` for an approval that holds in everything but the time (_only_ran_out), else the rule of
+        approvals.verify that refused it (a Refused). The person signed, and it counts for nothing: no nonce is spent,
+        nothing is judged or kept for the reads, and the ask stays open. "" when told, REPEAT for the same notice of
+        that person to the ask again in this process, under any stream sequence (_new_notice); across processes its key
+        in the asks file's SEEN says that it was handed over, as for any console answer (RT-6.11 step 8). It is no
+        answer of the person: what _new_answer remembers (_answered) is never written, so an unsigned 👍 before it does
+        not hide it, and one after it, in the chat or on the console, is told as ever. It is read for one case only
+        (_has_signed): the agent already has that person's signed answer, the same one, to the ask; a notice would then
+        say that nothing is approved and to ask again, which is wrong. A refusal (step 5b) is noted for the ask's card
+        too (`askrefused.BOOK`): the person reads there what to do next, and the console shows it once this host
+        published the record."""
+        # #1656: the agent already has that person's signed answer, the same one — the notice would be wrong
+        held = self._held_answer(ask, ev.anchor)
+        # #1881: only an answer that counts keeps the note off the card: an unsigned 👍 approves nothing on a host
+        # that pins keys, and the person must still read that their signature did not count
+        answered = held is not None and self._answer_counts(held[2], self._person_approves(ev.anchor))
+        # #1881: a note for the person also where the agent heard this one before (a repeat, a restart), but never
+        # on an ask one of their answers reached: the card would say "refused" on an ask that is answered
+        if notice != EXPIRED and not answered:
+            askrefused.BOOK.add(ask.mm, notice, ev.anchor, ev.time)
+        if self._has_signed(ask, ev.anchor, emoji) or not self._new_notice(ask, ev.anchor, emoji, notice):
             return REPEAT
         ch = ev.where
-        log.info("nats: a signed approval in ~%s ran out before it was read: told as expired, it approves nothing", ch)
+        log.info("nats: a signed approval in ~%s was not taken (%s): told as a notice, it approves nothing", ch, notice)
         reaction = Reaction(user_id=person_id(ev.anchor), post_id=post_id(ch, ev.answer.ask), emoji_name=emoji,
                             create_at=int(ev.time * 1000))
         self._tell_person(ReactionEvent(reaction, cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
-                                        expired=True, mark=self._pin(ch, ev.stream_seq)))
+                                        expired=notice == EXPIRED, refused="" if notice == EXPIRED else notice,
+                                        mark=self._pin(ch, ev.stream_seq)))
         return ""
 
     def _has_signed(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
@@ -5557,16 +5634,16 @@ class NatsPort:
         held = self._held_answer(ask, anchor)
         return held is not None and held[2] and held[0] == _answer_key(emoji)
 
-    def _new_notice(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
-        """Whether the notice of `anchor`'s expired answer `emoji` to `ask` is told: once in this process per
-        ask (its id and time, as _new_answer), person and answer. A memory of its own, bounded as _answered."""
+    def _new_notice(self, ask: natsbus.OpenAsk, anchor: str, emoji: str, notice: str) -> bool:
+        """Whether the notice `notice` of `anchor`'s answer `emoji` to `ask` is told: once in this process per
+        ask (its id and time, as _new_answer), person, answer and notice. A memory of its own, bounded as _answered."""
         key = (ask.mm, int(ask.asked))
-        told = self._ran_out.get(key)
+        told = self._notices.get(key)
         if told is None:
-            told = self._ran_out[key] = set()
-            while len(self._ran_out) > MAX_ANSWERED_ASKS:
-                self._ran_out.popitem(last=False)
-        mark = (anchor.lower(), _answer_key(emoji))
+            told = self._notices[key] = set()
+            while len(self._notices) > MAX_ANSWERED_ASKS:
+                self._notices.popitem(last=False)
+        mark = (anchor.lower(), _answer_key(emoji), notice)
         if mark in told:
             return False
         handover.undo(partial(told.discard, mark))
@@ -5682,7 +5759,7 @@ class NatsPort:
         bus = self._live()
         if cut or (bus is not None and bus.card_cut(ask.mm)):
             return "the card was cut"  # the console showed less than its wording: answer in the chat
-        return "" if hmac.compare_digest(got, v1) else "the card does not match the ask's"
+        return "" if hmac.compare_digest(got, v1) else CARD_MISMATCH
 
     async def _take_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str,
                            nonce: tuple[str, int] | None, bound: approvals.Binding | None = None) -> str:
@@ -5700,7 +5777,10 @@ class NatsPort:
         was cancelled after it leaves the answer's nonce as spent for it (`_claimed`), for its next try alone."""
         before = self._held_answer(ask, anchor)
         handover.undo(partial(self._forget_answer, ask, anchor, before))
-        if not self._new_answer(ask, anchor, emoji, CONSOLE, self._person_approves(anchor), nonce is not None):
+        approves = self._person_approves(anchor)
+        if self._answer_counts(nonce is not None, approves):  # #1881: theirs counts now, the card's note is done
+            askrefused.BOOK.drop(ask.mm)
+        if not self._new_answer(ask, anchor, emoji, CONSOLE, approves, nonce is not None):
             return REPEAT
         if nonce is None:
             return ""
@@ -5723,7 +5803,8 @@ class NatsPort:
             return True
 
     def _verify_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
-                      card: str, bound: approvals.Binding | None = None) -> tuple[str, tuple[str, int] | None]:
+                      card: str, bound: approvals.Binding | None = None,
+                      ) -> tuple[str | Refusal, tuple[str, int] | None]:
         """RT-6.56: the signed approval a console answer carries, checked at this host against its
         pinned keys (approvals.verify): (why not, None) or ("", its nonce and end when it counts as
         signed, else None). The signer must be the answer's own subject and the approval's answer
@@ -5745,6 +5826,8 @@ class NatsPort:
         except signedobj.SignedObjectError as exc:
             if exc.rule == "expired" and self._only_ran_out(got.proof, facts, anchor, bound):
                 return RAN_OUT, None
+            if exc.rule in NOTICED:  # RT-6.56 step 5b (#1881): told, never a log line
+                return Refusal(exc.rule), None
             return f"the signed approval was refused ({exc.rule})", None
         if verified.signer.lower() != anchor.lower():
             return "the signed approval is another person's", None

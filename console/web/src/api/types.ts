@@ -554,6 +554,12 @@ export interface Ask {
    * RT-6.11 step 11): a note for the person, never an answer; the signed answer is the buttons
    * below. Absent for none, and from a server before 0.131.0. */
   unsignedReaction?: { emoji: string; at: number }
+  /** #1881, RT-6.56 step 5b: the rule of the asking host's `approvals.verify` that refused this
+   * person's signed answer, and when (Unix seconds). A note for the person, never an answer: absent
+   * for none, and the server sends both keys only where a note names the ask and this reader may
+   * answer it. */
+  refused?: string
+  refusedAt?: number
   /** The thread the ask sits in, for the detail (GET /v1/threads/<id>). */
   threadId: string
   /** The ask's card, plain text; absent or "" when the ask has none of it or

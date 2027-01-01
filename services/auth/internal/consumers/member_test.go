@@ -51,9 +51,9 @@ func TestAMembersPresenceFiltersAreExactAndNeverOverlap(t *testing.T) {
 		"presence.ask.a6", "presence.attest.a6.v1",
 		"presence.wish.a8", "presence.attest.a8.v1",
 		"presence.role.a9", "presence.attest.a9.v1",
-		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*",
+		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*", "presence.askrefused.home.*",
 		"presence.wish.home.>", "presence.role.home.*",
-		"presence.crown.crown.*", "presence.member.crown.*", "presence.ask.crown.*", "presence.askhint.crown.*",
+		"presence.crown.crown.*", "presence.member.crown.*", "presence.ask.crown.*", "presence.askhint.crown.*", "presence.askrefused.crown.*",
 		"presence.wish.crown.>", "presence.role.crown.*"}
 	if !slices.Equal(f, want) {
 		t.Fatalf("filters\n%v\nwant\n%v", f, want)

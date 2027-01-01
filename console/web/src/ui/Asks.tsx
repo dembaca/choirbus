@@ -691,6 +691,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
         })}
         {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
           login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} refs={refs} />}
+        <RefusedNote ask={ask} />
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <Answered ask={ask} remark={remark} />}
         <ReaderNote mine={mine} member={memberAnswers} ask={ask} />
@@ -897,6 +898,30 @@ function UnsignedNote({ ask }: { ask: Ask }) {
 
 /** What an unsigned answer in Mattermost is on a host that pins keys (RT-6.52): a note, no answer. */
 export const UNSIGNED_NOTE = "The asking host pins keys, so an answer in Mattermost counts only signed: answer here with your passkey."
+
+/** What the person reads when the asking host refused their signed answer (#1881, RT-6.56 step 5b): one
+ * sentence by the rule of the host's `approvals.verify` that refused it, the drafts of 7dw7 verbatim. A
+ * rule this console does not know says nothing: the note is a help, never a word about the answer. */
+const REFUSED_NOTE: Readonly<Record<string, string>> = {
+  card: "The question changed. It will be asked again.",
+  "not-pinned": "This agent's host does not count your passkey for approvals.",
+  signer: "This agent's host does not count your passkey for approvals.",
+  certificate: "Sign in to the console again, then answer once more.",
+  "iat-future": "The clocks differ. Try again in a minute.",
+}
+
+/** The sentence of a refusing rule, null for an ask without a note or a rule this console does not know. */
+export function refusedText(rule: string | undefined): string | null {
+  return rule === undefined ? null : REFUSED_NOTE[rule] ?? null
+}
+
+/** The note under the answer buttons of an open ask whose host refused the signature (#1881): what the
+ * person can do next, in the style of UnsignedNote. Never an answer: it changes nothing of the ask. */
+function RefusedNote({ ask }: { ask: Ask }) {
+  const text = ask.end === "open" ? refusedText(ask.refused) : null
+  if (text === null) return null
+  return <p className="asks__refused" role="note">{text}</p>
+}
 
 /** The mark of an unsigned answer: 👍 or 👎 for those two, a plain word for any other emoji or a reply. */
 export function unsignedMark(emoji: string): string {

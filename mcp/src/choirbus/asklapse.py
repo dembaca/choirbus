@@ -10,7 +10,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, askhint, asks, foreignopenask
+from . import a2a, askhint, askrefused, asks, foreignopenask
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -41,6 +41,7 @@ def _tell_one(uid: str, box: Any, ask: str, sure: bool, queued: set[Any]) -> Non
         box.foreign_ask_lapsed(ask)
     elif ask not in queued:
         askhint.BOOK.drop(ask)
+        askrefused.BOOK.drop(ask)  # #1881: the ask waits again, so no note of a refused answer stays
         box.notify(KIND, _text(ask, sure), {"ask": ask, "lapsed_hint": asks.LAPSED_HINT})
 
 

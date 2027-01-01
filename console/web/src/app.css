@@ -404,6 +404,8 @@ button, input, select { font: inherit; color: inherit; }
 /* #1265: an unsigned answer in the chat: a note, drawn like the asks' own marks, never like a go */
 .chip--unsigned { border-style: dashed; color: var(--ask-text); border-color: var(--ask-fill); }
 .asks__unsigned { margin: 0 0 8px; padding: 6px 10px; border: 1px dashed var(--ask-fill); border-radius: 6px; color: var(--ask-text); font-size: 13px; }
+/* #1881: the answer a host refused as a signed approval: the same note, under the answer buttons */
+.asks__refused { margin: 8px 0 0; padding: 6px 10px; border: 1px dashed var(--ask-fill); border-radius: 6px; color: var(--ask-text); font-size: 13px; }
 .chip--pr { color: var(--task); border-color: color-mix(in srgb, var(--task) 40%, transparent); }
 a.chip--pr { display: inline-flex; align-items: center; gap: 4px; background: var(--task-bg); text-decoration: none; }
 /* #199: a name another agent states too: shown, never as confirmed */

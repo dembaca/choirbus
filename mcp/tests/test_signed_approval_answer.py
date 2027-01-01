@@ -121,14 +121,15 @@ async def test_an_approach_ask_takes_an_unsigned_answer_as_before(monkeypatch: p
         await w.inbox.close()
 
 
-@pytest.mark.parametrize("what", ["wrong choice", "other card", "another signer", "approach"])
+# #1881: a `card` or `signer` refusal is told as a notice (test_a_refused_answer_is_told.py); what stays a log
+# line is what a person's own signature can never fail — a claim for another answer, or none to make at all.
+@pytest.mark.parametrize("what", ["wrong choice", "approach"])
 async def test_a_proof_that_does_not_hold_approves_nothing_and_is_dropped(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, what: str) -> None:
     w = _world(monkeypatch, tmp_path, {"class": "approach", "action": "", "object": "", "scope": ""} if what == "approach" else TYPED)
     try:
         await w.inbox.ensure_connected()
-        card, env = _approval(w, **({"card": "0" * 64} if what == "other card" else {})
-                                | ({"signer": "mallory"} if what == "another signer" else {}))
+        card, env = _approval(w, answer="no-go" if what == "wrong choice" else "go")
         await _send(w, "no" if what == "wrong choice" else "go", card, env)
         assert await w.items(timeout=0.3) == []
         assert ASK_ID in [a[0] for a in asks.waiting(ME)]

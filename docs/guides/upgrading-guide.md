@@ -21,6 +21,24 @@ From before 0.123.0 the bridge goes before the login service.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
+## Upgrading to 0.135.0: the note on a refused signature
+
+A host that pins keys now writes `presence.askrefused.<home>.<agent>` when it refuses a person's signed answer
+(#1881, [RT-6.56 step 5b](../arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus)), and the console shows
+it on the ask's card under the answer buttons. The bridge does not read it: a chat answer carries no signature, so
+a refusal is a console matter.
+
+1. With a NATS of your own, add the two rights from
+   [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights) first.
+2. Update the login service (it grants the host its subject and the person's consumer one filter more), then the
+   console, then the hosts. The person's consumer takes one filter more per home, so a console that asks for it
+   before the login service grants it waits for its consumer: update the login service first.
+
+Out of order nothing breaks and no approval changes, there is just no note: a console before this release does not
+subscribe to the subject at all and loses nothing it had, which is why the notes are a record of their own and not
+a key of the hint record. Meanwhile you may see at info level, on a host whose login service does not grant it the
+subject yet, `the ask refused record was not published: NatsBusError` (retried every 30 s, up to 24 h).
+
 ## Upgrading to 0.134.0: a home's consumer gets a fourth filter
 
 **Order: the bridge and the console, then the login service, then the hosts**, as for 0.133.0. Rolling back: the

@@ -46,11 +46,14 @@ OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhando
 FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND, a2a.SESSION_BACK, *rolewake.KINDS)
 
 
-def _answer_marks(signed: bool, expired: bool) -> dict[str, bool]:
+def _answer_marks(signed: bool, expired: bool, refused: str = "") -> dict[str, Any]:
     """What the port's own check found of a console answer's signed approval: `signed` (RT-6.56), or `expired`
-    for one that ran out before it was read (step 5a, #1656), never both."""
+    for one that ran out before it was read (step 5a, #1656), or the rule that refused it (step 5b, #1881) — never
+    two of them."""
     if expired:
         return {"expired": True}
+    if refused:
+        return {"refused": refused}
     return {"signed": True} if signed else {}
 
 
@@ -1041,18 +1044,20 @@ class WebSocketInbox:
         if not await self._foreign.for_model(r.post_id, r.user_id, r.emoji_name, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
-        if event.via and event.answer_seq:
+        if event.refused and event.answer_seq:  # #1881: a refused answer's notice, under a key of its own
+            key = asks.notice_key(r.post_id, r.user_id, r.emoji_name, event.answer_seq)
+        elif event.via and event.answer_seq:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
             # sequence, so the same person's change back to an earlier answer is told
             key = f"{key}@{event.answer_seq}"
         with self._unsaid_if_failed((r.post_id, r.user_id), key):
-            if not self._reaction_news(r, key, event.via, event.signed, event.expired):
+            if not self._reaction_news(r, key, event.via, event.signed, event.expired, event.refused):
                 return
             self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask
             post = _reaction_post(r, key, event.channel_id or await self._channel_of(r.post_id), f":{r.emoji_name}:")
             # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
             raw = ({"emoji": r.emoji_name, "ask": r.post_id} | ({"via": event.via} if event.via else {})
-                   | _answer_marks(event.signed, event.expired))
+                   | _answer_marks(event.signed, event.expired, event.refused))
             await self._put_reaction(ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=event.replayed,
                                                      mark=event.mark))
 
@@ -1188,7 +1193,8 @@ class WebSocketInbox:
         the agent (the asks file)."""
         return _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
 
-    def _reaction_news(self, reaction: Reaction, key: str, via: str, signed: bool, expired: bool = False) -> bool:
+    def _reaction_news(self, reaction: Reaction, key: str, via: str, signed: bool, expired: bool = False,
+                       refused: str = "") -> bool:
         """Whether a reaction to an open ask is told (RT-6.11 step 3, asks.is_news): by its
         person's last word, the one this process queued or, when later, the one that reached the
         agent (the asks file: what only waited in a queue of an earlier process counts for
@@ -1198,12 +1204,13 @@ class WebSocketInbox:
         the reader has the answer): it gets the answer's `via` and signature there. A no not
         told because it is too old to take back the person's last other answer is logged
         (asks.no_behind): clocks further apart than asks.NO_SLACK_MS lose a withdrawal. `expired`
-        (RT-6.56 step 5a): the notice of a signed approval that ran out is no answer of the
-        person, so it never becomes their last word here (asks.notice_news)."""
+        (RT-6.56 step 5a) and `refused` (step 5b, #1881): the notice of a signed approval that ran
+        out or that the host refused is no answer of the person, so it never becomes their last
+        word here (asks.notice_news)."""
         who = (reaction.post_id, reaction.user_id)
         word = asks.word_of(reaction.emoji_name, reaction.create_at, signed, bool(via))
         last = self._last_word(who)
-        if expired:
+        if expired or refused:
             told = asks.notice_news(last, word, key in self._seen_ids or asks.was_seen(self._bot_user_id, key))
             if told:
                 self._notice_for_its_read(reaction)
@@ -1279,7 +1286,7 @@ class WebSocketInbox:
         post, raw = event.post, event.raw or {}
         key = "" if raw.get("withdrawn") else post.id
         also = (asks.read_key(post.root_id, post.user_id, str(raw.get("emoji") or ""), post.create_at)
-                if raw.get("expired") is True else "")
+                if raw.get("expired") is True or raw.get("refused") else "")
         word = _event_word(event)
         try:
             asks.handed(self._bot_user_id, key, post.root_id, post.user_id, word, also)
@@ -1987,11 +1994,12 @@ def _who(event: ClassifiedEvent) -> tuple[str, str]:
 
 def _event_word(event: ClassifiedEvent) -> asks.Word | None:
     """What a queued reaction says (asks.word_of), WITHDRAWN for one taken back; None for a remark, a post or
-    the notice of a signed approval that ran out (RT-6.56 step 5a), which is no answer of the person."""
+    a notice of a signed approval that ran out (RT-6.56 step 5a) or that the host refused (step 5b, #1881), which
+    is no answer of the person."""
     raw, at = event.raw or {}, event.post.create_at
     if raw.get("withdrawn"):
         return asks.Word(asks.WITHDRAWN, at)
-    if raw.get("expired") is True:
+    if raw.get("expired") is True or raw.get("refused"):
         return None
     return asks.word_of(str(raw.get("emoji") or ""), at, raw.get("signed") is True, bool(raw.get("via")))
 

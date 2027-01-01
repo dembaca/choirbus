@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Collection, Iterable, NamedTuple
 
-from choirbus import askhint, ids, natsbus, roles, release, usage
+from choirbus import askhint, askrefused, ids, natsbus, roles, release, usage
 from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
@@ -202,6 +202,9 @@ class Fleet:
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
     # #1265: the hint records, by agent: (stream seq, server time, exp, hints); a note, no state of an ask
     _hints: dict[str, tuple[int, float, float, list[askhint.AskHint]]] = field(default_factory=dict)
+    # #1881: the answers a host refused as signed approvals, by agent: (stream seq, server time, exp,
+    # notes) — a note for people, no state of an ask, as the hints
+    _refused: dict[str, tuple[int, float, float, list[askrefused.Refused]]] = field(default_factory=dict)
     # agent -> Attestation (the login service's record, RT-6.41)
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # agent -> (stream sequence, server time, the machine's name, the owner token of the
@@ -275,6 +278,7 @@ class Fleet:
             self._claim_seen.clear()
             self._asks.clear()
             self._hints.clear()
+            self._refused.clear()
             self._roles.clear()
             # the machine records stand (#1623): the replay re-delivers every one, and an
             # agent that left no home behind still runs somewhere
@@ -299,7 +303,7 @@ class Fleet:
                     members[t[3]] = (ack.stream_seq, ack.time)
                     return True
                 return False
-            if (len(t) in (4, 6) and t[0] == p and t[1] in ("ask", "askhint", "wish", "role")
+            if (len(t) in (4, 6) and t[0] == p and t[1] in ("ask", "askhint", "askrefused", "wish", "role")
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 return self._on_home_record(t, data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "machine" and agent_ok(t[3])):
@@ -571,6 +575,7 @@ class Fleet:
         self._prune_claims(edge)
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(a, row) > self.server_now}
         self._prune_hints()
+        self._prune_refused()
         self._notices = {k: row for k, row in self._notices.items()
                          if row[1].exp > self.server_now}
         for ch in list(self._members):
@@ -925,9 +930,12 @@ class Fleet:
     # --- the asks (RT-6.43 step 6; ADR-015 addition of 2026-11-25, points 8 to 11) --------
 
     def _on_ask_record(self, kind: str, home: str, agent: str, data: bytes, ack: Any) -> bool:
-        """The ask record of an agent (RT-6.43 step 6) or its ask hint record (RT-6.11 step 11)."""
+        """The ask record of an agent (RT-6.43 step 6), its ask hint record (RT-6.11 step 11) or its
+        refused record (#1881, RT-6.56 step 5b)."""
         if kind == "askhint":
             return self._on_hint(agent, data, ack)
+        if kind == "askrefused":
+            return self._on_refused(agent, data, ack)
         try:
             # an ask over NATS (plan B piece 6) by its NATS post id, which must
             # name a post of this record's own home (#380)
@@ -965,6 +973,28 @@ class Fleet:
     def _prune_hints(self) -> None:
         self._hints = {a: row for a, row in self._hints.items() if row[2] > self.server_now}
 
+    def _on_refused(self, agent: str, data: bytes, ack: Any) -> bool:
+        """A refused record (#1881, RT-6.56 step 5b): which answers to the asks of `agent` its host
+        refused as signed approvals, and the rule that refused each. A note for people: it changes no
+        ask and approves nothing. Dropped whole when it is off the form, counted like any record
+        outside the rules."""
+        try:
+            refused, _iat, exp = askrefused.decode(data)
+        except askrefused.RefusedError:
+            if self.count is not None:
+                self.count()
+            log.warning("console: a refused record of %s dropped: not format v1 or past its bounds", agent)
+            return False
+        seq0, at0, _exp0, _r = self._refused.get(agent, (0, 0.0, 0.0, []))
+        if (ack.time, ack.stream_seq) <= (at0, seq0):
+            return False
+        # as the hint record: never later than its own validity after the server stored it
+        self._refused[agent] = (ack.stream_seq, ack.time, min(exp, ack.time + askrefused.REFUSED_VALID_SEC), refused)
+        return True
+
+    def _prune_refused(self) -> None:
+        self._refused = {a: row for a, row in self._refused.items() if row[2] > self.server_now}
+
     def _unsigned_reaction(self, agent: str, ask_id: str) -> dict[str, Any]:
         """`{"unsigned_reaction": {emoji, at in ms}}` for the unsigned 👍/👎 the asking host dropped on
         this ask, else `{}`: the key is only there where there is one."""
@@ -973,6 +1003,20 @@ class Fleet:
             return {}
         return next(({"unsigned_reaction": {"emoji": h.emoji, "at": h.at * 1000}}
                      for h in row[3] if h.ask == ask_id), {})
+
+    def _refusal(self, agent: str, ask_id: str, anchor: str | None, may_answer: bool) -> dict[str, Any]:
+        """`{"refused": "<rule>", "refused_at": <seconds>}` for the note that the asking host refused this
+        person's signed answer to this ask (#1881), else `{}`: only where a note names that ask and that person —
+        their own anchor, as the login's record of their credential gives it, never a login name — and that person
+        may answer the ask; the two keys go together. A rule the console does not know is passed on as the host
+        stated it: the app shows nothing for it."""
+        if not may_answer or not anchor:
+            return {}
+        row = self._refused.get(agent)
+        if row is None or row[2] <= self.server_now:
+            return {}
+        return next(({"refused": n.rule, "refused_at": n.at}
+                     for n in row[3] if n.ask == ask_id and n.who == anchor), {})
 
     @staticmethod
     def _live_exp(row: tuple[int, float, str, AskRecord]) -> float:
@@ -1320,6 +1364,9 @@ class Fleet:
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
                     self._foreign(agent, ask, rows[-1], me)
+                # #1881: after `_foreign`, which may take the answer right away (ADR-045): the note
+                # goes only where the row's person may answer the ask
+                rows[-1].update(self._refusal(agent, ask.mm, me, rows[-1]["may_answer"] is True))
         return self._ranked(rows)
 
     def _ranked(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

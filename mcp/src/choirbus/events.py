@@ -58,6 +58,10 @@ class ReactionEvent:
     # RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time: it ran out
     # before this process read it. A notice that approves nothing; set only by the port's own check, never `signed`.
     expired: bool = False
+    # RT-6.56 step 5b (#1881): the same for an approval this host refused — the rule of approvals.verify that refused
+    # it (`card`, `iat-future`, `not-pinned`, `signer`, `certificate`). A notice that approves nothing; set only by the
+    # port's own check, never `signed`.
+    refused: str = ""
     # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
     mark: Any = field(default=None, compare=False, repr=False)
 

@@ -436,7 +436,8 @@ def test_user_entry_grants_what_perms_go_grants():
     """perms.go is the original: a right added there and not here makes the rig's
     sessions fail on a refused publish. Every subject it grants for the home channel
     is the entry's, and the entry grants nothing more (0.131.0 added the ask hint and
-    the ask state, #1293, and the rig lacked them; 0.134.0 the crown holder's role record, #1643)."""
+    the ask state, #1293, and the rig lacked them; 0.134.0 the crown holder's role record, #1643;
+    0.135.0 the refused answer's record, #1881)."""
     perms = (REPO / "services" / "auth" / "internal" / "callout" / "perms.go").read_text()
     body = perms[perms.index("func (s Subjects) permissions("):]
     body = body[:body.index("\n}\n")]

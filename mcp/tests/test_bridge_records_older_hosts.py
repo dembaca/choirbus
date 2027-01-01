@@ -478,7 +478,10 @@ PROVEN = {
         # record changed: the tags pass again
         # A person's post waits for no read made for other posts: the walk reaches what that changed; no reader
         # of a bridge record changed: the tags pass again
-        "bf78e5bfdafd81a40e028046d1f1c70a87ce06b99c89a798d587ecbfe2fcaeed",
+        # #1881 (0.135.0): the walk reaches approvals, whose `_check_ask` gained the rule `other-ask`; the records
+        # are unchanged and the tags read them as before, recomputed here: the tags pass
+        # merged #1881 into chain/0135-console (dev b34bdfed2): both sides above, recomputed: the tags pass
+        "17c744440c607d97d74bdcc430050d1332e07187d6424fc5592514c5aa53b980",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
