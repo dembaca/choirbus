@@ -566,6 +566,21 @@ def test_a_cold_range_that_ended_as_an_error_without_a_cursor_is_not_kept() -> N
     assert asked == ["", _id(9), _id(6), _id(3)]             # from the top, page by page
 
 
+def test_a_cold_range_that_ended_as_an_error_with_a_cursor_is_kept() -> None:
+    """`_cold_answer` (#1861): a cold walk that ends as an error below its first page has a
+    cursor to go on from, so the range is kept with it."""
+    base = _channel(12, 3)                                   # 12 posts, pages of 3
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        return (None, []) if before else await base(before, timeout)  # no page below the first
+
+    kept: list[Known] = []
+    got = asyncio.run(history_cache.walk(read, None, 0, 25,
+                                         commit=lambda known, _applied: kept.append(known), time_of=_at))
+    assert (got.ended, got.cursor) == (ERROR, _id(9))
+    assert kept and kept[-1] is got
+
+
 # --- the shared walk: `Flights.run` ------------------------------------------------------
 
 def test_a_walk_ended_by_another_callers_cancellation_is_no_answer() -> None:
