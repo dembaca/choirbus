@@ -436,8 +436,9 @@ class _RecordLate(NatsPortError):
 
 
 class _EchoLost(NatsPortError):
-    """The post was published, but its own copy (its echo) did not come back in time: it is
-    on the bus, its id is not known."""
+    """The post was sent, but its own copy (its echo) did not come back in time: it may or may
+    not be stored, its id is not known (RT-6.36 step 3). A post in flight at a stream leader's failure
+    is lost, and nobody is told but this check; a slow echo reads the same."""
 
 
 def _note_reach(channel: str, reach: history_cache.Reach, pages: int) -> None:
@@ -3695,7 +3696,7 @@ class NatsPort:
                 return await asyncio.wait_for(echo, self._echo_wait)
             except TimeoutError:
                 raise _EchoLost("the post was sent over NATS, but its own copy did not come back: "
-                                "its id is not known") from None
+                                "it may not be stored, its id is not known") from None
         finally:
             self._echoes.pop(nonce, None)
 

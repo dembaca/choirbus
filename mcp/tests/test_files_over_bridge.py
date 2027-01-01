@@ -666,8 +666,9 @@ async def test_the_copy_result_reaches_the_agent(monkeypatch: pytest.MonkeyPatch
 
 async def test_a_post_whose_echo_is_lost_keeps_its_ids_and_says_do_not_post_again(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """Published, but its own copy did not come back in time: the post is on the bus and the
-    bridge may attach its files, so the ids stay taken and the result says not to post again."""
+    """Sent, but its own copy did not come back in time (RT-6.36 step 3, RT-6.33): the post may or may not be
+    stored and the bridge may attach its files, so the ids stay taken and the result says not
+    to post again."""
     port, inner, fake = _world8(monkeypatch)
     script = Script()
     monkeypatch.setattr(natsfiles, "request", script)
@@ -679,10 +680,10 @@ async def test_a_post_whose_echo_is_lost_keeps_its_ids_and_says_do_not_post_agai
     port._echo_wait = 0.05
     _upload()
     out = json.loads(await server.post_message("the log", files=[FILE_ID]))
-    assert "its id is not known" in out["copy_error"]
+    assert "its id is not known" in out["copy_error"] and "may not be stored" in out["copy_error"]
     assert out["copy_note"] == "sent, its id is not known: do not post again"
     assert len(_sent(fake, "post")) == 1 and script.asked == [] and inner.mm_calls == []
-    assert FILE_ID not in attach._pending  # the post is on the bus: its ids are spent
+    assert FILE_ID not in attach._pending  # the post may be on the bus: its ids are spent
 
 
 async def test_a_copy_result_no_longer_kept_says_do_not_post_again(

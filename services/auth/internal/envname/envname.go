@@ -87,6 +87,8 @@ var renamed = map[string][]string{
 	// New with a person's own passkeys (ADR-024 amendment, RT-6.55): no old spelling.
 	"CB_AUTH_CONSOLE_RP_ID":  nil,
 	"CB_AUTH_CONSOLE_ORIGIN": nil,
+	// New with the replica count of the streams and buckets (#1253, RT-6.45): no old spelling.
+	"CB_AUTH_JS_REPLICAS": nil,
 	// New with the trust objects' carrier (ADR-024): no old spelling.
 	"CB_AUTH_TRUST_PREFIX": nil,
 	// New with the console's permission prompts (ADR-015 amendment): no old spelling.

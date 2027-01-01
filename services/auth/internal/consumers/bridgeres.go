@@ -57,7 +57,7 @@ func (m *Manager) EnsureBridgeResources(ctx context.Context) {
 		switch {
 		case err == nil:
 			return true
-		case noAnswer(err):
+		case rightsMissing(err):
 			m.log.Warn("consumers", "event", "bridge resource not made", "what", what,
 				"reason", "no answer from JetStream: the login service's JetStream user needs "+
 					"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE, $JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN and "+
@@ -95,7 +95,7 @@ func (m *Manager) ensureBridgeBucket(ctx context.Context, name, cfg string) erro
 		case !isAPI(err, errStreamNotFound):
 			return err
 		}
-		err = m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
+		err = m.create(ctx, name, cfg)
 		if err == nil {
 			m.log.Info("consumers", "event", "bridge bucket made", "stream", name)
 			return nil

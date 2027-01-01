@@ -17,6 +17,9 @@ imagePullSecrets: []
 # --- the login service (services/auth) ---------------------------------------------------
 # One replica, never a value: its locks live in the process (ADR-033, point 5).
 auth:
+  # true runs no login service pod (replicas 0): only for a new release whose NATS streams are
+  # restored before the service starts (operator guide, "Scale NATS from one node to three").
+  paused: false
   image:
     repository: ghcr.io/dembaca/choirbus-auth
     # The pack step of publish.yml replaces the marker with the digest of the image it built
@@ -155,6 +158,32 @@ auth:
 # operator sets up (the setup guide lists what).
 nats:
   bundled: true
+  # How many NATS nodes the StatefulSet runs: 1 (the default), 3 or 5, anything else stops the
+  # render. Above 1 the chart adds the cluster routes (6222, pod network only), a
+  # PodDisruptionBudget and a spread over nodes, and tells the login service to replicate its
+  # streams (CB_AUTH_JS_REPLICAS). Three guards, each stops the render until answered (README,
+  # "More than one NATS node"): cluster.tls.secretName, clusterPreview, cluster.backupDone.
+  replicas: 1
+  # Not released: a person's answer is confirmed stored only once ADR-046 is built. true says the
+  # operator accepts that (a lab); needed above 1 replicas.
+  clusterPreview: false
+  cluster:
+    # Mutual TLS on the routes is required above 1 replicas (whoever opens a route joins as a
+    # server and sees everything): an existing Secret with ca.crt, tls.crt and tls.key; the
+    # certificate needs the SANs *.<release>-nats-headless (and the same with .<namespace>.svc),
+    # client and server usage, signed by that CA (README).
+    tls:
+      secretName: ""
+    # true: this release is NEW (a new name, new volumes) and the old release's streams are backed
+    # up and will be restored into it (operator guide, "Scale NATS from one node to three", steps 1
+    # to 7); a three-node cluster does not adopt a single node's data. Never for a release that
+    # runs on a volume of its own already.
+    backupDone: false
+    # StatefulSet minReadySeconds above 1 replicas: a rolling update waits this long after a node is
+    # ready before it restarts the next, because the readiness probe is green before the node has
+    # caught up. It does not cover a node that needs longer (README). Holds only on Kubernetes 1.34
+    # or newer, which the render of a cluster asks for.
+    minReadySeconds: 30
   # Pinned by digest (the development stack's pin).
   image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
   # Public keys only (nkeys and the curve key), made before the first install with nsc or nk

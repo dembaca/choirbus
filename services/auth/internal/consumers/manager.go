@@ -66,6 +66,9 @@ type Config struct {
 	Trust    string // subject prefix of the trust objects (ADR-024); "": DefaultTrustPrefix
 	Prompts  string // subject prefix of the permission prompts (console permission prompts); "": DefaultPromptsPrefix
 	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
+	// Replicas is CB_AUTH_JS_REPLICAS (RT-6.45): 0 unset (existing streams are left alone, new ones
+	// get 1), else 1, 3 or 5 for new streams and, by EnsureReplicas, existing ones.
+	Replicas int
 	// Sizes of the streams in bytes; 0 takes the defaults.
 	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes, TrustMaxBytes, KeysMaxBytes, PromptsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
@@ -193,6 +196,9 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	if err := cfg.checkPrefixes(); err != nil {
 		return nil, err
 	}
+	if cfg.Replicas != 0 && !ValidReplicas(cfg.Replicas) {
+		return nil, fmt.Errorf("consumers: replicas %d: only 1, 3 or 5", cfg.Replicas)
+	}
 	log := cfg.Log
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -288,6 +294,8 @@ func (e *apiError) Error() string {
 const (
 	errStreamNameInUse  = 10058
 	errStreamNotFound   = 10059
+	errNotReady         = 10008
+	errPeersDown        = 10005 // JSClusterNoPeersErrF: no suitable peers for placement, peer offline
 	errConsumerNotFound = 10014
 	errMessageNotFound  = 10037 // a direct get's "no message stored on the subject"
 )
@@ -374,14 +382,14 @@ func (m *Manager) ensure(ctx context.Context, name, cfg, subject string) error {
 		var info struct {
 			Config map[string]any `json:"config"`
 		}
-		err := m.api(ctx, "$JS.API.STREAM.INFO."+name, nil, &info)
+		err := m.apiReady(ctx, name, "$JS.API.STREAM.INFO."+name, &info)
 		switch {
 		case err == nil:
 			return checkStream(name, subject, info.Config)
 		case !isAPI(err, errStreamNotFound):
 			return streamErr(name, err)
 		}
-		err = m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
+		err = m.create(ctx, name, cfg)
 		if err != nil && !isAPI(err, errStreamNameInUse) {
 			return streamErr(name, err)
 		}
@@ -398,7 +406,11 @@ func (m *Manager) ensure(ctx context.Context, name, cfg, subject string) error {
 // times out (an upgrade that adds a stream, STATS for RT-6.43, needs two new
 // rights before the service starts).
 func streamErr(name string, err error) error {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders) {
+	var answered *apiError
+	if errors.As(err, &answered) {
+		return fmt.Errorf("stream %s: %w", name, err) // JetStream answered: its answer is the cause, no rights text
+	}
+	if noAnswer(err) {
 		return fmt.Errorf("stream %s: no answer from JetStream (%w): the login service's JetStream user needs publish on $JS.API.STREAM.INFO.%s and $JS.API.STREAM.CREATE.%s",
 			name, err, name, name)
 	}

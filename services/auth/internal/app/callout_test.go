@@ -18,6 +18,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/callout"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/jsready"
 )
 
 func env(over map[string]string) *envname.Env { return envname.New(envname.Map(envMap(over)), nil) }
@@ -291,6 +292,20 @@ func TestConsumerManagementSettings(t *testing.T) {
 	if err != nil || s.JSURL != "tls://js.example:4222" {
 		t.Fatalf("own URL: %+v, %v", s, err)
 	}
+	// RT-6.45 (#1253): CB_AUTH_JS_REPLICAS unset is 0, set only 1, 3 or 5.
+	if s, _, err := LoadSettings(env(nil)); err != nil || s.JSReplicas != 0 {
+		t.Fatalf("unset replicas: %+v, %v", s, err)
+	}
+	for v, want := range map[string]int{"1": 1, "3": 3, "5": 5, " 3 ": 3} {
+		if s, _, err := LoadSettings(env(map[string]string{"CB_AUTH_JS_REPLICAS": v})); err != nil || s.JSReplicas != want {
+			t.Errorf("replicas %q: %+v, %v", v, s.JSReplicas, err)
+		}
+	}
+	for _, v := range []string{"0", "2", "4", "6", "-1", "abc", "3.0", "1,3"} {
+		if _, _, err := LoadSettings(env(map[string]string{"CB_AUTH_JS_REPLICAS": v})); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_JS_REPLICAS") {
+			t.Errorf("replicas %q: %v", v, err)
+		}
+	}
 	for name, over := range map[string]map[string]string{
 		"plain URL off lo":   {"CB_AUTH_JS_URL": "nats://js.example:4222"},
 		"URL that is no URL": {"CB_AUTH_JS_URL": "nonsense"},
@@ -520,5 +535,43 @@ func TestAnUnsetLobbyWarnsOnceAtTheStart(t *testing.T) {
 	WarnLobbyUnset(Settings{Callout: callout.Config{Lobby: "agents"}}, log)
 	if buf.Len() != 0 {
 		t.Errorf("a set lobby warned: %s", buf.String())
+	}
+}
+
+// RT-6.45 (#1253): with the replica count set above 1 the start may wait for a cluster that is still starting.
+func TestTheStartWaitsLongerOnlyWithAReplicaCount(t *testing.T) {
+	if got := startTimeout(0); got != 30*time.Second {
+		t.Fatalf("unset: %v", got)
+	}
+	if got := startTimeout(1); got != 30*time.Second {
+		t.Fatalf("1 changes nothing, so it waits no longer: %v", got)
+	}
+	for _, n := range []int{3, 5} {
+		if got := startTimeout(n); got != 30*time.Second+jsready.Budget {
+			t.Fatalf("%d: %v", n, got)
+		}
+	}
+}
+
+// RT-6.45 (#1253): above 1 replica the start's waits share one budget; at 1 or unset each has its own.
+func TestStartContextSharesOneBudgetOnlyAboveOne(t *testing.T) {
+	b, f, m := jsready.Budget, jsready.First, jsready.Max
+	jsready.Budget, jsready.First, jsready.Max = 150*time.Millisecond, time.Millisecond, 4*time.Millisecond
+	t.Cleanup(func() { jsready.Budget, jsready.First, jsready.Max = b, f, m })
+	busy := func(context.Context) error { return errors.New("busy") }
+	always := func(error) bool { return true }
+	tries := func(replicas int) time.Duration {
+		ctx, cancel := startContext(context.Background(), replicas)
+		defer cancel()
+		_ = jsready.Wait(ctx, nil, "BUS", busy, always)
+		start := time.Now()
+		_ = jsready.Wait(ctx, nil, "PRESENCE", busy, always)
+		return time.Since(start)
+	}
+	if d := tries(3); d > 30*time.Millisecond {
+		t.Errorf("at 3 the second wait took %s: the first spent the budget", d)
+	}
+	if d := tries(1); d < 100*time.Millisecond {
+		t.Errorf("at 1 the second wait took %s, want a budget of its own", d)
 	}
 }
