@@ -859,6 +859,120 @@ def test_encoder_is_strict_too() -> None:
             encode(m)
 
 
+MM_ID = "a" * 26  # a Mattermost post id's form
+
+
+def _refused(m: Message, text: str) -> None:
+    """The message is refused with exactly this text, nothing else."""
+    with pytest.raises(MessageError) as ei:
+        encode(m)
+    assert str(ei.value) == text
+
+
+@pytest.mark.parametrize("m,text", [
+    (Message("dm", "x"), "unknown kind"),
+    (Message("post", 5), "text is not a string"),  # type: ignore[arg-type]
+    (Message("post", "x", root="3"), "root is not a sequence"),  # type: ignore[arg-type]
+    (Message("post", "x", root=True), "root is not a sequence"),  # type: ignore[arg-type]
+    (Message("post", "\ud800"), "text is not valid Unicode"),
+    (Message("post", "x", props={"x_a": [1]}), "props hold only strings and simple values"),  # type: ignore[dict-item]
+    (Message("post", "x", props={1: "a"}), "props hold only strings and simple values"),  # type: ignore[dict-item]
+    (Message("post", "x", props={"a": 1}), "props keys start with the bus's props prefix (CB_PROPS_PREFIX)"),
+    (Message("post", "x", props={"x_\ud800": "a"}), "props are not valid Unicode"),
+    (Message("post", "x", props={"x_a": "\udc00"}), "props are not valid Unicode"),
+    (Message("post", "x", mm_root="short"), "mm_root is a Mattermost post id, on a post without root"),
+    (Message("reaction", ref=1, emoji="x", mm_root=MM_ID), "mm_root is a Mattermost post id, on a post without root"),
+    (Message("post", "x", root=1, mm_root=MM_ID), "mm_root is a Mattermost post id, on a post without root"),
+    (Message("reaction", ref=1, emoji="x", mm_ref="short"), "mm_ref is a Mattermost post id, on a reaction without ref"),
+    (Message("post", "x", mm_ref=MM_ID), "mm_ref is a Mattermost post id, on a reaction without ref"),
+    (Message("reaction", ref=1, emoji="x", mm_ref=MM_ID), "mm_ref is a Mattermost post id, on a reaction without ref"),
+    (Message("post", "x", files=[MM_ID]), "files is not a list"),  # type: ignore[arg-type]
+    (Message("reaction", ref=1, emoji="x", files=(MM_ID,)), "only a post carries files"),
+    (Message("post", "x", files=tuple(MM_ID for _ in range(11))), "a post carries at most 10 files"),
+    (Message("post", "x", files=("short",)), "files holds Mattermost file ids"),
+    (Message("post", "x", files=(MM_ID, MM_ID)), "files names a file twice"),
+    (Message("post", "x", ref=1), "a post has no ref or emoji"),
+    (Message("post", "x", emoji="x"), "a post has no ref or emoji"),
+    (Message("reaction", emoji="x"), "a reaction needs ref"),
+    (Message("reaction", ref=1), "a reaction needs an emoji"),
+    (Message("reaction", ref=1, emoji=""), "a reaction needs an emoji"),
+    (Message("reaction", ref=1, emoji="a" * 65), "an emoji is one line of at most 64 characters"),
+    (Message("reaction", ref=1, emoji="a\nb"), "an emoji is one line of at most 64 characters"),
+    (Message("reaction", ref=1, emoji="\ud83d"), "emoji is not valid Unicode"),
+    (Message("reaction", ref=1, emoji="x", text="hi"), "a reaction has no text or root"),
+    (Message("reaction", ref=1, emoji="x", root=1), "a reaction has no text or root"),
+])
+def test_each_refusal_says_its_own_exact_text(m: Message, text: str) -> None:
+    _refused(m, text)
+
+
+def test_the_smallest_valid_message_of_each_kind_is_accepted() -> None:
+    post = Message("post")
+    assert decode(encode(post)) == post
+    reaction = Message("reaction", ref=1, emoji="x")
+    assert decode(encode(reaction)) == reaction
+    unreaction = Message("unreaction", ref=1, emoji="x")
+    assert decode(encode(unreaction)) == unreaction
+    with_files = Message("post", "x", files=(MM_ID,))
+    assert decode(encode(with_files)) == with_files
+    with_mm = Message("post", "x", mm_root=MM_ID)
+    assert decode(encode(with_mm)) == with_mm
+
+
+def test_a_reaction_named_by_its_mattermost_id_needs_no_sequence() -> None:
+    """Plan B piece 7: `mm_ref` stands where `ref` would — a reaction with the id and no sequence is
+    accepted, and it is the id that is carried (nothing refused here that was accepted before)."""
+    m = Message("reaction", emoji="x", mm_ref=MM_ID)
+    assert m.ref is None
+    back = decode(encode(m))
+    assert back == m and back.ref is None and back.mm_ref == MM_ID
+
+
+def test_a_post_with_exactly_ten_files_is_accepted() -> None:
+    """`MAX_FILES` is the bound, not one less: ten distinct ids go, the eleventh is refused."""
+    ten = tuple(MM_ID[:-1] + str(i) for i in range(10))
+    m = Message("post", "x", files=ten)
+    back = decode(encode(m))
+    assert back == m and back.files == ten
+
+
+def test_a_fault_in_the_head_wins_over_a_fault_in_the_props() -> None:
+    """The order of the checks is the wire's: kind and text are read before the props."""
+    _refused(Message("dm", "x", props={"a": 1}),
+             "unknown kind")  # nothing under the bus's props prefix, and the kind is wrong first
+
+
+def test_a_fault_in_the_mattermost_ids_wins_over_a_fault_in_the_files() -> None:
+    """`mm_root` and `mm_ref` are read before the files: a bad one says so, not the files."""
+    _refused(Message("post", "x", mm_root="short", files=[MM_ID]),  # type: ignore[arg-type]
+             "mm_root is a Mattermost post id, on a post without root")
+
+
+def test_a_fault_in_the_files_wins_over_the_shape_of_a_reaction() -> None:
+    """The files come before the shape: a reaction carrying files is refused as a post's field
+    before anyone asks for its ref."""
+    _refused(Message("reaction", files=(MM_ID,)), "only a post carries files")
+
+
+def test_an_emoji_that_is_not_a_string_is_refused_as_missing() -> None:
+    """A number where the emoji belongs is no emoji, and says what a missing one says."""
+    _refused(Message("reaction", ref=1, emoji=5),  # type: ignore[arg-type]
+             "a reaction needs an emoji")
+
+
+def test_a_message_with_two_faults_fails_with_the_first_faults_text() -> None:
+    """Order counts: the same message must fail with the same text before and after any split."""
+    _refused(Message("dm", 5), "unknown kind")  # kind before text  # type: ignore[arg-type]
+    _refused(Message("post", 5, root="3"), "text is not a string")  # text before root  # type: ignore[arg-type]
+    _refused(Message("post", "x", props={"a": 1}, mm_root="short"),
+             "props keys start with the bus's props prefix (CB_PROPS_PREFIX)")  # props before mm_root
+    _refused(Message("reaction", text="hi", emoji="x"), "a reaction needs ref")  # ref before text
+    _refused(Message("reaction", text="hi"), "a reaction needs ref")  # ref before emoji and text
+    _refused(Message("reaction", ref=1, text="hi"), "a reaction needs an emoji")  # emoji before text
+    _refused(Message("reaction", ref=1, emoji="a" * 65, text="hi"),
+             "an emoji is one line of at most 64 characters")  # emoji before text
+
+
 def test_parse_ack_binds_stream_and_consumer() -> None:
     v1 = "$JS.ACK.BUS.me_dm.1.17.5.1795388483779185000.0"
     v2 = "$JS.ACK._.HASH.BUS.me_dm.1.17.5.1795388483779185000.0.tok"
