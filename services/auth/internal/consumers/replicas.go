@@ -126,7 +126,8 @@ func (m *Manager) createOnce(ctx context.Context, name, cfg string) error {
 
 // A durable consumer is given no replica count: nats-server places it on its
 // stream's nodes (only a non-durable one gets 1), CONSUMER.INFO reports
-// num_replicas 0 for it, and the service's consumers are all durable
+// num_replicas 0 for it, and the service's lasting consumers are all durable (the
+// alias check's one-second consumer in callout is not, and gets 1)
 // (TestAPlainDurableConsumerFollowsItsStreamAndSurvivesItsLeader, file and memory).
 
 // EnsureReplicas brings each of the named streams (a bucket's is KV_<bucket>)

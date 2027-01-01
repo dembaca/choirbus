@@ -237,11 +237,36 @@ func TestACluster(t *testing.T) {
 	if si, err := js.StreamInfo(AskCardsStream); err != nil || si.Config.Replicas != 1 {
 		t.Fatalf("ASKCARDS at 1: %+v %v", si, err)
 	}
+	// A message stored at 1 is still there at 3: the update changes the count alone.
+	before, err := js.StreamInfo(AskCardsStream)
+	if err != nil || len(before.Config.Subjects) == 0 {
+		t.Fatalf("ASKCARDS subjects: %+v %v", before, err)
+	}
+	subject := strings.NewReplacer("*", "x", ">", "x.x.1").Replace(before.Config.Subjects[0])
+	// the stream takes no acks (no_ack): a plain publish, then wait until it is stored
+	if err := nc.Publish(subject, []byte(`{"card":1}`)); err != nil {
+		t.Fatalf("publish to %s: %v", subject, err)
+	}
+	for stored := time.Now().Add(10 * time.Second); ; {
+		if si, err := js.StreamInfo(AskCardsStream); err == nil && si.State.Msgs == 1 {
+			break
+		}
+		if time.Now().After(stored) {
+			t.Fatalf("the message to %s was not stored at 1", subject)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	m3.EnsureReplicas(ctx, []string{AskCardsStream})
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		si, err := js.StreamInfo(AskCardsStream)
 		if err == nil && si.Config.Replicas == 3 && peers(si.Cluster) == 3 {
+			if si.State.Msgs != 1 {
+				t.Fatalf("ASKCARDS at 3 holds %d messages, not the one stored at 1", si.State.Msgs)
+			}
+			if got, err := js.GetMsg(AskCardsStream, si.State.FirstSeq); err != nil || string(got.Data) != `{"card":1}` {
+				t.Fatalf("ASKCARDS at 3: the message stored at 1 reads %+v %v", got, err)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
