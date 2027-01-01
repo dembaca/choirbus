@@ -100,7 +100,8 @@ Needs: each mandate signed again once the hosts are on 0.134.0.
 - **Internal clean-up, with no change in behaviour (#1550, #1828):** the testrig's Mattermost stand-in is gone, and two login service tests wait for their posts to be stored before they read the stream.
 - **An answer that is not certain no longer counts (RT-6.11, RT-6.65, #1872):** the ask lapses, the agent hears `ask_lapsed` and asks anew. A no and a withdrawal always go on. This replaces 0.133.0's rule for a changed choice. 👎 on an ask with two answers other than go and no-go is the second answer, not a no.
 - **The bridge proves its copies in the history answer (ADR-046, RT-6.42 step 11, #1689, #1642):** each part of the answer says which of its posts are the bridge's own, with each copy's sender and time. A person's reply or reaction to a copy under the bridge's shared bot, or under a bot whose record is gone, stays with the post it answers, and after a restart `get_thread` and `list_recent` read back the copies of an agent without a bot of its own. The bridge's word serves reading and attribution only: it sets no trust, wakes nobody and makes no task. A host up to 0.133.0 passes the new keys by, a 0.134.0 host with an older bridge goes by the bots' records. Update the bridge before the hosts.
-- **A copy counts only when its origin is proven (RT-6.63 step 5).** A time the bridge names that is not the one the host holds makes no copy, nor does a Mattermost post older than the post it would copy, under whichever bot it stands; an answer whose own time lies more than 10 minutes before the ask approves nothing and comes `expired`.
+- **A copy counts only when its origin is proven (RT-6.63 step 5).**
+- A number used again is another post. A copy is never older than its original. An answer counts only for an ask that was put before it.
 
 ### Removed
 
