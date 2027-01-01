@@ -8843,9 +8843,11 @@ sources ([the risk register](11-risks-and-technical-debt.md#111-risk-register), 
 
 ## ADR-034: A person's own agents steered by ACP through NATS
 
-**Status:** Proposed 2026-12-15; not built. The owner's word of that day ("passt für mich. ADR
+**Status:** Proposed 2026-12-15; not built (`dev` holds no code of it; a trial is on the branch
+`feat/1473-acp`, [below](#adr-034-trial-2026-12-28)). The owner's word of that day ("passt für mich. ADR
 anlegen", thread of bus post n1:masterplan:22096) is for writing this decision down, not for
-building it: nothing here is accepted as a build, and no release plans it. It rests on an
+building it: nothing here is accepted as a build. No release planned it then; its issue (#1473)
+has since been put on release 0.135.0. It rests on an
 experiment in the owner's lab
 ([the input record](../proposals/acp-over-nats/README.md)).
 
@@ -8863,6 +8865,21 @@ experiment in the owner's lab
   signed object for a person's task to their own agent (no ADR has one), and the list of
   spent nonces at the host (ADR-022 point 5 designs it for approvals; the built signed objects
   of ADR-024 carry a nonce and are told apart by their time, no list is kept).
+- **Checked again on 2027-01-02 against `dev`** (before 0.135.0):
+  - No ACP host, no receiver and no object for a start or a person's task exists
+    (`mcp/src/choirbus/signedobj.py`, `KINDS` and `APPROVAL_SCHEMAS`).
+  - The signed permission verdict **is built and in use** since 0.132.0 (#1380,
+    [RT-6.13 steps 10 and 11](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
+    It answers a prompt that Claude Code relays through a session started as a channel
+    (`signed-verdict`: home, agent, Claude Code's five-letter request id, tool, digest of the
+    text, `allow`). It has no ACP session id and no option id, so it does not sign an ACP
+    `session/request_permission`; its check of the gesture, its digest and its nonces are what
+    point 8 can build on.
+  - The session key's certificate covers the class `effect` only, for at most 8 hours
+    (`APPROVAL_SCHEMAS["session-key"]`, `SESSION_KEY_LIFE`). A `session/prompt` signed with it
+    (point 6) therefore needs a new object and a word on which certificate covers it.
+  - The tool list of ADR-021 point 2 is not built: every permission prompt is `host`, so the
+    `effect` row of point 6 has nothing to apply to yet.
 - **The start service is a later decision of its own:** a quota and limits, fixed templates
   beyond the two here, a start command signed by the owner, and what confirms a login when a
   coordinator asks for a start. This note only says where it attaches (point 3).
@@ -8912,7 +8929,8 @@ experiment in the owner's lab
 
 3. **Where the start service attaches.** Everything about who may have how many sessions
    started, for how long and at what cost hangs on the ACP host's `start`, not on the tunnel.
-   It is decided in [ADR-036](#adr-036-the-start-service-a-start-rule-the-owners-quota-and-a-start-on-a-coordinators-request).
+   It is decided in [ADR-036](#adr-036-the-start-service-a-start-rule-the-owners-quota-and-a-start-on-a-coordinators-request),
+   which also holds the one description of the dispatcher.
 
 4. **The login.** Logging in with the person's subscription runs once as a terminal stream
    through NATS: a pseudo-terminal in which only the adapter's own login commands start, from
@@ -9075,11 +9093,12 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 
 **Consequences and open points:**
 
-- **It depends on designs that are not built.** The session key (built since, in 0.125.0,
-  RT-6.56) and the signed verdict of ADR-022 (built in part, not in use, #1380) come first; a signed object for a person's task and for a start is new and needs
-  its own format beside ADR-022's (a kind, exactly its keys, canonical bytes). Without the
-  session key every prompt would cost a passkey gesture, which the owner's limit on constant
-  approvals rules out.
+- **It depends on designs of its own.** The session key (0.125.0, RT-6.56) and the signed
+  permission verdict (0.132.0, #1380) are built, the latter for Claude Code's relayed prompts
+  only (the notes); signed objects for a start, a person's task and an ACP permission answer are
+  new and need their own format beside ADR-022's (a kind, exactly its keys, canonical bytes).
+  Without the session key every prompt would cost a passkey gesture, which the owner's limit on
+  constant approvals rules out.
 - **A list of spent nonces at the host,** kept on disk until a word's expiry, as ADR-022
   point 5 has it for approvals. The ACP host is a second reader of the owner's pins beside
   the MCP server; where it reads them (since 0.130.0 the MCP server reads them from
@@ -9090,10 +9109,13 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
   and session. The experiment showed why the machine belongs in it: without rights per
   session a bridge in the pod answered a session on the laptop. This touches the login
   service's rights and NATS permissions and takes the full way.
-- **The frame format:** the sequence number, splitting large messages (a frame of 1.1 MB
-  failed, 900 KB passed), resuming after a NATS restart (41 frames were lost silently: a
-  stream, or resuming by sequence number), a heartbeat, and a time limit for a session whose
-  client is gone (the adapter stood without one).
+- **The frame format:** the first experiment showed the needs (a frame of 1.1 MB failed,
+  900 KB passed; 41 frames were lost silently at a NATS restart; an adapter stood without a
+  client). The trial has parts of at most 256 KiB, a sequence number and an epoch, resending and
+  named gaps, and backpressure. A time limit for a session whose client is gone is still missing.
+  The sequence and epoch headers are read before anything is verified, so whoever may publish on
+  a session's inbound subject can block the tunnel: that is availability, which point 5 leaves to
+  the rights.
 - **Re-attaching to a login:** there is no screen buffer, so the link is gone for a new
   client once the first one dies.
 - **The login's file is the most valuable thing in the system:** only the agent reads it,
@@ -9105,8 +9127,9 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
   with the plugin became an agent of its own at once. The host's template has to say on
   purpose with or without the bus, in which home and for which owner. Whether a stopped
   agent signs off its presence was not tested.
-- **A restart** is a stop and a start with a short record of the state; that record is not
-  designed here.
+- **A restart** is a stop and a start with the state record
+  ([ADR-036](#adr-036-the-start-service-a-start-rule-the-owners-quota-and-a-start-on-a-coordinators-request)
+  point 7).
 - **Two points the input left differently, decided here by the accepted ADRs:**
   - **A start by the session key.** The input signed `start` like a prompt. ADR-021 makes
     code started on a host `host`, action `run`, and ADR-022 gives `host` a fresh gesture and
@@ -9119,6 +9142,67 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 - **Not tested:** renewing the login over hours and days, several persons or sessions at
   once, Kata isolation, the route through a model gateway, load, the keyboard's feel in
   longer logins, the laptop's real connection to NATS with TLS and a login.
+
+<a id="adr-034-trial-2026-12-28"></a>
+**The trial of 2026-12-28** (#1473; branch `feat/1473-acp`, not merged into `dev`; its record is
+`experiments/acp-nats/README.md` there). A real Claude Code (adapter
+`@agentclientprotocol/claude-agent-acp` 0.120.1) ran in a corral sandbox and was used only over a
+NATS server of its own. A signed start and a signed prompt, the streamed answer, a permission
+question answered no (the file was not written) and yes (it was), a cancel in the middle of an
+answer and a clean end worked; nothing was left running.
+
+- **The permission mode.** Without a setting the adapter starts Claude Code in the mode `auto`,
+  where a write ran with no question to the client. So the host accepts a session only in
+  `default`, refuses a `session/new` or `session/load` answered in another mode or without one,
+  and ends a session whose agent reports another. The agent can write its own settings, so the
+  host's check is the guard, not the settings file. A change of mode is noticed only when the
+  agent reports it; the sandbox stays the hard limit, the permission question comes on top.
+  The client is offered `allow_once` and `reject_once` only (point 8).
+- **Not as designed here.**
+  - The host ran **inside** the agent's sandbox, against the laptop profile above. The agent
+    could read the host's NATS password and state: speak to the client as the host, show a
+    harmless question under the id of a real pending one, or empty the nonce store. The host
+    belongs outside.
+  - The permission answer was **not signed**, against points 6 and 8; only the NATS users
+    decided who may send it. A signature over the call the host holds also makes a forged
+    question useless: its digest does not match.
+  - Start and prompt were signed with a **software test key** pinned in a file of the trial, not
+    with a passkey, a session key or the owner's pin.
+  - The trial's Claude Code had a configuration of its own without the person's plugins, so
+    without the bus. The login over NATS (point 4), `session/load` after a host restart, TLS and
+    a login at NATS were not run.
+- **What the trial taught for the build.** The host passes named variables of the sandbox to the
+  agent and refuses credential and loader names; corral reads `.corral.yml` from the directory it
+  starts in; lists of a person's global corral configuration cannot be removed by a project's, so
+  the start gives corral a configuration of its own; the nonce store needs a directory only its
+  user reads, and the host should say at its start when it cannot use it; before a run the
+  sandbox's reach should be checked.
+
+**Proposed order (2026-12-28, not decided): the laptop first, Kubernetes after it.** The host, its
+closed list of methods, the signatures, the nonces and the required mode are one core for both.
+Before real use: the host outside the sandbox, the sandbox's reach checked, the permission answer
+signed, and NATS with TLS and a login. The dispatcher proposed the same day is described in
+[ADR-036](#adr-036-direction-2026-12-28).
+
+**Open questions for the owner** (2027-01-02; the dispatcher's are in ADR-036):
+
+1. **Order.** The trial proved the path on a laptop, nothing in Kubernetes. *Recommended:* build
+   and use the laptop profile first. Laptop first? **yes / no**
+2. **Allowed permission modes.** Only `default` passes today; `plan` is stricter and ends the
+   session too. *Recommended:* allow `default` and `plan`, nothing else. **yes / no**
+3. **File writes.** Today the console signs no prompt with file content; that is answered
+   at the terminal (RT-6.13 step 11). A session through the tunnel has no terminal, and point 8
+   answers `cancelled` what cannot be read in full, so no such write could be allowed.
+   *Recommended:* for the tunnel, show the whole call with the file's content up to a size limit
+   and let it be signed; a larger call and one that names a credential stay refused.
+   **yes / no**
+4. **The bus login of a started session** (point 13, open for a start by the owner). A start rule
+   already counts as that confirmation (ADR-036, question 2 decided). *Recommended:* the owner's
+   signed `start` counts too. **yes / no**
+5. **Claude configuration of a tunnel session.** The person's own brings their hooks, plugins and
+   permission mode. *Recommended:* a directory of its own per template, holding the bus plugin.
+   **own / person's**
+
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
@@ -9449,6 +9533,13 @@ n1:ai-agent-bus-dev:24704). It is the later decision ADR-034 point 3 names.
   on disk until `exp`, at most 4096, fail closed; RT-6.56); the console's signing page is
   #1116, merged for 0.125.0. A tool list at the host that makes a permission prompt `effect`
   (ADR-021 point 2) is not built: every permission prompt is `host` today.
+- **Checked again on 2027-01-02 against `dev`:** still no ACP host, no start service and no
+  signed object for a start or a start rule. ADR-025's standing rule, the pattern of point 4, has
+  no object in `mcp/src/choirbus/signedobj.py` either; the built signed records with a term are
+  `follow` and `mandate`. The tool list of ADR-021 point 2 is still not built, and the host's
+  nonce store (`approvals.NonceStore`) now also keeps which answer spent a nonce. The signed
+  permission verdict is built (0.132.0, #1380;
+  [ADR-034's notes](#adr-034-a-persons-own-agents-steered-by-acp-through-nats)).
 - **Where the input and the accepted decisions do not agree** (reported, not smoothed; each
   is an open point for the owner):
   1. **"Not built" for ADR-022 is out of date.** The draft names the session key and the
@@ -9684,6 +9775,99 @@ decisions in bus post n1:ai-agent-bus-dev:24703; each question as it stood, its 
    owner's name, and the quota is counted centrally.
    **Decided:** no dispatcher for many owners with an operator's list; it is not allowed. It
    stays one instance per owner in her own namespace, with a list she signs.
+
+<a id="adr-036-direction-2026-12-28"></a>
+**The dispatcher as the owner's direction of 2026-12-28** (a proposal, not decided; #1473). The
+goal is autonomy in tasks: an agent whose context is full is replaced, and a task that needs more
+or other agents gets them, as a horizontal autoscaler does within limits. Where it departs from
+the decision above and the six answers, the decision and the answers stand until the owner says
+otherwise (the open questions below).
+
+*What fits the decision and adds to it:*
+
+- **Templates carry a field `harness`:** Claude Code first, later pi, OpenCode, Mistral Vibe. One
+  small adapter per harness in the host: its start command, how its permission mode is set and
+  checked, what its permission requests look like. No start without a mode the host can check and
+  without a sandbox. This extends point 2.
+- **Several dispatchers per machine,** one per directory, each with its own name in its control
+  subject (person, machine, dispatcher), its own limits, state and nonce store, each counting only
+  its own agents and belonging to one home; a lock in the host's state, by the directory's real
+  path, keeps out a second one. Lock, nonces and limits lie outside the working directory. The
+  host starts nothing once a layer of corral's configuration in the directory (`.corral.yml`,
+  `.corral.local.yml`, profiles) differs from what it was at the host's start.
+- **Scaling down** stops only a chosen idle agent, with time for its handover. Only the
+  dispatcher writes the number of agents.
+- **Tasks come over the bus** under today's rules (`TASK`s, mandates, follows, `ask_human` for
+  anything risky). The signature stays for what the person sends into a session directly: a
+  prompt and the answer to a permission request.
+- **The console** shows a dispatcher as a group inside its home, for display only: no rights, no
+  channel of its own. A dispatcher has a presence, also with no agent running: name, machine, only
+  the directory's last part, and its numbers per template. An agent's presence names its
+  dispatcher and, on a replace, whom it replaces; it is grouped only when that same person's
+  dispatcher names it too. Machine and directory are seen by owners and operators only, as built
+  for where an agent runs (#1623).
+- **Kubernetes, the same principles:**
+
+  | Laptop | Kubernetes |
+  |---|---|
+  | Dispatcher | A controller per namespace |
+  | Template | One Deployment each: image by digest, fixed command and prompt |
+  | Highest number per template | `maxReplicas` in the controller's config |
+  | Highest number in all | ResourceQuota `count/pods` |
+  | Lowest number | Kept by the controller |
+  | Starts per hour | The controller's rate limit, like HPA `behavior.scaleUp.policies` |
+  | One per directory | One controller per namespace, a `Lease` where needed |
+  | corral | RuntimeClass (Kata or gVisor), Pod Security `restricted`, NetworkPolicy |
+  | Only NATS and the model API | NetworkPolicy filters by IP: an egress proxy or FQDN rules |
+  | Scaling down an idle agent | Delete that pod and lower `replicas` together, or deletion cost (`controller.kubernetes.io/pod-deletion-cost`) |
+  | Time for its handover | A `preStop` hook asks for it; enough `terminationGracePeriodSeconds` |
+
+  No free pod specs and no HPA beside the controller. An admission policy lets the controller
+  patch only the deletion cost on a pod (a changed label would take it out of its ReplicaSet).
+  Agent pods get no ServiceAccount token and no rights on the Kubernetes API. The login of several
+  pods (one shared `ReadWriteMany` volume or one login each) is not tested.
+- **What is left:** a role gone wrong can fill the places up to the limits and give tasks. All
+  agents share the usage limits of one subscription, so the highest number also bounds how fast
+  they are used up.
+
+*Where it departs:*
+
+| Topic | Decision and answers | Direction of 2026-12-28 |
+|---|---|---|
+| What approves starts | A start rule signed with a fresh gesture (point 4, answer 1) | A local limits file; starting the host with it is the approval, no signed record; the host keeps the lowest number itself. This would also change ADR-034 point 6 for `start` |
+| Who steers | Agents the rule names, never the crown (answer 3) | The person, and the crown of a home the person owns (the person alone in someone else's home, never another person's agent); the host checks the crown's lease, and the person's agents of the home may publish on the control subject |
+| How a start is asked for | `request` with template and reference; the first task from the template (points 5 and 7) | Declarative: a wanted number per template; a start carries no data, the new agent takes its home's open handover of an agent of the same person (the first `ACK` wins) |
+| Limits | 2 concurrent, 10 starts a day, 2 hours' lifetime, 2 restarts an hour, depth 1, 30 days (answer 4, point 8) | Lowest and highest number per template and in all, starts per hour, the file's term (after it the lowest number); no lifetime, a busy agent is never stopped, no depth: a crown may itself be a started agent. An agent that does not answer, or wears the crown, is stopped after a term without a handover; a crown hands over first |
+| Cluster | A list the owner signs, a ConfigMap only carries it; one instance per owner; an account that creates pods from the templates and nothing else (point 11, answer 6) | Limits in a ConfigMap only the person may change; one controller and namespace per home; `deployments/scale` and pods get, list, watch, delete, patch |
+
+**What the trial of 2026-12-28 changes here**
+([ADR-034](#adr-034-trial-2026-12-28)): none of the six answers. A template must name the
+permission mode the host requires, and the host checks it. A started session waits at each
+permission question until the person signs it, which counts against its lifetime. The trial's
+Claude Code ran without the bus; point 7 needs a template that brings the bus plugin and a login,
+which is not tested. The host ran inside the agent's sandbox, which a dispatcher must not do.
+
+**Open questions for the owner** (2027-01-02):
+
+1. **What approves starts: the signed rule or a local file?** The direction drops the signature;
+   then no host can tell whether the owner or a process on the machine wrote the limits, and
+   answers 1 and 2 lose their ground. *Recommended:* the signed rule. **rule / file**
+2. **Who may ask: named agents, or also the crown?** The crown moves, and a started agent gets a
+   new name no rule knows; with depth 1 it may ask for nothing, its own replacement included.
+   *Recommended:* named agents only (answer 3 stays); replacing a full started agent waits.
+   **named / crown**
+3. **Does the lifetime stay a hard stop** (point 8), also for a busy agent? *Recommended:* yes,
+   with time for a handover before it. **yes / no**
+4. **`request` first, the declarative wanted number later?** The first is decided in outline and
+   carries the reference; the second needs the handover rule. *Recommended:* yes. **yes / no**
+5. **Cluster limits: signed by the owner, or a ConfigMap?** Who runs the cluster can change a
+   ConfigMap. *Recommended:* signed (answer 6 stays, one instance per owner, serving their homes).
+   **signed / ConfigMap**
+6. **May a session started with nobody at it run in a more permissive mode than ADR-034's
+   question 2 allows?** *Recommended:* no. **yes / no**
+7. **Do other members of a home see a dispatcher's group** (without machine and directory)?
+   *Recommended:* no, as for where an agent runs (#1623). **yes / no**
+
 
 ## ADR-037: The evidence log: a NATS client that writes what the bus carried as JSON lines
 
