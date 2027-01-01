@@ -9,6 +9,7 @@ stands in, the digest of the answer: a tag's code never changes, so the proof ho
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
 from typing import Any
 
 import pytest
@@ -37,6 +38,7 @@ def test_an_older_host_ignores_the_agents_reactions(host: str, monkeypatch: pyte
     if from_tag:
         port.__class__ = mods["nats_port"].NatsPort
         monkeypatch.setattr(port, "inner", inner, raising=False)  # what an older port maps a post through
+        monkeypatch.setattr(port, "_approved", OrderedDict(), raising=False)  # kept by a port before 0.134.0
 
     def read(raw: dict[str, Any]) -> Any:
         post = port._history_post("home", raw, {})
