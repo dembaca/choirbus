@@ -5332,7 +5332,7 @@ def _note_counted(uid: str, event: Any, item: Mapping[str, Any], cls: str) -> No
     """RT-6.11 step 3: whether a reaction's answer counts, kept as judged at its hand-over (takenback.counted).
     The notice of a signed approval that ran out (`expired_hint`) is no answer and changes nothing kept."""
     if any((not uid, event.kind != "reaction", item.get("withdrawn"), item.get("expired_hint"),
-            item.get("refused_hint"))):
+            item.get("refused"))):
         return
     raw, post = event.raw or {}, event.post
     word = asks.word_of(str(raw.get("emoji") or ""), post.create_at, raw.get("signed") is True, bool(raw.get("via")))
@@ -5343,11 +5343,12 @@ def _note_counted(uid: str, event: Any, item: Mapping[str, Any], cls: str) -> No
 
 def _may_approve(uid: str, root: str, cls: str, item: Mapping[str, Any]) -> bool:
     """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9), nor
-    the notice of a signed approval that ran out before it was read (RT-6.56 step 5a, `expired_hint`)."""
+    the notice of a signed approval that ran out before it was read (RT-6.56 step 5a, `expired_hint`), nor that of
+    one this host refused (step 5b, any `refused`, with a hint or without)."""
     if item.get(persondm.TASK_ONLY) or asks.is_reset(uid, root):
         return False  # RT-6.68: nor any answer to the server's ask for /clear; RT-6.67 step 10: a person's direct message approves nothing, whoever wrote it
     return (bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver")
-            and not item.get("expired_hint") and not item.get("refused_hint"))
+            and not item.get("expired_hint") and not item.get("refused"))
 
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
@@ -5442,6 +5443,8 @@ async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[
     got = await waiver.at_answer(uid, waiver.Answer(root, event.post.user_id, event.kind, item))
     if got.waiver is not None:
         item["signature_waived"] = str(got.waiver)
+        if not card:  # #1881: theirs counts without a signature, so the card's note of a refused one is done
+            askrefused.BOOK.drop(root)
         return
     _mark_unsigned(uid, root, cls, event.kind, item, got, card=card)
 
@@ -5724,12 +5727,12 @@ def _ran_out(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # RT-6.56 step 5b (#1881): what an agent does with an answer this host refused, one short line per rule the host
-# tells (nats_port.NOTICED): each says why it counts for nothing and what helps, if anything does.
+# tells (nats_port.NOTICED, the same set as askrefused.RULES): each says why it counts for nothing and what helps, if
+# anything does. An approval for another ask is the rule `other-ask`, told to nobody, so `card` does not speak of it.
 REFUSED_HINTS: Mapping[str, str] = {
     "card": ("the person signed this answer on the console for another version of this ask (its wording, class, "
-             "action or scope changed, or the signature was for another ask): it approves nothing and the ask is "
-             "still open. Nothing is wrong at the person's end: close it with resolve_ask and ask again, so they "
-             "sign the ask as it stands"),
+             "action or scope changed): it approves nothing and the ask is still open. Nothing is wrong at the "
+             "person's end: close it with resolve_ask and ask again, so they sign the ask as it stands"),
     "iat-future": ("the person signed this answer on the console, but their clock is ahead of this host's by more "
                    "than a minute, so the approval looks signed in the future (RT-6.56): it approves nothing and the "
                    "ask is still open. Leave it open: ask them to set the clock of their machine and answer it again"),
@@ -5747,14 +5750,22 @@ REFUSED_HINTS: Mapping[str, str] = {
 }
 
 
+# A refusal by a rule this server has no line for (the port's list and this one moved apart): still a notice.
+REFUSED_OTHER_HINT = ("this host refused the signed approval of this answer: it approves nothing and the ask is still "
+                      "open. Leave it open, tell the person, and go by their words in the terminal")
+
+
 def _refused_answer(raw: Mapping[str, Any]) -> dict[str, Any]:
     """RT-6.56 step 5b (#1881): `refused` and `refused_hint` for a console answer whose signed approval this host
-    refused, the rule that refused it (NatsPort._verify_proof, NOTICED). Only from the port's own event and only with
-    `via: console`; it is never `signed`, answers no ask and approves nothing."""
+    refused, the rule that refused it (NatsPort._verify_proof, NOTICED). From the port's own event; it is never
+    `signed`, answers no ask and approves nothing. Whatever the event's `refused` says, the item says `refused`: a
+    rule without a line in REFUSED_HINTS gets the general one, and never passes as an unsigned console answer, which
+    a loose level would let through (RT-6.11 step 12)."""
     rule = raw.get("refused")
-    if isinstance(rule, str) and rule in REFUSED_HINTS and raw.get("via") == "console":
-        return {"refused": rule, "refused_hint": REFUSED_HINTS[rule]}
-    return {}
+    if not rule:
+        return {}
+    name = rule if isinstance(rule, str) else "unknown"
+    return {"refused": name, "refused_hint": REFUSED_HINTS.get(name, REFUSED_OTHER_HINT)}
 
 
 def _own_fields(event: Any) -> dict[str, Any]:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from test_console_answer import ASK_ID
 from test_nats_port import ME
 from test_signed_approval_answer import CARD, OWNER, _approval, _signing, _world
 
-from choirbus import a2a, approvals, askrefused, asks, channel, server
+from choirbus import a2a, approvals, askrefused, asks, channel, server, trust
 from choirbus.nats_port import person_id
 
 OTHER = "someone-else"  # a member of the home whose answer could count for no ask of this session
@@ -94,6 +95,63 @@ async def test_a_refusal_of_a_person_who_could_not_count_for_the_ask_is_no_notic
         assert await w.items(timeout=0.3) == []
         assert askrefused.BOOK.items() == []
         assert CARD_LOG in caplog.text
+        _ask_still_open()
+    finally:
+        await w.inbox.close()
+
+
+def _not_pinned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host pins its owner and cannot check a passkey just now (no relying party): the `not-pinned` rule for
+    every approval, while the owner is still the trusted human."""
+    state = replace(trust.load(), rp="")
+    monkeypatch.setattr(trust, "load", lambda: state)
+
+
+@pytest.mark.parametrize("rule", ["card", "iat-future", "not-pinned", "signer"])
+async def test_an_approval_that_names_another_signer_stays_a_log_line_under_every_rule(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, rule: str) -> None:
+    """#1881: the approval itself names another person as its signer, and comes under the owner's login, inside its
+    ten minutes. Whatever rule refuses it, it says nothing about the owner's own signature: no notice, no note on
+    their card, the log line as before. (`certificate` is not reached that way: the signer's pin is checked first,
+    and a host pins its owner alone.)"""
+    caplog.set_level(logging.INFO)
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        now = int(time.time())
+        kw: dict[str, Any] = {"signer": "mallory"}
+        if rule == "card":
+            kw["card"] = "b" * 64
+        if rule == "iat-future":
+            kw |= {"iat": now + 600, "exp": now + 900}
+        _card, env = _approval(w, **kw)
+        if rule == "not-pinned":
+            _not_pinned(monkeypatch)
+        await w.answer("go", proof=env)
+        assert await w.items(timeout=0.3) == []
+        assert askrefused.BOOK.items() == []
+        assert f"the signed approval was refused ({rule})" in caplog.text and "told as a notice" not in caplog.text
+        _ask_still_open()
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_older_card_with_an_approval_that_names_another_signer_stays_a_log_line(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """#1881: the same on the older card's way (`_card_mismatch`): the proof parses as this ask's, this choice's and
+    this card's, and names another person as its signer. No notice, no note."""
+    caplog.set_level(logging.INFO)
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        older = "b" * 64
+        _card, env = _approval(w, card=older, signer="mallory")
+        (ask,) = server._open_asks()
+        assert approvals.names(env, ask.mm, older, "go")
+        await w.answer("go", card=older, proof=env)
+        assert await w.items(timeout=0.3) == []
+        assert askrefused.BOOK.items() == []
+        assert CARD_MISMATCH_LOG in caplog.text and "told as a notice" not in caplog.text
         _ask_still_open()
     finally:
         await w.inbox.close()

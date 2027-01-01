@@ -331,6 +331,17 @@ def names(raw: bytes, ask: str, card: str, answer: str) -> bool:
         return False
 
 
+def signer_of(raw: bytes) -> str:
+    """The person `raw` names as its signer, "" where it does not parse as a signed approval — its own field read,
+    no signature checked (#1881). A refusal is a person's own only where this is the person who answers: an approval
+    that names someone else says nothing about the answering person's signature, whatever rule refuses it."""
+    try:
+        signer = parse_envelope(raw, "signed-approval").obj["signer"]
+    except (SignedObjectError, ValueError, UnicodeError, KeyError, TypeError):
+        return ""
+    return signer if isinstance(signer, str) else ""
+
+
 # --- one approval approves one ask once --------------------------------------------------------
 
 @dataclass(frozen=True)

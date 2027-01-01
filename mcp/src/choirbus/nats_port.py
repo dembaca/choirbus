@@ -807,7 +807,9 @@ EXPIRED = "expired"  # what a notice of that one says (RT-6.56 step 5a): the con
 CARD = "card"  # RT-6.56 step 5b: the answer names a card the ask does not have any more (or a cut one)
 CARD_MISMATCH = "the card does not match the ask's"  # _card_mismatch's word for the first of the two
 # RT-6.56 step 5b (#1881): the rules of approvals.verify whose refusal is told to the agent and the person instead of
-# being logged. Every other one is a garbled, forged or another ask's approval: a log line, nothing told.
+# being logged, where the approval names the answering person as its signer (_own_proof). Every other one is a
+# garbled, forged, another ask's or another person's approval: a log line, nothing told. The same set as
+# server.REFUSED_HINTS and askrefused.RULES (test_refused_rules_at_every_level.py holds the three together).
 NOTICED = frozenset({"card", "iat-future", "not-pinned", "signer", "certificate"})
 
 
@@ -826,6 +828,23 @@ def _answer_key(emoji: str) -> str:
     no (👍, ✅, 👎 …, asks.answer_of), or the alternative a keycap picks."""
     answer = a2a.answer_of(emoji)
     return answer.value if answer is not None else f"choice {a2a.choice_of(emoji)}"
+
+
+def _own_proof(proof: bytes, anchor: str) -> bool:
+    """RT-6.56 step 5b (#1881): whether the signed approval `proof` names `anchor`, the person who answers, as its
+    signer (approvals.signer_of, its own field, no signature checked; compared as `_verify_proof` compares a verified
+    one). Only such a one's refusal is that person's to hear: verify pins the signer the approval itself names, so
+    one that names another person fails a rule of NOTICED under the answering person's login too."""
+    signer = approvals.signer_of(proof)
+    return bool(signer) and signer.lower() == anchor.lower()
+
+
+def _refused_proof(rule: str, proof: bytes, anchor: str) -> str | Refusal:
+    """What `_verify_proof` says of an approval approvals.verify refused by `rule`: a Refusal, to be told, for a rule
+    of NOTICED on the answering person's own approval (`_own_proof`), else the log line."""
+    if rule in NOTICED and _own_proof(proof, anchor):
+        return Refusal(rule)
+    return f"the signed approval was refused ({rule})"
 
 
 def _takes_proof(ask: natsbus.OpenAsk) -> bool:
@@ -5570,10 +5589,10 @@ class NatsPort:
         choice stands for, the ask's full card hash, which a proof must name). #1881: a console that showed an older
         card sends that hash in the answer and in the approval alike, so the `card` rule's real case ends at
         `_card_mismatch` — told as step 5b's notice where the proof parses as this ask's, this choice's and this
-        card's (approvals.names, as far as verify itself gets before a signature) and the person's answer could count
-        for sure (`_notice_may_count`). An answer without a proof, one whose proof does not parse or names another
-        ask, a cut card, and any proof on an ask that takes none (`_takes_proof`, as in `_verify_proof`), keep the
-        log line."""
+        card's (approvals.names, as far as verify itself gets before a signature), names the answering person as its
+        signer (`_own_proof`) and the person's answer could count for sure (`_notice_may_count`): `_older_card_told`.
+        An answer without a proof, one whose proof does not parse or names another ask or another signer, a cut card,
+        and any proof on an ask that takes none (`_takes_proof`, as in `_verify_proof`), keep the log line."""
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
             full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
@@ -5581,11 +5600,17 @@ class NatsPort:
             return f"the card cannot be hashed ({type(exc).__name__})", "", ""
         emoji = console_emoji(got.choice, len(shown.answers))
         if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
-            if emoji is not None and why == CARD_MISMATCH and _takes_proof(ask) and self._notice_may_count(ev.anchor) \
-                    and approvals.names(got.proof, ask.mm, got.card, got.choice):
+            if emoji is not None and why == CARD_MISMATCH and self._older_card_told(ev, ask, got):
                 return self._tell_notice(ev, ask, emoji, cid, CARD), "", ""
             return why, "", ""
         return ("", emoji, full) if emoji is not None else ("the choice is none of the ask's answers", "", "")
+
+    def _older_card_told(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer) -> bool:
+        """Whether an answer whose card is not the ask's is step 5b's `card` notice (`_card_and_choice`): the ask
+        takes a signed approval, the proof is this ask's, this choice's and this card's, its signer is the person who
+        answers, and that person's answer could count for sure."""
+        return (_takes_proof(ask) and self._notice_may_count(ev.anchor)
+                and approvals.names(got.proof, ask.mm, got.card, got.choice) and _own_proof(got.proof, ev.anchor))
 
     @staticmethod
     def _answer_counts(signed: bool, approves: bool) -> bool:
@@ -5833,9 +5858,7 @@ class NatsPort:
         except signedobj.SignedObjectError as exc:
             if exc.rule == "expired" and self._only_ran_out(got.proof, facts, anchor, bound):
                 return RAN_OUT, None
-            if exc.rule in NOTICED:  # RT-6.56 step 5b (#1881): told, never a log line
-                return Refusal(exc.rule), None
-            return f"the signed approval was refused ({exc.rule})", None
+            return _refused_proof(exc.rule, got.proof, anchor), None  # RT-6.56 step 5b (#1881): told, or the log line
         if verified.signer.lower() != anchor.lower():
             return "the signed approval is another person's", None
         return "", (verified.nonce, verified.exp)

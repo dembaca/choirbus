@@ -1030,11 +1030,15 @@ function sendEnded(s: AnswerState, outcome: Outcome, choice?: AnswerChoice): Ans
   return sentAlready(next) ? { ...next, justSent: choice } : next
 }
 
+/** A new card clears a pick made on the old one; not while a send runs. */
+const newCard = (s: AnswerState, card: string): AnswerState =>
+  s.picked === null || s.busy || s.card === card ? s : { ...s, picked: null, card: null }
+
 export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
   switch (a.type) {
     case "pick": return noPick(s, a.again) ? s : { ...s, picked: a.at, card: a.card ?? null, outcome: null }
     case "cancel": return s.busy ? s : { ...s, picked: null, card: null }
-    case "card": return s.picked === null || s.busy || s.card === a.card ? s : { ...s, picked: null, card: null }
+    case "card": return newCard(s, a.card)
     case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
     case "done": return sendEnded(s, a.outcome, a.choice)
     case "server": return serverSays(s, a.sent, a.answer)
