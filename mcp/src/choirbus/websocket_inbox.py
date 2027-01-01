@@ -171,6 +171,7 @@ def _forgets(exc: Exception) -> bool:
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
+CLOSE_CONNECT_SEC = 5.0  # how long a close waits for the connect it cancelled
 TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer, a withdrawal or a console remark whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
 PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
@@ -728,7 +729,9 @@ class WebSocketInbox:
                 pass
             self._reader = None
         if self._connect_task is not None:  # close returns once the connect it cancelled has ended
-            await asyncio.wait({self._connect_task})
+            _, pending = await asyncio.wait({self._connect_task}, timeout=CLOSE_CONNECT_SEC)
+            if pending:
+                log.warning("the connect did not end in %s s after its cancel, closing all the same", CLOSE_CONNECT_SEC)
         await self._foreign.rests()
         if self._source is not None:
             await self._source.close()
