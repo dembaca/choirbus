@@ -33,7 +33,7 @@ import { seenAny } from "./ownInTest"
 import { SignedApprovals } from "./SignedApprovals"
 import { ELSEWHERE_TEXT, NOT_SET, REMOVED_TEXT, UNREAD_TEXT } from "./SettingState"
 import { CHANGED_TEXT, NONE_FOUND, READING, sideAfter, standingOf, UNREAD, type Facts, type Side } from "./standing"
-import { FOLLOW_DEFAULT, useFollowSave } from "./TrustFollow"
+import { FOLLOW_DEFAULT, OtherHomes, useFollowSave } from "./TrustFollow"
 
 const NOW = Math.floor(Date.now() / 1000), DAY = 86400, ORIGIN = "https://console.example"
 const soft = softPasskey(ORIGIN)
@@ -726,6 +726,25 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       expect(trustSend).not.toHaveBeenCalled()
       expect([loadFollows("ann"), loadFollows("bob")]).toEqual([after, {}])
     }
+  })
+
+  it("an ended follow's notice: Accept opens that home's form, Leave puts the notice away", () => {
+    const home = data.member?.[0]
+    if (home === undefined) throw new Error("no member home")
+    saveFollow("ann", "recipes", { ...FOLLOW_DEFAULT, on: true, until: NOW + DAY, owner: "bob" }) // followed bob; the home moved to erin
+    const inner = () => render(() => {
+      const shell = OtherHomes({ api, me, names: data.names, member: data.member ?? [] }) as unknown as El & { type: (p: unknown) => unknown }
+      return elementsDeep(shell.type(shell.props))
+    })
+    const button = (label: string) => inner().find((e) => e.type === "button" && e.props["aria-label"] === label)
+    const open = () => inner().some((e) => e.type === "li" && String(e.props.className ?? "").includes("home-row--open"))
+    expect(button("Accept from the new owner in recipes")).toBeDefined() // names {} shows "the new owner"
+    expect(open()).toBe(false)
+    ;(button("Accept from the new owner in recipes")?.props as { onClick: () => void }).onClick()
+    expect(open()).toBe(true) // that home's form opens
+    ;(button("Leave recipes as it is")?.props as { onClick: () => void }).onClick()
+    expect(button("Accept from the new owner in recipes")).toBeUndefined() // the notice is put away
+    expect(loadFollows("ann").recipes?.left).toBe("erin")
   })
 
   describe("a passkey removed while a form stands open, another one is left (#1768)", () => {

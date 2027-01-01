@@ -219,8 +219,7 @@ const sentText = (on: boolean): string => on
   ? "Sent. Your agents accept tasks from this coordinator from their next look."
   : "Sent. Your agents no longer accept tasks from this coordinator."
 
-/** The follow's sending: the signer from the key list, one passkey request at a time, the outcome as a line. */
-/** The answer a failed send gets, in the old order: a changed key list is taken, then the gesture's text —
+/** The answer a failed send gets: a changed key list is taken, then the gesture's text —
  * a refusal that carries a fresh login's link shows it as a note with nothing in the state, else the text
  * stands as the state. */
 function answerFailure(e: unknown, byClick: boolean, began: number, changed: (view: KeysView | null) => void,
@@ -231,6 +230,7 @@ function answerFailure(e: unknown, byClick: boolean, began: number, changed: (vi
   if (e instanceof TrustRefused && e.login !== null) { setState(null); setNote({ text, login: e.login }) } else setState(text)
 }
 
+/** The follow's sending: the signer from the key list, one passkey request at a time, the outcome as a line. */
 export function useFollowSave(to: FollowTo) {
   const { api, anchor, home, keys, view = null, reads = false, lost, onSaved, onKeys } = to
   const left = useLeft(), latest = useRef(to)
