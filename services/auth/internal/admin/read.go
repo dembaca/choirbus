@@ -75,7 +75,7 @@ func (h *handler) postRead(w http.ResponseWriter, r *http.Request, id token.Iden
 		return
 	}
 	// per person up to 30 reads at once, then 30 a minute, and none of it makes a consumer (ADR-015 point 4)
-	if !h.allow(h.byRead, id.Subject, readRatePerSec, readRateBurst) {
+	if ok, _ := h.allow(h.byRead, id.Subject, readRatePerSec, readRateBurst); !ok {
 		h.refuse(w, r, http.StatusTooManyRequests, "too many reads", "reads per person", &id)
 		return
 	}
