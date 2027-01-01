@@ -491,7 +491,9 @@ PROVEN = {
         # history_cache; no reader of a bridge record changed: the tags pass again
         # #1892 (0.135.0): _set_status split into its helpers, which this walk reaches through
         # lease.py; no reader of a bridge record changed: the tags pass again
-        "bf78e5bfdafd81a40e028046d1f1c70a87ce06b99c89a798d587ecbfe2fcaeed",
+        # the 0.135.0 splits above together with those of _event_items and departed: recomputed with
+        # the release tags fetched: the tags pass
+        "78a4001c37ef9e02a0a13ea1fffea8743623ec3f7ca8c8dd050fc67c5596a80d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
