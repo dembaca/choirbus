@@ -1791,8 +1791,11 @@ async def test_a_failed_machine_record_is_tried_again_at_the_next_heartbeat(
 
     await rig.admin.subscribe("presence.machine.>", cb=tap)
     await rig.admin.flush()
-    alice, _ = await rig.agent("alice", machine="Kubernetes · bus")
+    # each heartbeat comes when the test asks for it, so none sends while another send is under way
+    alice, _ = await rig.agent("alice", machine="Kubernetes · bus", bus_kw={"heartbeat_sec": 3600})
     await until(lambda: len(seen) == 1, what="the machine record")
+    # the record arrives here before the sender has the server's word and notes the time
+    await until(lambda: alice._machine_sent_at is not None, what="the record's time")
 
     async def failing(subject: str, body: bytes, **kw: Any) -> None:
         raise natsbus.NatsBusError("the connection stopped answering; the post may have arrived")
@@ -1800,13 +1803,17 @@ async def test_a_failed_machine_record_is_tried_again_at_the_next_heartbeat(
     monkeypatch.setattr(alice, "_publish", failing)
     # the hour is over, so each heartbeat wants to send one; 0.0 would not say so on a host up
     # for less than that hour (the monotonic clock counts from the boot, as on a CI runner)
-    alice._machine_sent_at = time.monotonic() - natsbus.MACHINE_RENEW_SEC - 1
+    alice._machine_sent_at = over = time.monotonic() - natsbus.MACHINE_RENEW_SEC - 1
+    alice._presence_soon.set()
     await until(lambda: "the machine record was not published" in caplog.text, what="the failure's line")
     assert alice._machine_refused_until == 0.0  # a failure is no refusal: no ten minutes
     assert "an older login service" not in caplog.text  # and never that wording
+    assert alice._machine_sent_at == over  # the next heartbeat still wants to send it
     monkeypatch.undo()
+    alice._presence_soon.set()
     await until(lambda: len(seen) == 2, what="the machine record after the failure")
-    assert alice._machine_sent_at is not None and alice._machine_sent_at > 0.0  # the hour restarts
+    await until(lambda: alice._machine_sent_at is not None and alice._machine_sent_at > over,
+                what="the hour's restart")
 
 
 async def test_a_refused_machine_record_is_taken_quietly(rig: Rig, monkeypatch: pytest.MonkeyPatch,

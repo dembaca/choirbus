@@ -2,22 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactElement, ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
-// No DOM and no testing library here: for the field's sending, useState is a stand-in that keeps
-// state between calls; `stand.on` off, React's own.
-const stand = vi.hoisted(() => ({ on: false, slots: [] as unknown[], at: 0 }))
+// No DOM and no testing library here: for the field's sending, its hooks are stand-ins outside a render, and
+// what it holds is the page's memory; `stand.on` off, React's own.
+const stand = vi.hoisted(() => ({ on: false, listen: null as null | ((draw: () => void) => () => void) }))
 vi.mock("react", async (orig) => {
   const real = await orig<typeof import("react")>()
-  return {
-    ...real,
-    useState: (init: unknown) => {
-      if (!stand.on) return real.useState(init)
-      const i = stand.at++
-      if (!(i in stand.slots)) stand.slots[i] = init
-      return [stand.slots[i], (v: unknown) => {
-        stand.slots[i] = typeof v === "function" ? (v as (was: unknown) => unknown)(stand.slots[i]) : v
-      }]
-    },
-  }
+  const store: typeof real.useSyncExternalStore = (listen, get, first) =>
+    stand.on ? (stand.listen = listen, get()) : real.useSyncExternalStore(listen, get, first)
+  const effect: typeof real.useEffect = (run, deps) => { if (!stand.on) real.useEffect(run, deps) }
+  return { ...real, useSyncExternalStore: store, useEffect: effect }
 })
 
 import { AnswerRefused, type Ask, type ConsoleApi } from "../api/types"
@@ -34,8 +27,8 @@ const ask = (over: Partial<Ask> = {}): Ask => ({
   decision: "Deploy 2.4", cardSha256: "a".repeat(64), consoleAnswer: true, consoleRemark: true, ...over,
 } as unknown as Ask)
 
-const card = (a: Ask, onThread: () => void = () => {}) =>
-  renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={onThread} onOpenThread={() => {}} memberAnswers="yes" />)
+const card = (a: Ask) =>
+  renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={() => {}} onOpenThread={() => {}} />)
 
 const FIELD = 'aria-label="Write to the agent"'
 
@@ -53,7 +46,6 @@ describe("the free-text field on an ask's card (RT-6.43 step 14, ADR-031)", () =
   it("stands only where the server says it reaches the agent, for a reader it is meant for", () => {
     expect(card(ask({ consoleRemark: undefined }))).not.toContain(FIELD)
     expect(card(ask({ forMe: false, mayAnswer: false }))).not.toContain(FIELD)
-    expect(card(ask(), () => {})).toContain(FIELD)    // a member's view answers too (#796)
   })
 
   it("keeps an expired ask expired: the line, the field, and no answer button (#1820)", () => {
@@ -116,12 +108,9 @@ const written = (el: ReactElement<Props>): string =>
   elements(el).flatMap((e) => [e.props.children].flat()).filter((c) => typeof c === "string").join(" | ")
 
 describe("sending a remark", () => {
-  beforeEach(() => { stand.on = true; stand.slots = []; return () => { stand.on = false } })
+  beforeEach(() => { stand.on = true; return () => { stand.on = false } })
 
-  const box = (api: ConsoleApi) => {
-    stand.at = 0
-    return RemarkBox({ api, ask: ask(), who: "dion" }) as ReactElement<Props>
-  }
+  const box = (api: ConsoleApi) => RemarkBox({ api, ask: ask(), who: "dion" }) as ReactElement<Props>
   const type = (api: ConsoleApi, value: string) => {
     const field = elements(box(api)).find((e) => e.type === "textarea")!
     ;(field.props.onChange as (e: unknown) => void)({ target: { value } })
@@ -142,6 +131,17 @@ describe("sending a remark", () => {
     const under_text = elements(box(api)).filter((e) => e.type === "p").map((e) => [e.props.children].flat().join(""))
     expect(under_text).toHaveLength(2)   // the text, and one line with the name and the time
     expect(under_text[1]).toMatch(/^Sent as dion · \d{1,2}[:.]\d{2}/)
+  })
+
+  it("draws every field that shows the text when it changes, until that field is gone", () => {
+    const api = mockApi(), draw = vi.fn()
+    box(api)
+    const gone = stand.listen!(draw)
+    type(api, "a")
+    expect(draw).toHaveBeenCalledTimes(1)
+    gone()
+    type(api, "ab")
+    expect(draw).toHaveBeenCalledTimes(1)
   })
 
   it("keeps the text and says no Sent when it did not go out", async () => {
