@@ -2029,7 +2029,8 @@ that front end: it is the operators' view of the bus itself.
      people between them. The browser's fullscreen takes the whole document, so the detail drawer is drawn there
      too; where it is missing or refused, the graph fills the window
      ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 12). The same data, no new read,
-     nothing stored.
+     nothing stored. An agent's name keeps its end when it is cut off, here and in the strip: agents of one person
+     and project differ only there.
    - **The server filters by the scope:** `GET /v1/graph?scope=…` takes the scope by the same function as
      `/v1/groups`, from the login's own record's anchor, and answers only the agents of that scope, their owners and
      their channels, so the graph names no more of another owner's agents than the list does.

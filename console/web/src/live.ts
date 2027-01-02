@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { AgentCard, FleetEvent } from "./api/types"
 
 /** How long a light stays on after the last event: several events within it are one light, no blinking. */
-export const LIT_MS = 3_000
+export const LIT_MS = 1_500
 /** After a snapshot, and once the bus is read again, what comes is still the replay of what was: it is
  * taken as known and lights nothing. */
 export const SETTLE_MS = 5_000

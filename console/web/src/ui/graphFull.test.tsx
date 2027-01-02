@@ -6,7 +6,7 @@ import { mockApi } from "../api/mock"
 import { draw, fresh } from "../hooksInTest"
 import { escapeLeaves, useGraphFull } from "./graphFull"
 import { GraphStrip } from "./GraphStrip"
-import { Dot } from "./graph/FullGraph"
+import { Dot, FIT_ZOOM } from "./graph/FullGraph"
 import { BusNotice } from "./BusReading"
 import { sourceText } from "../sourceText"
 
@@ -133,6 +133,7 @@ describe("the strip in fullscreen (#1878)", () => {
   it("lets the dot of a lit line stand still when animations are off", () => {
     const dot = (still: boolean) => renderToStaticMarkup(<svg><Dot path="M0 0L9 9" x={4} y={4} still={still} /></svg>)
     expect(dot(false)).toContain("animateMotion")
+    expect(dot(false)).toContain('keyPoints="1;0"')  // from the agent to the home: the line starts at the home
     expect(dot(true)).not.toContain("animateMotion")
     expect(dot(true)).toContain('cx="4"')
   })
@@ -152,5 +153,12 @@ describe("fullscreen and the page's notices (#1878)", () => {
     expect(css).toContain(".stage__notices { display: contents; }")  // in the page they keep their places
     // opaque: the dark theme's tint alone would let the graph show through
     expect(css).toMatch(/\.stage__notices > \.notice \{ background: [^}]*var\(--surface\); \}/)
+  })
+})
+
+describe("the size of the text in fullscreen (#1878)", () => {
+  it("stays near the list's: the fit enlarges the 11px names to 14px at most", () => {
+    expect(11 * FIT_ZOOM).toBeLessThanOrEqual(14)
+    expect(sourceText("./ui/graph/FullGraph.tsx")).toContain("fitView({ padding: 0.04, maxZoom: FIT_ZOOM })")
   })
 })

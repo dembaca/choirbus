@@ -23,7 +23,7 @@ from choirbus.model import Post, Thread
 
 OWN, FOREIGN, STOP = "o" * 26, "f" * 26, "s" * 26
 WAIT = 0.4  # threadread.INBOX_SEC here
-ONE_SUM = 1.7 * WAIT  # less than the time twice
+ONE_SUM = 1.2 * WAIT  # of the time granted, not of the clock: a slow machine adds nothing to it
 
 
 def _root(n: int) -> str:
@@ -36,6 +36,7 @@ class Bridge:
     def __init__(self, fresh: Any) -> None:  # noqa: F811
         self.fresh, self.go, self.sec, self.mine = fresh, asyncio.Event(), 0.0, False
         self.asked: list[str] = []
+        self.granted: list[tuple[float, float]] = []
 
     async def thread(self, root: str) -> Thread:
         self.asked.append(root)
@@ -53,6 +54,14 @@ class Bridge:
         for i in range(n):
             self.says(f"a{i:02d}" + "a" * 23, user, text, _root(i) if rooted else "")
 
+    def waited(self) -> float:
+        """The seconds the waits for reads were granted, those at the same time counted once."""
+        total = end = 0.0
+        for start, until in sorted(self.granted):
+            total += max(0.0, until - max(start, end))
+            end = max(end, until)
+        return total
+
     async def queued(self, n: int) -> None:
         await _until(lambda: len(self.fresh.inbox._waiting()) == n)
 
@@ -69,6 +78,13 @@ def bridge(fresh: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
 
     async def foreign(_c: Any, ids: Any, **_k: Any) -> dict[str, str]:
         return {i: "eve" for i in ids if i == FOREIGN}
+    real = threadread.Allowance.wait
+
+    async def wait(self: threadread.Allowance, task: asyncio.Task[Any]) -> bool:
+        now = time.monotonic()
+        b.granted.append((now, now + self.left()))
+        return await real(self, task)
+    monkeypatch.setattr(threadread.Allowance, "wait", wait)
     fresh.client.trusted = {HUMAN: "alice"}
     monkeypatch.setattr(fresh.client, "agents", agents)
     monkeypatch.setattr(fresh.client, "thread", b.thread)
@@ -137,43 +153,43 @@ async def test_a_persons_post_waits_for_the_reads_in_one_sum(bridge: Bridge, mon
     def say() -> None:
         bridge.replies(author, n)
         bridge.says(STOP, HUMAN, "@agent-me stop")
-    began = time.monotonic()
     await asyncio.wait_for(way(bridge, monkeypatch, say, n), 5 * WAIT)
-    assert time.monotonic() - began < ONE_SUM
+    assert 0 < bridge.waited() < ONE_SUM
 
 
 async def test_whether_a_post_was_dealt_with_is_read_in_that_sum(bridge: Bridge, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.6 step 5: the holder's plain posts, whose threads say whether an agent answered them."""
     monkeypatch.setattr(lease, "wakes_as_crown", lambda _uid: True)
     monkeypatch.setattr(server, "_plain_wake", lambda *_a: lease.WAKE_CROWN)
-    began = time.monotonic()
 
     def say() -> None:
         bridge.replies(HUMAN, 3, rooted=False)
         bridge.says(STOP, HUMAN, "@agent-me stop")
     await asyncio.wait_for(_by_wait(bridge, monkeypatch, say, 3), 5 * WAIT)
-    assert bridge.asked and time.monotonic() - began < ONE_SUM
+    assert bridge.asked and 0 < bridge.waited() < ONE_SUM
 
 
-async def test_who_waits_at_the_same_time_spends_the_same_seconds(bridge: Bridge) -> None:
+async def test_who_waits_at_the_same_time_spends_the_same_seconds(bridge: Bridge, monkeypatch: pytest.MonkeyPatch) -> None:
     client, allowance = bridge.fresh.client, threadread.Allowance()
 
     async def one(n: int, after: float) -> None:
         await asyncio.sleep(after)
         with threadread.bounded(allowance), pytest.raises(threadread.Unread):
             await threadread.read(client, _root(n))
-    began = time.monotonic()
     await asyncio.gather(one(0, 0), one(1, 0.8 * WAIT))
-    assert time.monotonic() - began < 1.4 * WAIT  # the second has what the first left
+    assert 0 < bridge.waited() < ONE_SUM  # the second has what the first left
     threadread.stop()
     bridge.go.set()
+    monkeypatch.setattr(threadread, "INBOX_SEC", 20 * WAIT)  # far more than the reads take, on a slow machine too
     bridge.sec, allowance = WAIT / 4, threadread.Allowance()
 
     async def both(n: int) -> None:
         with threadread.bounded(allowance):
             await threadread.read(client, _root(n))
+    began = time.monotonic()
     await asyncio.gather(both(5), both(6), both(7))
-    assert allowance.left() > WAIT / 2  # once, not three times
+    spent = 20 * WAIT - allowance.left()
+    assert spent < 1.5 * (time.monotonic() - began)  # once, not three times
 
 
 @pytest.mark.parametrize("author", [OWN, FOREIGN], ids=["the owner's agent", "a foreign agent"])

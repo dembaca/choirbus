@@ -90,6 +90,10 @@
   text-overflow: ellipsis;
 }
 
+/* an agent's name is cut off before its end: the end tells the agents apart */
+.gnode__name { display: flex; min-width: 0; white-space: pre; }
+.gnode__end { flex: none; }
+
 .gnode__meta {
   display: flex;
   gap: 6px;

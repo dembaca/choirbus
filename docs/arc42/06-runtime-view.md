@@ -2384,8 +2384,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     agent opens its detail at the right and the graph makes room; its close button or a click on empty space
     closes it. In the browser's fullscreen Esc is the browser's and leaves the mode; in the filled window Esc
     closes the detail first, then the mode. At the top left stand the open asks and today's posts (step 17's
-    numbers, summed over the homes), at the top right the button that leaves; the dot on a lit line stands still
-    when the system has animations off. The machines' frames are not in fullscreen. Leaving shows
+    numbers, summed over the homes), at the top right the button that leaves; the dot on a lit line runs from the agent to its home, and stands still
+    when the system has animations off. An agent's box is wider here than in the strip, so a name of about 30
+    characters fits; in both, a longer name is cut off before its end, which tells the agents apart, and the
+    tooltip has it whole. The graph fills the window only up to 1.2 times its own size, so the text on a large screen
+    stays about as large as the list's; by hand it zooms further. The machines' frames are not in fullscreen. Leaving shows
     the page and the strip's graph as they were. Nothing is stored.
 13. **The Progress page** (#326, ADR-015 point 10).
     `GET /v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` answers
@@ -2691,7 +2694,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     amendment of 2026-12-23 to ADR-022)](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds).
 16. **The light of an agent and of a home** (#1644). An own or trusted agent has a light before its name in the
     list, the detail and the graph; a home has one in its group's header (grouped by home) and in the graph. It is lit
-    for 3 s after the last event, and the graph's line from the agent to its home with it; several events within
+    for 1.5 s after the last event, and the graph's line from the agent to its home with it; several events within
     that time are one light. The page takes the events from the fleet stream alone (`live.ts`), by comparing an agent's card with
     the one before:
     - *An event is* a new post in its home (`postMark`, the presence's `last_post` as stated), another count of
