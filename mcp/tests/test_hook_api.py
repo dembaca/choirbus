@@ -696,7 +696,12 @@ async def test_heavy_routes_are_limited(api, monkeypatch):
     monkeypatch.setattr(lease, "set_status", set_status)
     _, h = await api(FakeClient())
     calls = [asyncio.create_task(h.post("/v1/presence", json={"state": "idle"})) for _ in range(4)]
-    await asyncio.sleep(0.3)
+    deadline = asyncio.get_running_loop().time() + 10
+    while running < hookapi.MAX_HEAVY_RUNS:
+        assert asyncio.get_running_loop().time() < deadline, (
+            f"only {running} of {hookapi.MAX_HEAVY_RUNS} heavy runs started within 10 s")
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)  # the other two get a chance to start, and must not
     assert running == hookapi.MAX_HEAVY_RUNS == 2
     assert (await h.get("/v1/me")).status_code == 200
     gate_.set()
