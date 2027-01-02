@@ -69,7 +69,7 @@ func (s *Stats) Update(ctx context.Context) error {
 	var info struct {
 		Config map[string]any `json:"config"`
 	}
-	if err := s.m.api(ctx, "$JS.API.STREAM.INFO."+StatsStream, nil, &info); err != nil {
+	if err := s.m.infoReady(ctx, StatsStream, &info); err != nil {
 		return streamErr(StatsStream, err)
 	}
 	subject := s.m.cfg.Stats + ".>"

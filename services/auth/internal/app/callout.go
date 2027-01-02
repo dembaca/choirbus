@@ -31,6 +31,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
 	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 	"github.com/dembaca/choirbus/services/auth/internal/homes"
+	"github.com/dembaca/choirbus/services/auth/internal/jsready"
 	"github.com/dembaca/choirbus/services/auth/internal/metrics"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
@@ -64,6 +65,8 @@ type Settings struct {
 	// subjects; without consumer management nobody reconciles or brakes them.
 	JSSeedFile string
 	JSURL      string
+	// JSReplicas is CB_AUTH_JS_REPLICAS (RT-6.45): 0 unset, else 1, 3 or 5.
+	JSReplicas int
 	Callout    callout.Config
 	Token      token.Config
 	// DirectoryBucket is the channel directory's key-value bucket (ADR-016),
@@ -172,15 +175,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_NATS_CERT_FILE and CB_AUTH_NATS_KEY_FILE go together", ErrConfig)
 	}
 	s.BrakeFile = get("CB_AUTH_BRAKE_FILE")
-	s.JSSeedFile = get("CB_AUTH_JS_SEED_FILE")
-	s.JSURL = get("CB_AUTH_JS_URL")
-	if s.JSSeedFile == "" {
-		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_JS_SEED_FILE must be set with CB_AUTH_NATS_URL: without consumer management credentials would carry deliver subjects nobody reconciles or brakes", ErrConfig)
-	}
-	if s.JSURL == "" {
-		s.JSURL = s.NATSURL
-	}
-	if err := checkJSURLAndTLSName(s); err != nil {
+	if err := loadJetStream(&s, get); err != nil {
 		return Settings{}, true, err
 	}
 	s.Callout = callout.Config{
@@ -429,10 +424,53 @@ func homesSettings(get func(string) string, s *Settings) error {
 	return nil
 }
 
+// loadJetStream reads the login service's own JetStream user and server and the replica count of its
+// streams (CB_AUTH_JS_REPLICAS, RT-6.45): unset 0, else 1, 3 or 5, anything else refuses the start.
+func loadJetStream(s *Settings, get func(string) string) error {
+	s.JSSeedFile = get("CB_AUTH_JS_SEED_FILE")
+	s.JSURL = get("CB_AUTH_JS_URL")
+	if s.JSSeedFile == "" {
+		return fmt.Errorf("%w: CB_AUTH_JS_SEED_FILE must be set with CB_AUTH_NATS_URL: without consumer management credentials would carry deliver subjects nobody reconciles or brakes", ErrConfig)
+	}
+	if s.JSURL == "" {
+		s.JSURL = s.NATSURL
+	}
+	if v := get("CB_AUTH_JS_REPLICAS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || !consumers.ValidReplicas(n) {
+			return fmt.Errorf("%w: CB_AUTH_JS_REPLICAS: only 1, 3 or 5, got %q", ErrConfig, v)
+		}
+		s.JSReplicas = n
+	}
+	return checkJSURLAndTLSName(*s)
+}
+
+// startTimeout is how long the start's JetStream work may take: 30 s, and with
+// CB_AUTH_JS_REPLICAS above 1 also the wait for a cluster that is still starting
+// (jsready.Budget, RT-6.45); unset or 1 (a setting that waits for nothing, so a
+// missing right shows after 30 s), a cluster not ready within 30 s fails the start.
+func startTimeout(replicas int) time.Duration {
+	if replicas > 1 {
+		return 30*time.Second + jsready.Budget
+	}
+	return 30 * time.Second
+}
+
+// startContext is the start's context: its time limit (startTimeout) and, with the replica count
+// above 1, one JetStream wait budget for every wait of the start (RT-6.45), not one per request.
+func startContext(ctx context.Context, replicas int) (context.Context, context.CancelFunc) {
+	c, cancel := context.WithTimeout(ctx, startTimeout(replicas))
+	if replicas < 2 {
+		return c, cancel
+	}
+	c, stop := jsready.WithBudget(c)
+	return c, func() { stop(); cancel() }
+}
+
 // openDirectory opens the directory and the realm's read right, the orphan check's and the home
 // groups' (ADR-023, ADR-043), and gives the directory the home groups.
 func openDirectory(ctx context.Context, js jetstream.JetStream, s Settings, log *slog.Logger) (*directory.Store, *realm.Client, error) {
-	dir, err := directory.Open(ctx, js, s.DirectoryBucket, s.DirectoryImported)
+	dir, err := directory.OpenReplicas(ctx, js, s.DirectoryBucket, s.DirectoryImported, s.JSReplicas, log)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -648,7 +686,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	startCtx, cancel := startContext(ctx, s.JSReplicas)
 	defer cancel()
 	tc := s.Token
 	tc.KeyFetchError = func(err error) { log.Warn("JWKS fetch failed", "reason", err.Error()) }
@@ -681,7 +719,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
 		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Trust: s.Callout.Subjects.Trust,
-		Prompts: s.Callout.Subjects.Prompts, Req: s.Callout.Subjects.Req,
+		Prompts: s.Callout.Subjects.Prompts, Req: s.Callout.Subjects.Req, Replicas: s.JSReplicas,
 		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
@@ -742,11 +780,15 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer confirmnc.Close()
 	mgr.SetNoticesOpen(false)
-	kept, err := notices.Starter{JS: js, NC: confirmnc, Log: log, Up: func() { mgr.SetNoticesOpen(true) }}.Start(runCtx)
+	kept, err := notices.Starter{JS: js, NC: confirmnc, Log: log, Replicas: s.JSReplicas, Up: func() { mgr.SetNoticesOpen(true) }}.Start(runCtx)
 	if err != nil {
 		return err
 	}
 	defer func() { stop(); <-kept.Done() }()
+	// The replica count of the streams and buckets (RT-6.45, #1253): only when CB_AUTH_JS_REPLICAS
+	// is set, every one of them is there by now. It runs beside the service (serveBeside), up to a
+	// minute, never fails it and never holds a login back.
+	ensureReplicas := replicaStep(mgr, ownStreams(s.DirectoryBucket))
 	// The directory answers membership once the import has run; until then
 	// Mattermost does, by username, as before (ADR-016, decision 2).
 	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir}, brake, log)
@@ -830,10 +872,35 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			}
 		}()
 	}
-	err = svc.Serve(runCtx, nc)
+	err = serveBeside(runCtx, func(c context.Context) error { return svc.Serve(c, nc) }, ensureReplicas)
 	if err == nil && ctx.Err() == nil && runCtx.Err() != nil {
 		return errors.New("the directory admin API stopped")
 	}
+	return err
+}
+
+// replicaStep is the replica step as serveBeside takes it: EnsureReplicas on names for up to a minute.
+func replicaStep(mgr *consumers.Manager, names []string) func(context.Context) {
+	return func(c context.Context) {
+		c, cancel := context.WithTimeout(c, time.Minute)
+		defer cancel()
+		mgr.EnsureReplicas(c, names)
+	}
+}
+
+// serveBeside runs serve and, in the background beside it, background (the replica step,
+// RT-6.45), until ctx ends or serve returns; it returns serve's error once background has ended too. background has no error to return: it logs its own.
+func serveBeside(ctx context.Context, serve func(context.Context) error, background func(context.Context)) error {
+	bctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		background(bctx)
+	}()
+	err := serve(ctx)
+	cancel() // serve ended, also with an error before ctx did
+	<-done
 	return err
 }
 

@@ -21,6 +21,12 @@ From before 0.123.0 the bridge goes before the login service.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
+## Upgrading to 0.135.0: replicas of the streams and buckets, optional (#1253)
+
+Nothing to do for a single NATS server that stays one: with `CB_AUTH_JS_REPLICAS` unset the login service leaves every stream and bucket as it is and makes a new one with 1 replica. To replicate them on a NATS cluster of your own, set it to `3` or `5` (any other value refuses the start). Give the login service's JetStream user the commented-out `$JS.API.STREAM.UPDATE.<name>` rights of [`nats-server.example.conf`](../../services/auth/nats-server.example.conf) only while the count changes, and remove them afterwards: without them the service logs a warning that names the stream and the right and starts ([RT-6.45 step 12](../arc42/06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel)).
+
+With `CB_AUTH_JS_REPLICAS` at `3` or `5` but fewer NATS nodes (a single server, say) nothing stops: the login service starts, makes a new stream or bucket with 1 replica and logs a warning that the count was refused at creation, and leaves an existing one at its count with a warning that names the stream; a later start, with the nodes there, raises them. Moving a single server to a cluster is its own step: [scale NATS from one node to three](../operator-guide.md#scale-nats-from-one-node-to-three).
+
 ## Upgrading to 0.134.0: a home's consumer gets a fourth filter
 
 **Order: the bridge and the console, then the login service, then the hosts**, as for 0.133.0. Rolling back: the
@@ -197,7 +203,7 @@ clock, and the NATS server ends the wait by its own
 
 - Keep the skew well under a second (NTP keeps it in milliseconds). With the login service's clock several
   seconds behind, posts are lost after a reconnect; ahead, they arrive that much later, and a post may report
-  `the post was sent over NATS, but its own copy did not come back: its id is not known` although it was sent.
+  `the post was sent over NATS, but its own copy did not come back: it may not be stored, its id is not known` although it was sent (a late copy, or a post lost at a failing stream leader).
 - Check each node that runs NATS or the login service: `chronyc tracking` (line `System time`) or `timedatectl`
   (`System clock synchronized: yes`). In Kubernetes these are the pods' nodes (`kubectl get pod -o wide`).
 

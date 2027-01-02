@@ -1,6 +1,9 @@
 {{- if and .Values.nats.exporter.enabled (not .Values.nats.bundled) }}
 {{- fail "nats.exporter.enabled needs nats.bundled: the exporter is a sidecar of the chart's own NATS pod; for a NATS server of your own, run an exporter beside it yourself" }}
 {{- end }}
+{{- if and (not .Values.nats.bundled) (ne (int (include "choirbus.natsReplicas" .)) 1) }}
+{{- fail "nats.replicas needs nats.bundled: for a NATS server of your own, run its cluster yourself (and set auth.extraEnv CB_AUTH_JS_REPLICAS)" }}
+{{- end }}
 {{- if .Values.nats.bundled }}
 {{- $c := dict "root" . "component" "nats" -}}
 {{- $n := .Values.nats -}}
@@ -9,6 +12,43 @@
 {{- $tcpProbe := $nr.tcp -}}
 {{- if $np.liveness }}{{ fail "nats.probes.liveness: NATS has only a readiness probe (nats.probes.readiness)" }}{{ end -}}
 {{- $name := include "choirbus.name" $c -}}
+{{- $replicas := int (include "choirbus.natsReplicas" .) -}}
+{{- $cluster := gt $replicas 1 -}}
+{{- $ct := default dict (default dict $n.cluster).tls -}}
+{{- /* An existing StatefulSet of one node does not become a cluster, nor a cluster one node: a
+  single server refuses streams with three copies, and a cluster does not adopt a single node's
+  data (operator guide, "Scale NATS from one node to three": into a new release). lookup answers
+  nothing under `helm template` and in some GitOps tools: nothing is refused there. */ -}}
+{{- $existing := lookup "apps/v1" "StatefulSet" .Release.Namespace $name -}}
+{{- /* No StatefulSet, but the single node's (or a cluster's) claim of an uninstalled release may still
+  be there (helm uninstall keeps it): a cluster node would attach a single node's and delete its
+  streams after about 30 s. Only a cluster is asked: a one-node install looks up no claim and
+  needs no right to read PersistentVolumeClaims (a cluster's leftover claim goes before a one-node
+  install: operator guide). A cluster's own claims carry the label. */ -}}
+{{- $claim := dict -}}
+{{- if and $cluster (not $existing) -}}
+{{- $claim = lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" $name) -}}
+{{- end -}}
+{{- $refusal := include "choirbus.natsChangeRefusal" (dict "name" $name "replicas" $replicas "existing" $existing "claim" $claim) -}}
+{{- if $refusal -}}
+{{- fail $refusal -}}
+{{- end -}}
+{{- if $cluster -}}
+{{- /* Parallel pod management (below) takes minReadySeconds out of the rolling update on Kubernetes
+  up to 1.33 (the loop waits only for readiness there); from 1.34 it counts. */ -}}
+{{- if semverCompare "<1.34-0" .Capabilities.KubeVersion.Version -}}
+{{- fail (printf "nats.replicas above 1 needs Kubernetes 1.34 or later for minReadySeconds to hold in a rolling update (this cluster says %s): with Parallel pod management an older Kubernetes restarts the next node as soon as the previous one is ready, and a stream can lose its majority; helm template without a cluster takes --kube-version" .Capabilities.KubeVersion.Version) -}}
+{{- end -}}
+{{- if ne (toString $n.clusterPreview) "true" -}}
+{{- fail "nats.replicas above 1: more than one NATS node is not released yet: a person's answer is confirmed stored only once ADR-046 is built in the console and the bridge (nats.clusterPreview: true accepts that)" -}}
+{{- end -}}
+{{- if not $ct.secretName -}}
+{{- fail "nats.cluster.tls.secretName: more than one NATS node needs mutual TLS on the routes: an existing Secret with ca.crt, tls.crt and tls.key (SANs *.<name>-headless; client and server usage)" -}}
+{{- end -}}
+{{- if ne (toString (default dict $n.cluster).backupDone) "true" -}}
+{{- fail "nats.cluster.backupDone: this release must be new (another name, new volumes) and the old release's streams backed up and restored into it (operator guide, \"Scale NATS from one node to three\"): a three-node cluster does not adopt a single node's data; set nats.cluster.backupDone: true for that new release" -}}
+{{- end -}}
+{{- end -}}
 {{- $exporter := "" -}}
 {{- if $n.exporter.enabled -}}
 {{- $exporter = include "choirbus.pinned" (dict "ref" $n.exporter.image "path" "nats.exporter.image") -}}
@@ -32,6 +72,16 @@
 {{- end -}}
 {{- $conf = $conf | replace "store_dir: \"<JETSTREAM_STORE_DIR>\"" (printf "store_dir: \"/data/jetstream\"\n  max_file_store: %s" $n.storage.maxFileStore) | replace "timeout: 3s" (printf "timeout: %s" $n.limits.authorizationTimeout) -}}
 {{- $conf = printf "%s\nmax_connections: %d\nmax_control_line: %d\npid_file: \"/var/run/nats/nats.pid\"\n" $conf (int $n.limits.maxConnections) (int $n.limits.maxControlLine) -}}
+{{- if $cluster -}}
+{{- /* The same configuration on every node; the server's name is its pod's (env SERVER_NAME). The routes
+  listen on the pod network only (no Service but the headless one, which the network policy narrows to the
+  NATS pods), and every route needs the peer's certificate (verify) from the cluster's own CA. */ -}}
+{{- $routes := list -}}
+{{- range $i := until $replicas -}}
+{{- $routes = append $routes (printf "    \"nats://%s-%d.%s-headless:6222\"" $name $i $name) -}}
+{{- end -}}
+{{- $conf = printf "%s\n# The cluster (nats.replicas %d): routes with mutual TLS (nats.cluster.tls), pod network only.\nserver_name: $SERVER_NAME\ncluster {\n  name: %s\n  listen: \"0.0.0.0:6222\"\n  no_advertise: true\n  tls {\n    cert_file: \"/etc/nats/cluster-tls/tls.crt\"\n    key_file: \"/etc/nats/cluster-tls/tls.key\"\n    ca_file: \"/etc/nats/cluster-tls/ca.crt\"\n    verify: true\n    timeout: 3\n  }\n  routes: [\n%s\n  ]\n}\n" $conf $replicas ($name | quote) (join "\n" $routes) -}}
+{{- end }}
 {{- if or (not $tcpProbe) $exporter }}
 {{- /* Monitoring for the readiness probe (#1195) and the exporter (ADR-044): on loopback, reached only inside the pod. */ -}}
 {{- $for := ternary "the readiness probe (/healthz) and the metrics exporter" "the readiness probe (/healthz)" (ne $exporter "") -}}
@@ -68,7 +118,15 @@ metadata:
   name: {{ $name }}
   labels: {{- include "choirbus.labels" $c | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ $replicas }}
+  {{- if $cluster }}
+  # A rolling update does not wait for a node to catch up (the readiness probe is green before):
+  # the next node restarts only this long after the previous one is ready.
+  minReadySeconds: {{ ternary (int (default dict $n.cluster).minReadySeconds) 30 (hasKey (default dict $n.cluster) "minReadySeconds") }}
+  # OrderedReady plus minReadySeconds would start each pod 30 s after the previous one is ready: the
+  # cluster would form late. Only a cluster sets it (the field is immutable on an existing StatefulSet).
+  podManagementPolicy: Parallel
+  {{- end }}
   serviceName: {{ $name }}-headless
   selector:
     matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
@@ -87,6 +145,17 @@ spec:
       {{- if $reloader }}
       shareProcessNamespace: true
       {{- end }}
+      {{- if $cluster }}
+      # Soft: three nodes on one machine still start, but the scheduler spreads them when it can.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {{- include "choirbus.selector" $c | nindent 20 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ .Values.secretMounts.uid }}
@@ -98,8 +167,16 @@ spec:
         - name: nats
           image: {{ include "choirbus.pinned" (dict "ref" $n.image "path" "nats.image") | quote }}
           args: ["-c", "/etc/nats-config/nats-server.conf"]
+          {{- if $cluster }}
+          env:
+            - name: SERVER_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          {{- end }}
           ports:
             - {name: nats, containerPort: 4222}
+            {{- if $cluster }}
+            - {name: cluster, containerPort: 6222}
+            {{- end }}
             {{- if $ws.enabled }}
             - {name: websocket, containerPort: 8080}
             {{- end }}
@@ -109,8 +186,12 @@ spec:
             {{- else }}
             # /healthz on loopback (#1195): a TCP check on 4222 ends without a TLS handshake,
             # and NATS logs "TLS handshake error: EOF" at every probe.
+            {{- if $cluster }}
+            # js-enabled-only: ready when JetStream runs on this node, not when the cluster has a
+            # leader: with ordered start, the first node would never be ready alone.
+            {{- end }}
             exec:
-              command: ["wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+              command: ["wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8222/healthz{{ if $cluster }}?js-enabled-only=true{{ end }}"]
             {{- if not (hasKey $nr "timeoutSeconds") }}
             timeoutSeconds: 3
             {{- end }}
@@ -126,13 +207,16 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/nats-config, readOnly: true}
             - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
+            {{- if $cluster }}
+            - {name: cluster-tls, mountPath: /etc/nats/cluster-tls, readOnly: true}
+            {{- end }}
             - {name: data, mountPath: /data}
             - {name: run, mountPath: /var/run/nats}
         {{- if $reloader }}
         - name: reloader
           image: {{ $reloader | quote }}
           # Watches the configuration and the certificate: a renewal reloads the server.
-          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf", "-config", "/etc/nats/tls/{{ $n.tls.certKey }}", "-config", "/etc/nats/tls/{{ $n.tls.keyKey }}"]
+          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf", "-config", "/etc/nats/tls/{{ $n.tls.certKey }}", "-config", "/etc/nats/tls/{{ $n.tls.keyKey }}"{{ if $cluster }}, "-config", "/etc/nats/cluster-tls/tls.crt", "-config", "/etc/nats/cluster-tls/tls.key", "-config", "/etc/nats/cluster-tls/ca.crt"{{ end }}]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -140,6 +224,9 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/nats-config, readOnly: true}
             - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
+            {{- if $cluster }}
+            - {name: cluster-tls, mountPath: /etc/nats/cluster-tls, readOnly: true}
+            {{- end }}
             - {name: run, mountPath: /var/run/nats}
         {{- end }}
         {{- if $exporter }}
@@ -166,6 +253,12 @@ spec:
           secret:
             secretName: {{ if $n.tls.certManager.enabled }}{{ printf "%s-tls" $name | quote }}{{ else }}{{ required "nats.tls.secretName: an existing Secret with the server's certificate and key (or nats.tls.certManager.enabled)" $n.tls.secretName | quote }}{{ end }}
             defaultMode: 0440
+        {{- if $cluster }}
+        - name: cluster-tls
+          secret:
+            secretName: {{ $ct.secretName | quote }}
+            defaultMode: 0440
+        {{- end }}
         - name: run
           {{- with (include "choirbus.sizeLimit" $n.runSizeLimit) }}
           emptyDir:
@@ -178,6 +271,10 @@ spec:
   volumeClaimTemplates:
     - metadata:
         name: data
+        {{- if $cluster }}
+        labels:
+          choirbus.io/nats-cluster: "true"
+        {{- end }}
       spec:
         accessModes: [ReadWriteOnce]
         {{- if $n.storage.storageClassName }}
@@ -195,9 +292,16 @@ metadata:
   labels: {{- include "choirbus.labels" $c | nindent 4 }}
 spec:
   clusterIP: None
+  {{- if $cluster }}
+  # The nodes find each other before any is ready.
+  publishNotReadyAddresses: true
+  {{- end }}
   selector: {{- include "choirbus.selector" $c | nindent 4 }}
   ports:
     - {name: nats, port: 4222, targetPort: nats}
+    {{- if $cluster }}
+    - {name: cluster, port: 6222, targetPort: cluster}
+    {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -239,6 +343,19 @@ spec:
     {{- if or (lt $port 1) (gt $port 65535) }}{{ fail "nats.expose.port: a port from 1 to 65535 (e.g. 443 or 4222)" }}{{ end }}
     # The port agents dial; the pod listens on 4222 (targetPort), where the network policy acts.
     - {name: nats, port: {{ $port }}, targetPort: nats}
+{{- end }}
+{{- if $cluster }}
+---
+# One node at a time: a drain that would take a second one down waits (quorum of the streams).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
 {{- end }}
 {{- $route := default dict $ws.route }}
 {{- if and $ws.enabled $route.enabled }}

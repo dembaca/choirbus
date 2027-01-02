@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,6 +43,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
+	"github.com/dembaca/choirbus/services/auth/internal/kvmake"
 )
 
 // DefaultBucket is the bucket's name when the configuration names none.
@@ -264,6 +266,13 @@ func Config(bucket string) jetstream.KeyValueConfig {
 // republish (which could hand its records to a subject an agent reads), file
 // storage, a size limit, exactly its own subjects.
 func Open(ctx context.Context, js jetstream.JetStream, bucket string, imported bool) (*Store, error) {
+	return OpenReplicas(ctx, js, bucket, imported, 0, nil)
+}
+
+// OpenReplicas is Open that makes a missing bucket with replicas replicas
+// (CB_AUTH_JS_REPLICAS, RT-6.45), or with 1 when the server refuses that
+// count; 0 and 1 make it with 1 (log: the warning of a refusal, may be nil). An existing bucket keeps its count.
+func OpenReplicas(ctx context.Context, js jetstream.JetStream, bucket string, imported bool, replicas int, log *slog.Logger) (*Store, error) {
 	cfg := Config(bucket)
 	kv, err := js.KeyValue(ctx, cfg.Bucket)
 	switch {
@@ -271,7 +280,7 @@ func Open(ctx context.Context, js jetstream.JetStream, bucket string, imported b
 		return nil, fmt.Errorf("directory bucket %s: missing although the import has run (CB_AUTH_DIRECTORY_IMPORTED): %w",
 			cfg.Bucket, ErrImportMissing)
 	case errors.Is(err, jetstream.ErrBucketNotFound):
-		kv, err = js.CreateKeyValue(ctx, cfg)
+		kv, err = kvmake.Create(ctx, js, cfg, replicas, log)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("directory bucket %s: %w", cfg.Bucket, err)

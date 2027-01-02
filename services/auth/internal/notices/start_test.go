@@ -3,6 +3,7 @@ package notices
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -140,5 +141,31 @@ func TestWithoutJetStreamTheStartGoesOnWithTheStoreOff(t *testing.T) {
 	case <-k.Done():
 	case <-time.After(3 * time.Second):
 		t.Fatal("the tries did not end with the context")
+	}
+}
+
+// peerOffline gives the first look at the bucket no answer until the try's time ends, and then
+// the error of a creation that waited for a peer that is offline: the caller's deadline and the
+// last JetStream answer (RT-6.45).
+type peerOffline struct{ jetstream.JetStream }
+
+func (peerOffline) KeyValue(ctx context.Context, _ string) (jetstream.KeyValue, error) {
+	<-ctx.Done()
+	return nil, fmt.Errorf("%w; the last JetStream answer: %w", ctx.Err(), &jetstream.APIError{Code: 503, ErrorCode: 10005, Description: "peers offline"})
+}
+
+// RT-6.45: a peer that is offline is not blamed on the JetStream user's rights.
+func TestAnOfflinePeerIsNoMissingRightInTheLog(t *testing.T) {
+	nc, js := jsServer(t)
+	logs := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	k, err := Starter{JS: peerOffline{js}, NC: nc, Log: slog.New(slog.NewTextHandler(logs, nil)),
+		Try: 100 * time.Millisecond, Wait: time.Hour}.Start(ctx)
+	if err != nil || k == nil {
+		t.Fatalf("%v", err)
+	}
+	if s := logs.String(); !strings.Contains(s, "10005") || strings.Contains(s, "lacks its rights") {
+		t.Fatalf("the log blames the rights for a peer that is offline:\n%s", s)
 	}
 }

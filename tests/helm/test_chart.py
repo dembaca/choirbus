@@ -6,7 +6,9 @@ Needs `helm` on the path; without it every test is skipped.
 
 from __future__ import annotations
 
+import copy
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,11 +24,17 @@ LINT_VALUES = CHART / "ci" / "lint-values.yaml"
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 
 
+def _kube(extra: tuple[str, ...]) -> list[str]:
+    """A cluster render needs Kubernetes 1.34 (minReadySeconds with Parallel): helm template's own
+    default KubeVersion depends on the Helm release, so the tests say it unless a test sets it."""
+    return [] if "--kube-version" in extra else ["--kube-version", "1.34.0"]
+
+
 def render(*extra: str, values: Path | None = LINT_VALUES) -> list[dict]:
     cmd = ["helm", "template", "t", str(CHART)]
     if values is not None:
         cmd += ["-f", str(values)]
-    cmd += list(extra)
+    cmd += list(extra) + _kube(extra)
     out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     return [d for d in yaml.safe_load_all(out) if d]
 
@@ -35,7 +43,7 @@ def fails(*extra: str, values: Path | None = LINT_VALUES) -> str:
     cmd = ["helm", "template", "t", str(CHART)]
     if values is not None:
         cmd += ["-f", str(values)]
-    r = subprocess.run(cmd + list(extra), capture_output=True, text=True)
+    r = subprocess.run(cmd + list(extra) + _kube(extra), capture_output=True, text=True)
     assert r.returncode != 0
     return r.stderr
 
@@ -304,7 +312,7 @@ def _nkey(prefix: int) -> str:
     return base64.b32encode(raw + crc.to_bytes(2, "little")).decode().rstrip("=")
 
 
-def _check_with_nats_server(tmp_path: Path, with_metrics: bool) -> subprocess.CompletedProcess:
+def _check_with_nats_server(tmp_path: Path, with_metrics: bool, cluster: bool = False) -> subprocess.CompletedProcess:
     cert, key = tmp_path / "tls.crt", tmp_path / "tls.key"
     subprocess.run(
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=nats.example.test",
@@ -319,20 +327,342 @@ def _check_with_nats_server(tmp_path: Path, with_metrics: bool) -> subprocess.Co
     ]
     if with_metrics:
         sets += ["--set", f"nats.keys.metricsUser={_nkey(20 << 3)}"]
+    if cluster:
+        sets += list(CLUSTER_SETS)
     conf = nats_conf(*sets)
+    if cluster:  # the routes' certificate files: the same made-up pair serves as CA, certificate and key
+        cdir = tmp_path / "cluster-tls"
+        cdir.mkdir()
+        (cdir / "ca.crt").write_bytes(cert.read_bytes())
+        (cdir / "tls.crt").write_bytes(cert.read_bytes())
+        (cdir / "tls.key").write_bytes(key.read_bytes())
+        conf = conf.replace("/etc/nats/cluster-tls", str(cdir))
     conf = conf.replace("/etc/nats/tls/tls.crt", str(cert)).replace("/etc/nats/tls/tls.key", str(key))
     conf = conf.replace("/data/jetstream", str(tmp_path / "js")).replace("/var/run/nats", str(tmp_path))
     path = tmp_path / "nats.conf"
     path.write_text(conf)
-    return subprocess.run([str(NATS_SERVER), "-t", "-c", str(path)], capture_output=True, text=True)
+    env = {**os.environ, "SERVER_NAME": "t-nats-0"}
+    return subprocess.run([str(NATS_SERVER), "-t", "-c", str(path)], capture_output=True, text=True, env=env)
 
 
 @pytest.mark.skipif(not NATS_SERVER.exists() or shutil.which("openssl") is None,
                     reason="nats-server (in ~/go/bin) or openssl is missing")
-@pytest.mark.parametrize("with_metrics", [False, True])
-def test_nats_server_accepts_the_rendered_conf(tmp_path, with_metrics):
-    r = _check_with_nats_server(tmp_path, with_metrics)
+@pytest.mark.parametrize("with_metrics, cluster", [(False, False), (True, False), (False, True)])
+def test_nats_server_accepts_the_rendered_conf(tmp_path, with_metrics, cluster):
+    r = _check_with_nats_server(tmp_path, with_metrics, cluster)
     assert r.returncode == 0, r.stderr + r.stdout
+
+
+# --- more than one NATS node (#1253) -------------------------------------------------------
+
+CLUSTER_VALUES = CHART / "ci" / "cluster-values.yaml"
+CLUSTER_SETS = (
+    "--set", "nats.replicas=3", "--set", "nats.clusterPreview=true",
+    "--set", "nats.cluster.tls.secretName=t-cluster-tls", "--set", "nats.cluster.backupDone=true",
+)
+
+
+def _without(*names: str) -> list[str]:
+    """CLUSTER_SETS with the guard values named (the part after `nats.`) turned off."""
+    off = {"clusterPreview": "false", "cluster.tls.secretName": "", "cluster.backupDone": "false"}
+    sets = list(CLUSTER_SETS)
+    for n in names:
+        sets += ["--set", f"nats.{n}={off[n]}"]
+    return sets
+
+
+def test_one_node_is_the_default_and_renders_no_cluster():
+    docs = render()
+    assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 1
+    assert "cluster {" not in nats_conf() and "server_name" not in nats_conf()
+    assert not [d for d in docs if d["kind"] == "PodDisruptionBudget"]
+    assert "CB_AUTH_JS_REPLICAS" not in auth_env(docs)
+    svc = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-headless")][0]
+    assert [p["port"] for p in svc["spec"]["ports"]] == [4222] and "publishNotReadyAddresses" not in svc["spec"]
+    np = of_kind(docs, "NetworkPolicy", "nats")
+    assert "6222" not in json.dumps(np)
+
+
+@pytest.mark.parametrize("n", ["2", "4", "0", "-1", "abc"])
+def test_only_1_3_or_5_nodes(n):
+    assert "nats.replicas: 1, 3 or 5" in fails("--set", f"nats.replicas={n}")
+
+
+def test_replicas_needs_the_bundled_nats():
+    assert "nats.bundled" in fails("--set", "nats.bundled=false", "--set", "nats.replicas=3")
+
+
+def test_three_nodes_need_the_preview_flag():
+    err = fails(*_without("clusterPreview"))
+    assert "more than one NATS node is not released yet" in err and "ADR-046" in err and "clusterPreview" in err
+
+
+def test_three_nodes_need_the_certificate_secret():
+    assert "nats.cluster.tls.secretName" in fails(*_without("cluster.tls.secretName"))
+
+
+def test_three_nodes_need_the_backup_flag():
+    err = fails(*_without("cluster.backupDone"))
+    assert "this release must be new" in err and "backed up and restored into it" in err and "does not adopt" in err
+
+
+def test_the_guards_are_never_one_flag():
+    # any one of the three left out stops the render, whatever the other two say
+    for n in ("clusterPreview", "cluster.tls.secretName", "cluster.backupDone"):
+        fails(*_without(n))
+
+
+def test_three_nodes_render_the_cluster():
+    docs = render(*CLUSTER_SETS)
+    s = of_kind(docs, "StatefulSet", "nats")
+    assert s["spec"]["replicas"] == 3
+    conf = nats_conf(*CLUSTER_SETS)
+    assert "server_name: $SERVER_NAME" in conf and 'name: "t-nats"' in conf and 'listen: "0.0.0.0:6222"' in conf
+    for i in range(3):
+        assert f'"nats://t-nats-{i}.t-nats-headless:6222"' in conf
+    assert '"nats://t-nats-3.' not in conf
+    assert "verify: true" in conf and 'ca_file: "/etc/nats/cluster-tls/ca.crt"' in conf
+    pod = s["spec"]["template"]["spec"]
+    nats = pod["containers"][0]
+    assert {"name": "SERVER_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}} in nats["env"]
+    assert {"name": "cluster", "containerPort": 6222} in nats["ports"]
+    vols = {v["name"]: v for v in pod["volumes"]}
+    assert vols["cluster-tls"]["secret"]["secretName"] == "t-cluster-tls"
+    assert "js-enabled-only" in nats["readinessProbe"]["exec"]["command"][-1]
+    assert pod["affinity"]["podAntiAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
+    head = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-nats-headless"][0]["spec"]
+    assert {"name": "cluster", "port": 6222, "targetPort": "cluster"} in head["ports"]
+    assert head["publishNotReadyAddresses"] is True
+    # the public Service and the external one never carry 6222
+    for d in docs:
+        if d["kind"] == "Service" and not d["metadata"]["name"].endswith("-headless"):
+            assert 6222 not in [p["port"] for p in d["spec"]["ports"]]
+
+
+def test_three_nodes_have_a_budget_and_a_network_rule():
+    docs = render(*CLUSTER_SETS)
+    (pdb,) = [d for d in docs if d["kind"] == "PodDisruptionBudget"]
+    assert pdb["spec"]["maxUnavailable"] == 1
+    assert pdb["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"] == "choirbus-nats"
+    np = of_kind(docs, "NetworkPolicy", "nats")["spec"]
+    sel = {"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "t", "app.kubernetes.io/name": "choirbus-nats"}}}
+    assert {"from": [sel], "ports": [{"port": 6222, "protocol": "TCP"}]} in np["ingress"]
+    assert {"to": [sel], "ports": [{"port": 6222, "protocol": "TCP"}]} in np["egress"]
+    # 6222 is open to nobody else, in no other policy
+    for d in docs:
+        if d["kind"] == "NetworkPolicy":
+            for rule in d["spec"].get("ingress", []) + d["spec"].get("egress", []):
+                if any(p["port"] == 6222 for p in rule["ports"]):
+                    assert d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-nats"
+                    assert list(rule)[0] in ("from", "to") and rule.get("from", rule.get("to")) == [sel]
+
+
+def test_three_nodes_tell_the_login_service_the_count():
+    assert auth_env(render(*CLUSTER_SETS))["CB_AUTH_JS_REPLICAS"] == "3"
+    assert auth_env(render(*CLUSTER_SETS, "--set", "nats.replicas=5"))["CB_AUTH_JS_REPLICAS"] == "5"
+    assert "CB_AUTH_JS_REPLICAS" in fails(*CLUSTER_SETS, "--set", "auth.extraEnv.CB_AUTH_JS_REPLICAS=1")
+
+
+def test_with_another_nats_extra_env_may_set_the_count():
+    env = auth_env(render("--set", "nats.bundled=false", "--set", "auth.extraEnv.CB_AUTH_JS_REPLICAS=3"))
+    assert env["CB_AUTH_JS_REPLICAS"] == "3"
+
+
+def _sets_without(name: str) -> list[str]:
+    """CLUSTER_SETS minus the --set pair of one value (the part after `nats.`)."""
+    pairs = list(zip(CLUSTER_SETS[::2], CLUSTER_SETS[1::2], strict=True))
+    return [x for pair in pairs if not pair[1].startswith(f"nats.{name}=") for x in pair]
+
+
+def test_the_guards_read_a_string_false_as_false():
+    # --set-string gives "false", which a plain `if` reads as true: only "true" answers a guard
+    for n in ("clusterPreview", "cluster.backupDone"):
+        fails(*_sets_without(n), "--set-string", f"nats.{n}=false")
+    docs = render(*_sets_without("clusterPreview"), "--set-string", "nats.clusterPreview=true")
+    assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 3
+
+
+def test_three_nodes_wait_before_the_next_node_is_restarted():
+    # the readiness probe is green before a node has caught up: minReadySeconds holds the roll
+    assert of_kind(render(*CLUSTER_SETS), "StatefulSet", "nats")["spec"]["minReadySeconds"] == 30
+    custom = render(*CLUSTER_SETS, "--set", "nats.cluster.minReadySeconds=90")
+    assert of_kind(custom, "StatefulSet", "nats")["spec"]["minReadySeconds"] == 90
+    assert "minReadySeconds" not in of_kind(render(), "StatefulSet", "nats")["spec"]
+    # an explicit 0 is 0 (the default only fills an unset value)
+    zero = render(*CLUSTER_SETS, "--set", "nats.cluster.minReadySeconds=0")
+    assert of_kind(zero, "StatefulSet", "nats")["spec"]["minReadySeconds"] == 0
+
+
+def test_a_cluster_starts_its_pods_together_and_one_node_stays_as_it_was():
+    # OrderedReady plus minReadySeconds would start each pod 30 s after the previous one is ready
+    # on a fresh install: the cluster would form late. Immutable, so only the cluster sets it.
+    assert of_kind(render(*CLUSTER_SETS), "StatefulSet", "nats")["spec"]["podManagementPolicy"] == "Parallel"
+    assert "podManagementPolicy" not in of_kind(render(), "StatefulSet", "nats")["spec"]
+
+
+def _immutable_fields(sts: dict) -> dict:
+    """What Kubernetes does not let an upgrade change on an existing StatefulSet (the selector, the
+    service name, the pod management policy, the claim templates): no version label, no image."""
+    spec = sts["spec"]
+    return {k: spec.get(k) for k in ("serviceName", "selector", "podManagementPolicy", "volumeClaimTemplates")}
+
+
+def test_a_cluster_marks_its_claims_and_one_node_changes_nothing():
+    # The chart's lookup refuses a cluster on an old single node's claim `data-<name>-0` that has no
+    # cluster label. volumeClaimTemplates and podManagementPolicy are immutable: only a cluster
+    # renders them new; a one-node StatefulSet keeps what 0.132.0 rendered in those fields, or every
+    # existing release would fail at its next upgrade. The golden file is compared in those fields
+    # only, so a version bump (labels, image) does not turn it red.
+    claim = of_kind(render(*CLUSTER_SETS), "StatefulSet", "nats")["spec"]["volumeClaimTemplates"][0]
+    assert claim["metadata"]["labels"]["choirbus.io/nats-cluster"] == "true"
+    one = of_kind(render(), "StatefulSet", "nats")
+    assert "labels" not in one["spec"]["volumeClaimTemplates"][0]["metadata"]
+    golden = ROOT / "tests" / "helm" / "golden" / "nats-statefulset-one-node.yaml"
+    assert _immutable_fields(one) == _immutable_fields(yaml.safe_load(golden.read_text()))  # release name t
+
+
+def test_the_golden_comparison_turns_red_for_a_policy_or_a_claim_label():
+    golden = _immutable_fields(yaml.safe_load(
+        (ROOT / "tests" / "helm" / "golden" / "nats-statefulset-one-node.yaml").read_text()))
+    one = of_kind(render(), "StatefulSet", "nats")
+    assert _immutable_fields(one) == golden
+    policy = copy.deepcopy(one)
+    policy["spec"]["podManagementPolicy"] = "Parallel"
+    assert _immutable_fields(policy) != golden
+    labelled = copy.deepcopy(one)
+    labelled["spec"]["volumeClaimTemplates"][0]["metadata"]["labels"] = {"choirbus.io/nats-cluster": "true"}
+    assert _immutable_fields(labelled) != golden
+    bumped = copy.deepcopy(one)
+    bumped["metadata"]["labels"]["app.kubernetes.io/version"] = "9.9.9"
+    bumped["spec"]["template"]["spec"]["containers"][0]["image"] = "x@sha256:0"
+    assert _immutable_fields(bumped) == golden  # a bump alone changes nothing compared
+
+
+def test_a_cluster_needs_kubernetes_1_34_and_one_node_asks_no_version():
+    # Parallel pod management takes minReadySeconds out of the rolling update before 1.34
+    err = fails(*CLUSTER_SETS, "--kube-version", "1.33.5")
+    assert "needs Kubernetes 1.34 or later for minReadySeconds to hold in a rolling update" in err
+    assert "--kube-version" in err
+    for ok in ("1.34.0", "v1.35.2-gke.1000"):
+        assert of_kind(render(*CLUSTER_SETS, "--kube-version", ok), "StatefulSet", "nats")["spec"]["replicas"] == 3
+    # one node: no version check, the same objects at any version
+    old = render("--kube-version", "1.28.0")
+    assert old == render("--kube-version", "1.34.0")
+
+
+# `lookup` answers nothing under helm template, so the refusal is a named template that takes what
+# lookup would have returned; the test renders it through a copy of the chart with one more file.
+GUARD_TEMPLATE = (
+    '{{- $r := include "choirbus.natsChangeRefusal" (dict "name" "t-nats" "replicas" (int .Values.gt.replicas)'
+    ' "existing" (default dict .Values.gt.existing) "claim" (default dict .Values.gt.claim)) -}}\n'
+    'refusal: {{ $r | quote }}\n'
+)
+
+
+def _sts(was: int, labelled: object = None, claims: bool = True) -> dict:
+    spec: dict = {"replicas": was}
+    if claims:
+        meta: dict = {"name": "data"}
+        if labelled is not None:
+            meta["labels"] = {"choirbus.io/nats-cluster": labelled}
+        spec["volumeClaimTemplates"] = [{"metadata": meta}]
+    return {"spec": spec}
+
+
+def _claim(labelled: object = None) -> dict:
+    return {"metadata": {"name": "data-t-nats-0", **({"labels": {"choirbus.io/nats-cluster": labelled}} if labelled is not None else {})}}
+
+
+GUARD_CASES = [
+    # (id, requested, existing StatefulSet, claim, refused)
+    ("one-on-one", 1, _sts(1), None, False),
+    ("one-to-three", 3, _sts(1), None, True),
+    ("three-to-one", 1, _sts(3, "true"), None, True),
+    ("three-on-three", 3, _sts(3, "true"), None, False),
+    ("single-at-0-to-three", 3, _sts(0), None, True),
+    ("cluster-at-0-to-three", 3, _sts(0, "true"), None, False),
+    ("single-at-0-to-one", 1, _sts(0), None, False),
+    ("cluster-at-0-to-one", 1, _sts(0, "true"), None, True),
+    ("single-without-claim-templates-to-one", 1, _sts(1, claims=False), None, False),
+    ("single-without-claim-templates-at-0-to-one", 1, _sts(0, claims=False), None, False),
+    ("single-without-claim-templates-at-0-to-three", 3, _sts(0, claims=False), None, True),
+    ("label-false-is-no-cluster-to-three", 3, _sts(0, "false"), None, True),
+    ("label-false-is-no-cluster-to-one", 1, _sts(0, "false"), None, False),
+    # a cluster scaled down to 1 by hand is still a cluster: the label says what it was
+    ("cluster-scaled-to-one-to-three", 3, _sts(1, "true"), None, False),
+    ("cluster-scaled-to-one-to-one", 1, _sts(1, "true"), None, True),
+    ("cluster-of-two-to-three", 3, _sts(2, "true"), None, False),
+    ("two-without-label-to-one", 1, _sts(2), None, True),
+    ("old-claim-to-three", 3, None, _claim(), True),
+    ("cluster-claim-to-three", 3, None, _claim("true"), False),
+    ("nothing-to-one", 1, None, None, False),
+    ("nothing-to-three", 3, None, None, False),
+]
+
+
+@pytest.fixture(scope="module")
+def guard_chart(tmp_path_factory) -> Path:
+    dst = tmp_path_factory.mktemp("guard") / "choirbus"
+    shutil.copytree(CHART, dst)
+    (dst / "templates" / "zz-guard.yaml").write_text(GUARD_TEMPLATE)
+    return dst
+
+
+@pytest.mark.parametrize("name, replicas, existing, claim, refused", GUARD_CASES, ids=[c[0] for c in GUARD_CASES])
+def test_the_replica_change_refusal_for_what_lookup_would_return(guard_chart, tmp_path, name, replicas, existing, claim, refused):
+    vals = tmp_path / "gt.json"
+    vals.write_text(json.dumps({"gt": {"replicas": replicas, "existing": existing, "claim": claim}}))
+    cmd = ["helm", "template", "t", str(guard_chart), "-f", str(LINT_VALUES), "-f", str(vals),
+           "--show-only", "templates/zz-guard.yaml"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    said = yaml.safe_load(r.stdout)["refusal"]
+    assert bool(said) == refused, said
+    if refused:
+        assert "operator guide" in said and "nats" in said
+
+
+def test_the_chart_fails_with_the_refusal_text():
+    # nats.yaml turns the template's answer into the render's failure; helm template has no cluster
+    # to ask, so what stays untested offline is only the two `lookup` calls themselves
+    src = (CHART / "templates" / "nats.yaml").read_text()
+    assert 'include "choirbus.natsChangeRefusal"' in src and src.count('lookup "') == 2
+
+
+def test_a_one_node_install_looks_up_no_claim():
+    # no new RBAC right for a one-node install: the claim is read only when a cluster is asked for
+    src = (CHART / "templates" / "nats.yaml").read_text()
+    i = src.index('lookup "v1" "PersistentVolumeClaim"')
+    guard = src[:i].rsplit("{{- if ", 1)[1].split(" -}}", 1)[0]
+    assert guard == "and $cluster (not $existing)", guard
+
+
+def test_the_routes_are_not_advertised_to_clients():
+    assert "no_advertise: true" in nats_conf(*CLUSTER_SETS)
+    assert "no_advertise" not in nats_conf()
+
+
+def test_the_replica_change_guard_stays_quiet_without_a_cluster_to_ask():
+    # `helm template` has no cluster: lookup answers nothing, so no change is refused (the guard
+    # itself cannot be tested offline: helm cannot fake lookup)
+    render()
+    render(*CLUSTER_SETS)
+
+
+def test_the_login_service_can_be_paused_for_a_restore():
+    # a new release's login service would make empty streams before the restore: auth.paused renders 0
+    assert of_kind(render(), "Deployment")["spec"]["replicas"] == 1
+    assert of_kind(render("--set", "auth.paused=true"), "Deployment")["spec"]["replicas"] == 0
+    assert of_kind(render("--set-string", "auth.paused=false"), "Deployment")["spec"]["replicas"] == 1
+
+
+def test_the_cluster_values_file_lints_and_renders():
+    docs = render("-f", str(CLUSTER_VALUES))
+    assert of_kind(docs, "StatefulSet", "nats")["spec"]["replicas"] == 3
+    r = subprocess.run(["helm", "lint", str(CHART), "-f", str(LINT_VALUES), "-f", str(CLUSTER_VALUES),
+                        "--kube-version", "1.34.0"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 # --- the bridge (slice 3) ---------------------------------------------------------------

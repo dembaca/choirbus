@@ -1,0 +1,92 @@
+# Source: choirbus/templates/nats.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: t-nats
+  labels:
+    app.kubernetes.io/name: choirbus-nats
+    app.kubernetes.io/instance: t
+    app.kubernetes.io/version: "0.133.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: choirbus-0.133.0
+spec:
+  replicas: 1
+  serviceName: t-nats-headless
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: choirbus-nats
+      app.kubernetes.io/instance: t
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: choirbus-nats
+        app.kubernetes.io/instance: t
+        app.kubernetes.io/version: "0.133.0"
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: choirbus-0.133.0
+    spec:
+      serviceAccountName: t-nats
+      automountServiceAccountToken: false
+      
+      shareProcessNamespace: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nats
+          image: "nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
+          args: ["-c", "/etc/nats-config/nats-server.conf"]
+          ports:
+            - {name: nats, containerPort: 4222}
+          readinessProbe:
+            # /healthz on loopback (#1195): a TCP check on 4222 ends without a TLS handshake,
+            # and NATS logs "TLS handshake error: EOF" at every probe.
+            exec:
+              command: ["wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+            timeoutSeconds: 3
+          resources:
+            {}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nats-config, readOnly: true}
+            - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: run, mountPath: /var/run/nats}
+        - name: reloader
+          image: "example.invalid/reloader@sha256:0000000000000000000000000000000000000000000000000000000000000002"
+          # Watches the configuration and the certificate: a renewal reloads the server.
+          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf", "-config", "/etc/nats/tls/tls.crt", "-config", "/etc/nats/tls/tls.key"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nats-config, readOnly: true}
+            - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
+            - {name: run, mountPath: /var/run/nats}
+      volumes:
+        - name: config
+          configMap: {name: t-nats}
+        - name: tls
+          secret:
+            secretName: "choirbus-nats-tls"
+            defaultMode: 0440
+        - name: run
+          emptyDir: {}
+  # The claim holds the bus's whole state (the directory, the notices, the bridge's buckets).
+  # A StatefulSet's claims are not Helm's: `helm uninstall` leaves them (ADR-033, point 6).
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: "10Gi"
