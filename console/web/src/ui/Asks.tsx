@@ -987,6 +987,8 @@ export interface AnswerState {
   /** The answer that last went out from this box: it wins over the server's `sent` until the server names
    * the same one, so a "no" just sent after a yes is not shown as not sent meanwhile. */
   justSent?: AnswerChoice
+  /** The host's refusal was read while the send still ran (hostRefused): the send's end frees the buttons. */
+  refusedMeanwhile?: boolean
 }
 export type AnswerAction =
   | { type: "pick"; at: number; card?: string; again?: boolean } | { type: "cancel" } | { type: "sending" }
@@ -1021,13 +1023,19 @@ function serverSays(s: AnswerState, sent: boolean, answer?: AnswerChoice): Answe
 }
 
 /** The asking host refused the answer this box sent (#1881, RT-6.56 step 5b): the box forgets it, so the
- * buttons answer again as the note below them says. A send under way and the server's own `sent` stay. */
-const hostRefused = (s: AnswerState): AnswerState => s.busy || s.serverSent ? s : ANSWER_START
+ * buttons answer again as the note below them says. The server's own `sent` stays; a send under way keeps its
+ * lock and the refusal is remembered for its end (sendEnded), since the page reads it only once. */
+function hostRefused(s: AnswerState): AnswerState {
+  if (s.serverSent) return s
+  return s.busy ? { ...s, refusedMeanwhile: true } : ANSWER_START
+}
 
-/** A send's end: the pick is cleared, and an answer that went out is remembered. */
+/** A send's end: the pick is cleared, and an answer that went out is remembered, unless the host refused it
+ * meanwhile (`refusedMeanwhile`): then the box forgets it as hostRefused does. A send that failed says so. */
 function sendEnded(s: AnswerState, outcome: Outcome, choice?: AnswerChoice): AnswerState {
   const next: AnswerState = { ...ANSWER_START, outcome, serverSent: s.serverSent, justSent: s.justSent }
-  return sentAlready(next) ? { ...next, justSent: choice } : next
+  if (!sentAlready(next)) return next
+  return s.refusedMeanwhile ? hostRefused(next) : { ...next, justSent: choice }
 }
 
 /** A new card clears a pick made on the old one; not while a send runs. */

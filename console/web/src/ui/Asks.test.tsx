@@ -1209,9 +1209,23 @@ describe("The host refused the signature (#1881, RT-6.56 step 5b)", () => {
     expect(told).toEqual(ANSWER_START)
     expect(answerStep(told, { type: "pick", at: 0 })).toMatchObject({ picked: 0 })
     const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
-    expect(answerStep(busy, { type: "refused" })).toBe(busy)       // a send under way keeps its lock
+    expect(answerStep(busy, { type: "refused" })).toMatchObject({ busy: true, picked: 0 })   // a send under way keeps its lock
     const served = answerStep(sent, { type: "server", sent: true, answer: "go" })
     expect(answerStep(served, { type: "refused" })).toBe(served)   // an ended agent's ask: the server's word stays
+  })
+
+  it("remembers a refusal read while the send still runs, and gives the buttons back once the send ends", () => {
+    const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
+    const told = answerStep(busy, { type: "refused" })
+    expect(told).toMatchObject({ busy: true, picked: 0 })          // the send under way keeps its lock
+    const ended = answerStep(told, { type: "done", outcome: { kind: "sent" }, choice: "go" })
+    expect(ended).toEqual(ANSWER_START)
+    expect(answerStep(ended, { type: "pick", at: 0 })).toMatchObject({ picked: 0 })
+    const failed = answerStep(told, { type: "done", outcome: { kind: "refused", login: null, text: "Not sent." } })
+    expect(failed).toMatchObject({ busy: false, outcome: { kind: "refused" } })   // a send that failed says so
+    const later = answerStep(answerStep(answerStep(failed, { type: "pick", at: 0 }), { type: "sending" }),
+      { type: "done", outcome: { kind: "sent" }, choice: "go" })
+    expect(later).toMatchObject({ outcome: { kind: "sent" } })     // the old refusal frees no later answer
   })
 
   it("is a note and never an answer: what can be answered stays as the server said", () => {
