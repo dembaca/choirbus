@@ -109,8 +109,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
     }
   }
   return {
-    approvals: { ...approvals, again: boxed(approvals.again) },
-    foreign: { ...foreign, again: boxed(foreign.again) },
+    approvals, foreign,
     settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew),
                 ...(off !== null ? { noRight: true, why: off } : {}), ...(boxOff !== null ? { boxOff } : {}) },
     signAll, keys, reads, lost: read.lost, patterns: read.patterns,

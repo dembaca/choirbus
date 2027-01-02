@@ -7,7 +7,7 @@ import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignSto
 import { LIFE, type ForeignLevel } from "../trust/signedobj"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type SignerKey } from "../trust/unsigned"
 import {
-  goneHomes, held, holdersOf, homesFor, sendRecord, settled, stillLacking, targetsFor, type Gone, type Sent, type Targets,
+  answered, goneHomes, held, holdersOf, homesFor, NONE_KEPT, sendRecord, settled, stillLacking, targetsFor, TOO_OLD, type Gone, type Sent, type Targets,
 } from "./approvalsSign"
 import {
   endedForeign, entriesOf, foreignBox, foreignNumbers, foreignOver, NO_FOREIGN_PICKS, statedForeign, type ForeignPicks,
@@ -20,7 +20,7 @@ import { stillListed } from "./stillListed"
 import { approvalsSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
-import type { Note } from "./useApprovals"
+import { noteOf, placed, type Note } from "./useApprovals"
 import { loginOld, otherPerson, thenFresh } from "./freshLogin"
 
 export interface ForeignIn {
@@ -127,13 +127,14 @@ function useSaved(anchor: string, turn: number): [SavedForeign | null, (s: Saved
 function useRun(setSaved: (s: SavedForeign) => void, reread: () => void, onView: ForeignIn["onView"]) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const [again, setAgain] = useState(false) // whether the note is about "Send again"
   const run = async (job: Promise<Sent<SavedForeign>>, settled: () => void): Promise<boolean> => {
     setBusy(true)
     setNote(null)
     try {
       const got = await job
-      if (got.saved) { setSaved(got.saved); settled() }
-      setNote(got.problem === null ? null : { text: got.problem, login: got.login })
+      if (got.saved) { setSaved(got.saved); settled() } else reread()
+      setNote(noteOf(got))
       return got.saved !== null
     } catch (e: unknown) {
       if (e instanceof KeysChanged && e.view !== null) onView?.(e.view)
@@ -142,7 +143,7 @@ function useRun(setSaved: (s: SavedForeign) => void, reread: () => void, onView:
       return false
     } finally { setBusy(false) }
   }
-  return { busy, note, setNote, setBusy, run, waiting: useWaiting(setNote) }
+  return { busy, ...placed(note, again), setNote, setAgain, setBusy, run, waiting: useWaiting(setNote) }
 }
 
 interface Acting {
@@ -204,6 +205,7 @@ function nextRecord(at: Acting, picks: ForeignPicks, asked?: Asked): Promise<Sen
 
 function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise<boolean> {
   const { input, signing } = at
+  if (!signing.busy) signing.setAgain(false)
   if (!signing.busy && loginOld(input.me)) {
     // the fresh login in a pop-up first, then the same picks (RT-6.52 step 1b)
     return thenFresh(input, signing, (me) => signNext({ ...at, input: { ...input, me } }, picks, settled))
@@ -238,10 +240,15 @@ const NEWER = "A newer setting is known here."
  * still never had a passkey. */
 function sendMissing(at: Acting): void {
   const { anchor, signing } = at
+  signing.setAgain(true)
   const now = sameNow(at)
   if (now === null) { at.setSaved(loadForeign(anchor)); signing.setNote(CHANGED); return }
   const { last, input } = now
-  if (!now.known || last === null || nowSec() >= last.exp) return
+  if (!now.known || last === null || nowSec() >= last.exp) {
+    at.setSaved(last)
+    signing.setNote({ text: now.known && last !== null ? TOO_OLD : NONE_KEPT, login: null })
+    return
+  }
   const asked = askedOf(at, undefined)
   const still = async (): Promise<void> => { await mayGo(input.api, anchor, last.unsigned); asked.person() }
   const send = async (): Promise<Sent<SavedForeign>> => {
@@ -250,10 +257,11 @@ function sendMissing(at: Acting): void {
     await still()
     asked.check()
     const { required, gone } = targets(input)
-    return sendRecord({
-      api: input.api, record, homes: stillLacking(record, nowSec(), gone), required, keep: keep(anchor),
+    const homes = stillLacking(record, nowSec(), gone)
+    return answered(await sendRecord({
+      api: input.api, record, homes, required, keep: keep(anchor),
       patient: patient(anchor, signing.waiting(input.me), still),
-    })
+    }), homes)
   }
   void signing.run(send(), () => {})
 }
@@ -332,7 +340,7 @@ export function useForeign(input: ForeignIn) {
   const sign = (wanted: "picked" | "renew"): Promise<boolean> =>
     signNext(at, wanted === "renew" ? NO_FOREIGN_PICKS : picks, reset)
   return {
-    ...view, anchor, now, own: input.own, busy: signing.busy, note: signing.note, sign, mark,
+    ...view, anchor, now, own: input.own, busy: signing.busy, note: signing.note, againNote: signing.againNote, sign, mark,
     missing: stopped ? [] : view.missing,
     /** Whether the next record goes out without a signature. */
     unsigned: keys === "never",

@@ -6,8 +6,8 @@ import { SignPair } from "./ApprovalsHome"
 import { approvalHomes } from "./approvalsSign"
 import { DEFAULT_LABEL, LEVEL_NAMES } from "./approvalsState"
 import { TrustPanel } from "./Trust"
-import { NoteLine } from "./TrustParts"
-import type { Approvals } from "./useApprovals"
+import { NoteLine, NoteText } from "./TrustParts"
+import type { Approvals, Note } from "./useApprovals"
 import { FOREIGN_LABEL, ForeignDefault } from "./ForeignRequests"
 import { GestureDialog } from "./GestureDialog"
 import type { Foreign } from "./useForeign"
@@ -136,13 +136,15 @@ function Classes({ level }: { level: ApprovalLevel }) {
   )
 }
 
-/** The homes that lack a record, with "Send again"; nothing where none does. */
-function Missing({ what, homes, busy, again }: { what: string; homes: string[]; busy: boolean; again: () => void }) {
-  if (homes.length === 0) return null
+/** The homes that lack a record, with "Send again" and beside it what came of the last click, which stays once no
+ * home lacks the record any more (RT-6.52 step 1b). */
+function Missing({ what, homes, busy, again, note }: { what: string; homes: string[]; busy: boolean; again: () => void; note: Note | null }) {
+  if (homes.length === 0 && note === null) return null
   return (
     <div className="approvals-missing" role="status">
-      <span>{what}: {homes.join(", ")}</span>
-      <button type="button" disabled={busy} onClick={again}>Send again</button>
+      {homes.length > 0 && <span>{what}: {homes.join(", ")}</span>}
+      {note && <span className="homes-note"><NoteText note={note} /></span>}
+      {homes.length > 0 && <button type="button" disabled={busy} onClick={again}>Send again</button>}
     </div>
   )
 }
@@ -163,8 +165,8 @@ export function SignedApprovals({ a, f, s, all, api, me, cards, data, inRow = fa
     <section className="homes-card approvals" aria-label={BOX_TITLE}>
       <Head a={a} f={f} s={s} all={all} inRow={inRow} />
       {a.anchor !== "" && <><BothUnread of={[a, f]} label={BOX_TITLE} /><Setting a={a} told={told} /><ForeignDefault f={f} told={told} /></>}
-      <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} />
-      <Missing what={`${FOREIGN_LABEL}, not updated`} homes={f.missing} busy={f.busy} again={f.again} />
+      <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} note={a.againNote} />
+      <Missing what={`${FOREIGN_LABEL}, not updated`} homes={f.missing} busy={f.busy} again={f.again} note={f.againNote} />
       {!notesInRow && <><NoteLine note={a.note} /><NoteLine note={f.note} /></>}
       <div className="homes-card__body">
         <TrustPanel api={api} me={me} cards={cards} homes={homes} onKeys={a.setView} onMe={onMe} />

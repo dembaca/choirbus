@@ -75,6 +75,14 @@ export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone
 
 export type SignResult = Sent<SavedApprovals>
 
+/** What "Send again" says beside its button (RT-6.52 step 1b). None names a home: the line's list does. */
+export const SENT = "Sent."
+export const ALREADY = "Already there."
+export const PASSED = "Refused: no agent of yours runs there."
+export const STOPPED = "Changed meanwhile: sending stopped."
+export const TOO_OLD = "Too old to send again. Renew it."
+export const NONE_KEPT = "Nothing was sent: this browser keeps no current setting."
+
 export const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 
 /** One send: null where the home took it, else what refused it. */
@@ -88,7 +96,18 @@ async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uin
 /** What a sent record keeps of its delivery: `chat-approvals` and `foreign-requests` alike. */
 export interface Delivery { envelope: string; iat: number; until: number; exp: number; took: string[]; failed: string[]; old: Record<string, number> }
 
-export interface Sent<R> { saved: R | null; problem: string | null; login: string | null }
+/** `passed`: the homes that refused and are no failure (`count`), left out where there is none. `said`: what "Send again"
+ * says where nothing failed. */
+export interface Sent<R> { saved: R | null; problem: string | null; login: string | null; passed?: string[]; said?: string }
+
+/** A round of "Send again" with what it says: every click gets a word, also where nothing failed. `homes`: those that
+ * lacked the record when the sending began. */
+export function answered<R>(got: Sent<R>, homes: readonly string[]): Sent<R> {
+  if (got.problem !== null) return got
+  if (got.saved === null) return { ...got, said: STOPPED }
+  if (homes.length === 0) return { ...got, said: ALREADY }
+  return { ...got, said: got.passed?.some((home) => homes.includes(home)) ? PASSED : SENT }
+}
 
 /** One home's send, waiting at the console's own limit (429 `rate`) and only there. `left`: the round ends with
  * nothing more sent or kept, because the page was left or another record replaced the kept one meanwhile. */
@@ -110,20 +129,21 @@ async function sendWaiting(send: () => ReturnType<typeof refusalOf>, waiting: Wa
 interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => Delivery | null }
 
 /** Who has the record and who does not, as a round goes. */
-interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null }
+interface Tally { took: Set<string>; failed: Set<string>; passed: string[]; old: Record<string, number>; why: string | null; login: string | null }
 
 /** The round ends at these: an old login, a limit not waited out, a console that does not answer. */
 const ENDS: ReadonlySet<string> = new Set(["login_stale", "rate", "no-answer"])
 
 /** Notes one home's answer. True: the round ends here. A refusal from a home that is not `required` (no agent of
- * theirs, and no right of the login without one) is no failure; such a home stays listed only while it runs an
- * earlier record. */
+ * theirs, and no right of the login without one) is no failure but noted as passed over; such a home stays listed
+ * only while it runs an earlier record. */
 function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>, required: string[]): boolean {
   if (no === null) {
     t.took.add(home)
     delete t.old[home]
   }
   const passedOver = no?.state === "refused" && !required.includes(home)
+  if (passedOver) t.passed.push(home)
   if (no === null || passedOver) { t.failed.delete(home); return false }
   t.failed.add(home)
   t.why = no.why
@@ -142,7 +162,7 @@ async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { hom
   patience?: Patience<R>) {
   const send = sender(api)
   const raw = new TextEncoder().encode(record.envelope)
-  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), old: { ...record.old }, why: null, login: null }
+  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), passed: [], old: { ...record.old }, why: null, login: null }
   const kept = (failed = t.failed): R => ({ ...record, took: [...t.took], failed: [...failed], old: t.old })
   const checkpoint = (rest: string[]) => (): (() => boolean) => {
     const sofar = new Set(t.failed)
@@ -159,7 +179,7 @@ async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { hom
       break
     }
   }
-  return { record: kept(), problem: t.why, login: t.login }
+  return { record: kept(), problem: t.why, login: t.login, passed: t.passed }
 }
 
 function addMissed(failed: Set<string>, rest: string[], took: Set<string>): void {
@@ -177,10 +197,10 @@ export async function sendRecord<R extends Delivery>(i: {
   const patience = i.patient && { ...i.patient, keep: i.keep }
   const got = await deliver(i.api, i.record, i, patience)
   if (got === null) return { saved: null, problem: null, login: null }
-  const { record, problem, login } = got
+  const { record, problem, login, passed } = got
   if (!worthKeeping(record)) return { saved: null, problem: NOWHERE, login }
   i.keep(record)
-  return { saved: record, problem, login }
+  return { saved: record, problem, login, ...(passed.length > 0 ? { passed } : {}) }
 }
 
 const keepApprovals = (anchor: string) => (r: SavedApprovals): void => { saveApprovals(anchor, r) }
@@ -258,8 +278,9 @@ export async function sendAgain(i: {
   // asked first, so nothing waits after the check
   const last = settled(i.last, await holdersOf(i.api, i.last.envelope))
   i.check?.()
-  return sendRecord({
-    api: i.api, record: last, homes: stillLacking(last, i.now, i.targets.gone), required: i.targets.required, keep: keepApprovals(i.anchor),
+  const homes = stillLacking(last, i.now, i.targets.gone)
+  return answered(await sendRecord({
+    api: i.api, record: last, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
-  })
+  }), homes)
 }
