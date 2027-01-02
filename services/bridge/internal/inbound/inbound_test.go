@@ -52,7 +52,32 @@ type fakeMM struct {
 	// failUser answers a 500 for that user's next reads (a count per id)
 	failUser map[string]int
 	users    map[string]map[string]any // the accounts /users/<id> answers
+	// paths is every REST path asked, in order; failPath answers one of them a
+	// 502 every time (a test's stop at one step of the catch-up).
+	paths    []string
+	failPath map[string]bool
 	srv      *httptest.Server
+}
+
+// asked is every REST path asked so far, in order.
+func (f *fakeMM) asked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.paths...)
+}
+
+// failPathAlways answers path a 502 from now on.
+func (f *fakeMM) failPathAlways(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failPath[path] = true
+}
+
+// clearFailPath answers path as it did, from now on.
+func (f *fakeMM) clearFailPath(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.failPath, path)
 }
 
 // setUser adds or replaces the account id answers with.
@@ -70,7 +95,7 @@ func newFakeMM(t *testing.T) *fakeMM {
 		bobID:   {"id": bobID, "username": "bob", "is_bot": false, "auth_service": "openid", "auth_data": "sub-bob"},
 		otherID: {"id": otherID, "username": "ci-bot", "is_bot": true},
 	}
-	f := &fakeMM{failUser: map[string]int{}, users: users}
+	f := &fakeMM{failUser: map[string]int{}, users: users, failPath: map[string]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v4/", func(w http.ResponseWriter, r *http.Request) {
 		if f.fail.Load() {
@@ -78,6 +103,14 @@ func newFakeMM(t *testing.T) *fakeMM {
 			return
 		}
 		p := strings.TrimPrefix(r.URL.Path, "/api/v4")
+		f.mu.Lock()
+		f.paths = append(f.paths, p)
+		refuse := f.failPath[p]
+		f.mu.Unlock()
+		if refuse {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		switch {
 		case p == "/system/ping":
 			_, _ = w.Write([]byte(`{"status":"OK"}`)) // net/http sets the Date header
@@ -144,6 +177,15 @@ type lab struct {
 
 func newLab(t *testing.T) *lab {
 	t.Helper()
+	l := newLabBase(t)
+	l.startReader(t, true)
+	return l
+}
+
+// newLabBase is the server, the operator's streams and buckets, and the lab -
+// without the account reader, so a test can write a backlog before it starts.
+func newLabBase(t *testing.T) *lab {
+	t.Helper()
 	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true,
 		StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
 	if err != nil {
@@ -190,11 +232,21 @@ func newLab(t *testing.T) *lab {
 		t.Fatal(err)
 	}
 	l.acc = newAccounts()
-	actx, cancel := context.WithCancel(ctx)
+	return l
+}
+
+// startReader starts the account reader; wait: until the idle heartbeat says
+// the records are read, for a stream with nothing in it yet.
+func (l *lab) startReader(t *testing.T, wait bool) {
+	t.Helper()
+	actx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	l.stop = cancel
-	go func() { _ = l.acc.Run(actx, nc) }()
+	go func() { _ = l.acc.Run(actx, l.nc) }()
 	<-l.acc.Ready
+	if !wait {
+		return
+	}
 	// the idle heartbeat says the (empty) records are read
 	deadline := time.Now().Add(3 * time.Second)
 	for !l.acc.CaughtUp() {
@@ -203,7 +255,6 @@ func newLab(t *testing.T) *lab {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return l
 }
 
 // record publishes the identity record of the person the account logs in as

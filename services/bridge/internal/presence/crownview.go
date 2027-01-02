@@ -229,6 +229,22 @@ func (v *CrownView) filter(home string, q []Claimant) (kept []Claimant, owner ma
 // is left out and blocks nobody (RT-6.53 step 1, ADR-030 point 1), as
 // NatsPort.crown_view passes it over.
 func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, error) {
+	home, unresolved := v.homeOf(ctx, channelID)
+	if home == "" {
+		if unresolved {
+			return Crown{}, false, ErrHomeUnresolved
+		}
+		return Crown{}, false, nil
+	}
+	if err := v.ready(); err != nil {
+		return Crown{}, false, err
+	}
+	return v.crown(home), true, nil
+}
+
+// homeOf is the home whose channel id is channelID, "" when none is, and
+// whether a home's id stayed unresolved along the way.
+func (v *CrownView) homeOf(ctx context.Context, channelID string) (string, bool) {
 	unresolved := false
 	for _, home := range v.Homes.List() {
 		id, ok := v.resolve(ctx, home)
@@ -236,36 +252,44 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 			unresolved = true
 			continue
 		}
-		if id != channelID {
-			continue
+		if id == channelID {
+			return home, unresolved
 		}
-		if v.Connected == nil || !v.Connected() {
-			return Crown{}, false, ErrNATSDown
-		}
-		if v.Claims == nil || !v.Claims.Read() || v.Presence == nil ||
-			!v.Presence.MembersRead() || v.Presence.ServerNow().IsZero() ||
-			v.Attest == nil || !v.Attest.Read() {
-			return Crown{}, false, ErrClaimsUnread
-		}
-		// The raw claim order, never the handover's taker: the record lists every
-		// candidate, and a reading session applies its own view to it (RT-6.38
-		// step 12).
-		q, owner := v.usable(home, v.Claims.Qualified(home, v.Presence, CrownWindow, v.Presence.CrownMember))
-		c := Crown{Home: home}
-		if len(q) > MaxCandidates {
-			q, c.Truncated = q[:MaxCandidates], true
-		}
-		for _, k := range q {
-			cand := Candidate{Name: k.Name, Since: k.At}
-			cand.Owner = owner[k.Name]
-			c.Candidates = append(c.Candidates, cand)
-		}
-		return c, true, nil
 	}
-	if unresolved {
-		return Crown{}, false, ErrHomeUnresolved
+	return "", unresolved
+}
+
+// ready says what the view still waits for before it can name a crown: the
+// connection, then the claims, the memberships, the server time and the
+// attestations.
+func (v *CrownView) ready() error {
+	if v.Connected == nil || !v.Connected() {
+		return ErrNATSDown
 	}
-	return Crown{}, false, nil
+	if v.Claims == nil || !v.Claims.Read() || v.Presence == nil ||
+		!v.Presence.MembersRead() || v.Presence.ServerNow().IsZero() ||
+		v.Attest == nil || !v.Attest.Read() {
+		return ErrClaimsUnread
+	}
+	return nil
+}
+
+// crown is home's record: the claimants the owner rule keeps, in the claims'
+// order, at most MaxCandidates. It is the raw claim order, never the
+// handover's taker: the record lists every candidate, and a reading session
+// applies its own view to it (RT-6.38 step 12).
+func (v *CrownView) crown(home string) Crown {
+	q, owner := v.usable(home, v.Claims.Qualified(home, v.Presence, CrownWindow, v.Presence.CrownMember))
+	c := Crown{Home: home}
+	if len(q) > MaxCandidates {
+		q, c.Truncated = q[:MaxCandidates], true
+	}
+	for _, k := range q {
+		cand := Candidate{Name: k.Name, Since: k.At}
+		cand.Owner = owner[k.Name]
+		c.Candidates = append(c.Candidates, cand)
+	}
+	return c
 }
 
 // Holders names the holder of a home's crown: Claims by the claims alone, CrownView by the hosts'

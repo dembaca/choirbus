@@ -21,10 +21,27 @@ type fileBot struct {
 	drop    map[string]bool
 	sent    [][]string // the file ids of each CreateWithFiles
 	patched []string
+	// calls logs every call in the order copyFiles makes it, and the three
+	// errors let a test fail one call of its choosing.
+	calls      []string
+	failMe     error
+	failFacts  error
+	failCreate error
+	failPatch  error
 }
 
-func (b *fileBot) Me(context.Context) (string, error) { return b.me, nil }
+func (b *fileBot) Me(context.Context) (string, error) {
+	b.calls = append(b.calls, "me")
+	if b.failMe != nil {
+		return "", b.failMe
+	}
+	return b.me, nil
+}
 func (b *fileBot) FileFacts(_ context.Context, id string) (FileFacts, error) {
+	b.calls = append(b.calls, "facts:"+id[:1])
+	if b.failFacts != nil {
+		return FileFacts{}, b.failFacts
+	}
 	f, ok := b.facts[id]
 	if !ok {
 		return FileFacts{}, statusErr(404)
@@ -33,6 +50,10 @@ func (b *fileBot) FileFacts(_ context.Context, id string) (FileFacts, error) {
 }
 func (b *fileBot) CreateWithFiles(ctx context.Context, cid, text, root string, props map[string]any,
 	ids []string) (string, []string, error) {
+	b.calls = append(b.calls, "create")
+	if b.failCreate != nil {
+		return "", nil, b.failCreate
+	}
 	pid, err := b.Create(ctx, cid, text, root, props)
 	if err != nil {
 		return "", nil, err
@@ -49,8 +70,9 @@ func (b *fileBot) CreateWithFiles(ctx context.Context, cid, text, root string, p
 	return pid, got, nil
 }
 func (b *fileBot) PatchMessage(_ context.Context, _, text string) error {
+	b.calls = append(b.calls, "patch")
 	b.patched = append(b.patched, text)
-	return nil
+	return b.failPatch
 }
 
 type fileBots struct {
@@ -335,4 +357,72 @@ func TestTheCopyTableIsBoundedAndWakesItsWaiters(t *testing.T) {
 	}
 	var nilTable *Copies
 	nilTable.Record("home", 1, Copy{}) // no table: nothing recorded, no panic
+}
+
+// The calls copyFiles makes, in order, and what a failure in each leaves: the
+// bot's own identity first, one read per file as the post lists them, then the
+// create, then the patch of a dropped id. A failure before the create posts
+// nothing and is returned; a failed patch leaves the post and the copy naming
+// the drop it already knows; a revoked token forgets the bot.
+func TestCopyFilesPinsItsFailingCalls(t *testing.T) {
+	cases := []struct {
+		name       string
+		fail       func(*fileBot)
+		wantCalls  string
+		wantErr    bool
+		wantPost   bool
+		wantDrop   bool
+		wantForget bool
+	}{
+		{"no own identity", func(b *fileBot) { b.failMe = statusErr(500) },
+			"me", true, false, false, false},
+		{"a revoked token", func(b *fileBot) { b.failMe = statusErr(401) },
+			"me", true, false, false, true},
+		{"a file read fails", func(b *fileBot) { b.failFacts = statusErr(500) },
+			"me,facts:a", true, false, false, false},
+		{"a revoked token on a file read", func(b *fileBot) { b.failFacts = statusErr(401) },
+			"me,facts:a", true, false, false, true},
+		{"the create fails", func(b *fileBot) { b.failCreate = statusErr(500) },
+			"me,facts:a,facts:b,create", true, false, false, false},
+		{"Mattermost drops one", func(b *fileBot) { b.drop[fileB] = true },
+			"me,facts:a,facts:b,create,patch", false, true, true, false},
+		{"the patch fails", func(b *fileBot) { b.failPatch = statusErr(500); b.drop[fileB] = true },
+			"me,facts:a,facts:b,create,patch", false, true, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, _, bot := filesMirror(t)
+			tc.fail(bot)
+			msg := message.Msg{Kind: message.Post, Text: "see", Files: []string{fileA, fileB}}
+			err := m.Handle(context.Background(), channel, "agent-a", 8, msg)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err %v, want error %v", err, tc.wantErr)
+			}
+			if got := strings.Join(bot.calls, ","); got != tc.wantCalls {
+				t.Fatalf("calls %q, want %q", got, tc.wantCalls)
+			}
+			if got := len(bot.posts); (got > 0) != tc.wantPost {
+				t.Fatalf("posts %d, want post %v", got, tc.wantPost)
+			}
+			if tc.wantForget {
+				own := m.Bots.(*fileBots)
+				if len(own.forgot) != 1 || own.forgot[0] != "agent-a" {
+					t.Fatalf("forgot %v", own.forgot)
+				}
+			}
+			if !tc.wantPost {
+				return
+			}
+			cp := copyOf(t, m, 8)
+			named := false
+			for _, r := range cp.Refused {
+				if r.ID == fileB && r.Why == WhyDropped {
+					named = true
+				}
+			}
+			if named != tc.wantDrop {
+				t.Fatalf("copy %+v, want drop named %v", cp, tc.wantDrop)
+			}
+		})
+	}
 }

@@ -106,3 +106,129 @@ func TestTheBridgeReadsTheMembershipsAfterEveryRestart(t *testing.T) {
 		t.Fatal("a membership past MemberKeep is fresh")
 	}
 }
+
+// memberLab is a server with the PRESENCE stream and a MembersReader over it.
+type memberLab struct {
+	nc   *nats.Conn
+	js   jetstream.JetStream
+	snap *Snapshot
+	r    *MembersReader
+	stop context.CancelFunc
+}
+
+// newMemberLab starts a server with the memberships stream; the reader is made
+// but not started, so a test can write a backlog first.
+func newMemberLab(t *testing.T) *memberLab {
+	t.Helper()
+	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true,
+		StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	nc, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateStream(context.Background(), jetstream.StreamConfig{Name: "PRESENCE",
+		Subjects: []string{"presence.>"}, NoAck: true, MaxMsgsPerSubject: 5,
+		Storage: jetstream.MemoryStorage}); err != nil {
+		t.Fatal(err)
+	}
+	l := &memberLab{nc: nc, js: js}
+	l.snap = New()
+	l.r = &MembersReader{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Deliver: "deliver.bridge.members",
+		Stream: "PRESENCE", Into: l.snap, CaughtUp: make(chan struct{}),
+		Heartbeat: 100 * time.Millisecond, Inactive: 500 * time.Millisecond}
+	return l
+}
+
+// start runs the reader and returns a stop function.
+func (l *memberLab) start(t *testing.T) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- l.r.Run(ctx, l.nc) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return cancel
+}
+
+// waitCaughtUp waits until the reader says the records are read.
+func (l *memberLab) waitCaughtUp(t *testing.T) {
+	t.Helper()
+	select {
+	case <-l.r.CaughtUp:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the memberships were never read")
+	}
+}
+
+// TestAMembershipThatDoesNotDecodeIsSkippedAndTheReadGoesOn: a record whose body
+// is no membership v1 names nobody, the records beside it are read, and the read
+// counts as complete - a later record still arrives.
+func TestAMembershipThatDoesNotDecodeIsSkippedAndTheReadGoesOn(t *testing.T) {
+	l := newMemberLab(t)
+	mustPublish(t, l.nc, "presence.member.home.agent-a", `{"v":1}`)
+	mustPublish(t, l.nc, "presence.member.home.agent-x", `{"v":9}`) // no membership v1
+	mustPublish(t, l.nc, "presence.member.guest.agent-b", `{"v":1}`)
+	l.start(t)
+	l.waitCaughtUp(t)
+	if !l.snap.MemberFresh("home", "agent-a") || !l.snap.MemberFresh("guest", "agent-b") {
+		t.Fatal("a readable record beside the broken one was not read")
+	}
+	if l.snap.MemberFresh("home", "agent-x") {
+		t.Fatal("a record that does not decode named a member")
+	}
+	if !l.snap.MembersRead() {
+		t.Fatal("the read did not count as complete after a record that does not decode")
+	}
+	mustPublish(t, l.nc, "presence.member.other.agent-c", `{"v":1}`)
+	until(t, func() bool { return l.snap.MemberFresh("other", "agent-c") })
+}
+
+// TestAGoneConsumerIsMadeAgain: with its consumer deleted, the reader notices
+// the silence, makes a new one and reads the memberships again.
+func TestAGoneConsumerIsMadeAgain(t *testing.T) {
+	l := newMemberLab(t)
+	mustPublish(t, l.nc, "presence.member.home.agent-a", `{"v":1}`)
+	l.start(t)
+	l.waitCaughtUp(t)
+	name, first := memberConsumer(l, t)
+	if name == "" {
+		t.Fatal("no members consumer")
+	}
+	if err := l.js.DeleteConsumer(context.Background(), "PRESENCE", name); err != nil {
+		t.Fatal(err)
+	}
+	mustPublish(t, l.nc, "presence.member.guest.agent-b", `{"v":1}`)
+	until(t, func() bool { return l.snap.MemberFresh("guest", "agent-b") })
+	_, again := memberConsumer(l, t)
+	if again == "" || again == first {
+		t.Fatalf("the deliver subject after a delete: %q (was %q)", again, first)
+	}
+}
+
+// memberConsumer is the reader's consumer: its name and deliver subject, both
+// "" while there is none.
+func memberConsumer(l *memberLab, t *testing.T) (name, deliver string) {
+	t.Helper()
+	st, err := l.js.Stream(context.Background(), "PRESENCE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for info := range st.ListConsumers(context.Background()).Info() {
+		if info.Name == MembersConsumer {
+			name, deliver = info.Name, info.Config.DeliverSubject
+		}
+	}
+	return name, deliver
+}

@@ -77,6 +77,23 @@ func mmPost(s string) bool {
 	return true
 }
 
+// wire is the body Decode reads, as an ALIAS of the anonymous struct, not a
+// defined type: the json decode errors name the type, and an alias keeps those
+// texts byte-identical to the anonymous struct's (a defined type would name
+// itself instead).
+type wire = struct {
+	V      *int           `json:"v"`
+	Kind   string         `json:"kind"`
+	Text   string         `json:"text"`
+	Root   *uint64        `json:"root"`
+	Ref    *uint64        `json:"ref"`
+	Emoji  string         `json:"emoji"`
+	Props  map[string]any `json:"props"`
+	MMRoot *string        `json:"mm_root"`
+	MMRef  *string        `json:"mm_ref"`
+	Files  []string       `json:"files"`
+}
+
 // Decode reads one message body; prefix is the bus props prefix (MM_PROPS_PREFIX).
 func Decode(body []byte, prefix string) (Msg, error) {
 	switch {
@@ -92,18 +109,7 @@ func Decode(body []byte, prefix string) (Msg, error) {
 	if err := noDuplicateKeys(body); err != nil {
 		return Msg{}, fmt.Errorf("not a bus message: %w", err)
 	}
-	var raw struct {
-		V      *int           `json:"v"`
-		Kind   string         `json:"kind"`
-		Text   string         `json:"text"`
-		Root   *uint64        `json:"root"`
-		Ref    *uint64        `json:"ref"`
-		Emoji  string         `json:"emoji"`
-		Props  map[string]any `json:"props"`
-		MMRoot *string        `json:"mm_root"`
-		MMRef  *string        `json:"mm_ref"`
-		Files  []string       `json:"files"`
-	}
+	var raw wire
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if err := dec.Decode(&raw); err != nil {
@@ -113,11 +119,29 @@ func Decode(body []byte, prefix string) (Msg, error) {
 		return Msg{}, errors.New("not format v1")
 	}
 	m := Msg{Text: raw.Text, Props: raw.Props}
+	if err := mmIDs(raw, &m); err != nil {
+		return Msg{}, err
+	}
+	if err := checkFiles(raw, &m); err != nil {
+		return Msg{}, err
+	}
+	if err := checkProps(&m, prefix); err != nil {
+		return Msg{}, err
+	}
+	if err := checkKind(raw, &m); err != nil {
+		return Msg{}, err
+	}
+	return m, nil
+}
+
+// mmIDs checks the Mattermost ids a message may name and sets them: mm_root on
+// a post without a sequence root, mm_ref on a reaction without a sequence ref.
+func mmIDs(raw wire, m *Msg) error {
 	if raw.MMRoot != nil && (Kind(raw.Kind) != Post || raw.Root != nil || !mmPost(*raw.MMRoot)) {
-		return Msg{}, errors.New("mm_root is a Mattermost post id, on a post without root")
+		return errors.New("mm_root is a Mattermost post id, on a post without root")
 	}
 	if raw.MMRef != nil && (Kind(raw.Kind) == Post || raw.Ref != nil || !mmPost(*raw.MMRef)) {
-		return Msg{}, errors.New("mm_ref is a Mattermost post id, on a reaction without ref")
+		return errors.New("mm_ref is a Mattermost post id, on a reaction without ref")
 	}
 	if raw.MMRoot != nil {
 		m.MMRoot = *raw.MMRoot
@@ -125,64 +149,94 @@ func Decode(body []byte, prefix string) (Msg, error) {
 	if raw.MMRef != nil {
 		m.MMRef = *raw.MMRef
 	}
+	return nil
+}
+
+// checkFiles refuses files on anything but a post, more than MaxFiles, an id
+// that is not a Mattermost file id, or one named twice.
+func checkFiles(raw wire, m *Msg) error {
 	if len(raw.Files) > 0 {
 		if Kind(raw.Kind) != Post {
-			return Msg{}, errors.New("files go on a post only")
+			return errors.New("files go on a post only")
 		}
 		if len(raw.Files) > MaxFiles {
-			return Msg{}, fmt.Errorf("a post carries at most %d files", MaxFiles)
+			return fmt.Errorf("a post carries at most %d files", MaxFiles)
 		}
 		seen := map[string]bool{}
 		for _, id := range raw.Files {
 			if !mmPost(id) {
-				return Msg{}, errors.New("a file is a Mattermost file id")
+				return errors.New("a file is a Mattermost file id")
 			}
 			if seen[id] {
-				return Msg{}, errors.New("a file id is named twice")
+				return errors.New("a file id is named twice")
 			}
 			seen[id] = true
 		}
 		m.Files = raw.Files
 	}
+	return nil
+}
+
+// checkProps defaults the props and refuses a key without the bus prefix or a
+// value that is no string or simple value.
+func checkProps(m *Msg, prefix string) error {
 	if m.Props == nil {
 		m.Props = map[string]any{}
 	}
 	for k, v := range m.Props {
 		if !strings.HasPrefix(k, prefix) {
-			return Msg{}, fmt.Errorf("prop %q does not start with the bus prefix %q", k, prefix)
+			return fmt.Errorf("prop %q does not start with the bus prefix %q", k, prefix)
 		}
 		switch v.(type) {
 		case string, bool, json.Number:
 		default:
-			return Msg{}, fmt.Errorf("prop %q is no string or simple value", k)
+			return fmt.Errorf("prop %q is no string or simple value", k)
 		}
 	}
+	return nil
+}
+
+// checkKind dispatches on the kind: a post, a reaction or an unreaction, and
+// refuses any other.
+func checkKind(raw wire, m *Msg) error {
 	switch Kind(raw.Kind) {
 	case Post:
-		m.Kind = Post
-		if raw.Ref != nil || raw.Emoji != "" {
-			return Msg{}, errors.New("a post has no ref or emoji")
-		}
-		m.Root = raw.Root
-		if raw.Root != nil && *raw.Root == 0 {
-			return Msg{}, errors.New("a root is a stream sequence above 0")
-		}
+		return checkPost(raw, m)
 	case Reaction, Unreaction:
-		m.Kind = Kind(raw.Kind)
-		if raw.Text != "" || raw.Root != nil {
-			return Msg{}, errors.New("a reaction has no text or root")
-		}
-		if (raw.Ref == nil || *raw.Ref == 0) && m.MMRef == "" {
-			return Msg{}, errors.New("a reaction needs ref")
-		}
-		if raw.Emoji == "" || len(raw.Emoji) > 64 || strings.ContainsAny(raw.Emoji, "\r\n") {
-			return Msg{}, errors.New("an emoji is one line of at most 64 characters")
-		}
-		m.Ref, m.Emoji = raw.Ref, raw.Emoji
+		return checkReaction(raw, m)
 	default:
-		return Msg{}, fmt.Errorf("unknown kind %q", raw.Kind)
+		return fmt.Errorf("unknown kind %q", raw.Kind)
 	}
-	return m, nil
+}
+
+// checkPost refuses a ref or emoji on a post and a root of 0.
+func checkPost(raw wire, m *Msg) error {
+	m.Kind = Post
+	if raw.Ref != nil || raw.Emoji != "" {
+		return errors.New("a post has no ref or emoji")
+	}
+	m.Root = raw.Root
+	if raw.Root != nil && *raw.Root == 0 {
+		return errors.New("a root is a stream sequence above 0")
+	}
+	return nil
+}
+
+// checkReaction refuses text or a root on a reaction, a missing ref and an
+// emoji that is not one line of at most 64 characters.
+func checkReaction(raw wire, m *Msg) error {
+	m.Kind = Kind(raw.Kind)
+	if raw.Text != "" || raw.Root != nil {
+		return errors.New("a reaction has no text or root")
+	}
+	if (raw.Ref == nil || *raw.Ref == 0) && m.MMRef == "" {
+		return errors.New("a reaction needs ref")
+	}
+	if raw.Emoji == "" || len(raw.Emoji) > 64 || strings.ContainsAny(raw.Emoji, "\r\n") {
+		return errors.New("an emoji is one line of at most 64 characters")
+	}
+	m.Ref, m.Emoji = raw.Ref, raw.Emoji
+	return nil
 }
 
 // noDuplicateKeys refuses a JSON body with the same key twice in one object,

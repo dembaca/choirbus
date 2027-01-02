@@ -508,40 +508,51 @@ func (a *Accounts) consume(ctx context.Context, nc *nats.Conn) error {
 			return nil
 		case m := <-ch:
 			silence.Reset(3 * heartbeat)
-			if m.Header.Get("Status") == "100" && strings.Contains(m.Header.Get("Description"), "Idle") {
-				// the server's idle heartbeat: nothing is pending
-				if seen, err := strconv.ParseUint(m.Header.Get("Nats-Last-Consumer"), 10, 64); err == nil && seen != last {
-					a.Log.Warn("accounts: a record was lost on the way; making a new consumer",
-						"consumer", name, "delivered", seen, "received", last)
-					return nil
-				}
-				a.caught()
-				continue
-			}
-			// Only a delivery of this consumer counts; what may be stored on a
-			// record's subject at all is the login service's alone, and one
-			// checks the subject.
-			if m.Header.Get("Status") != "" || !strings.HasPrefix(m.Reply, prefix) {
-				a.Log.Warn("accounts: not a delivery, dropped", "subject", m.Subject)
-				continue
-			}
-			md, err := m.Metadata()
-			if err != nil {
-				a.Log.Warn("accounts: not a delivery, dropped", "subject", m.Subject)
-				continue
-			}
-			if md.Sequence.Consumer != last+1 {
-				a.Log.Warn("accounts: a record was lost on the way; making a new consumer",
-					"consumer", name, "delivered", md.Sequence.Consumer, "received", last)
+			if a.delivery(m, prefix, &last) {
 				return nil
-			}
-			last = md.Sequence.Consumer
-			a.one(m.Subject, m.Data)
-			if md.NumPending == 0 {
-				a.caught()
 			}
 		}
 	}
+}
+
+// delivery reads one message of the consumer, and says whether it was the last
+// one this consumer reads: what is no delivery of this consumer is dropped, the
+// idle heartbeat and the record that empties the backlog say the records are
+// read, and a gap in the consumer's sequence starts over with a new consumer.
+func (a *Accounts) delivery(m *nats.Msg, prefix string, last *uint64) (stop bool) {
+	if m.Header.Get("Status") == "100" && strings.Contains(m.Header.Get("Description"), "Idle") {
+		// the server's idle heartbeat: nothing is pending
+		if seen, err := strconv.ParseUint(m.Header.Get("Nats-Last-Consumer"), 10, 64); err == nil && seen != *last {
+			a.Log.Warn("accounts: a record was lost on the way; making a new consumer",
+				"consumer", IdentityConsumer, "delivered", seen, "received", *last)
+			return true
+		}
+		a.caught()
+		return false
+	}
+	// Only a delivery of this consumer counts; what may be stored on a
+	// record's subject at all is the login service's alone, and one
+	// checks the subject.
+	if m.Header.Get("Status") != "" || !strings.HasPrefix(m.Reply, prefix) {
+		a.Log.Warn("accounts: not a delivery, dropped", "subject", m.Subject)
+		return false
+	}
+	md, err := m.Metadata()
+	if err != nil {
+		a.Log.Warn("accounts: not a delivery, dropped", "subject", m.Subject)
+		return false
+	}
+	if md.Sequence.Consumer != *last+1 {
+		a.Log.Warn("accounts: a record was lost on the way; making a new consumer",
+			"consumer", IdentityConsumer, "delivered", md.Sequence.Consumer, "received", *last)
+		return true
+	}
+	*last = md.Sequence.Consumer
+	a.one(m.Subject, m.Data)
+	if md.NumPending == 0 {
+		a.caught()
+	}
+	return false
 }
 
 // create makes the consumer through the create API with the filter in the
