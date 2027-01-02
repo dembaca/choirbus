@@ -9911,6 +9911,9 @@ which is not tested. The host ran inside the agent's sandbox, which a dispatcher
   and numbers. Who may not see the machine (`Fleet._machine_of`, #1623) does not see
   the dispatcher; its agents then stand without its frame, and
   the console says nowhere that a dispatcher started them.
+  Only the console hides this: an agent's presence names its dispatcher, and a member of the home
+  can read it on the bus. What the presence names there is an id or a freely chosen name and never
+  contains the machine's name.
 
 **Conditions of the build** (2027-01-02, from the security review):
 
