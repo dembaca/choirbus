@@ -1789,7 +1789,7 @@ names ignored, the bridge writes the prompt record). A member's own view is ADR-
 ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is built (#796, #1624):
 members read their homes' threads, the page shows an agent's latest posts and opens a thread, the bridge gives
 the chat's link. The amendment of 2026-12-23 (permission prompts in full, answered with the passkey) is built
-for 0.132.0 (#1380); the one of 2026-12-30 (which machine an agent runs on, the graph's "Runs on" frames and the card's `left`) is built for 0.134.0 (#1623).
+for 0.132.0 (#1380); the one of 2026-12-30 (which machine an agent runs on, the graph's machine frames and the card's `left`) is built for 0.134.0 (#1623).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -1978,7 +1978,7 @@ that front end: it is the operators' view of the bus itself.
      Claude Code, OpenCode, Cursor, Codex, pi, Mistral Vibe, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
-   step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
+   step 11). One row per agent, grouped by Home, Repo, Owner, Host, Version or None; a group header folds it and shows its
    state bar, "n of m reachable", the asks for the operator and today's tokens. A scope switch picks Mine (agents
    whose fresh attestation names the operator as owner, the default), Trusting me (plus others' agents that trust
    the operator) or Everyone (all the operator may see). The panel "At a glance" has the tiles Reachable, Working
@@ -2051,8 +2051,9 @@ that front end: it is the operators' view of the bus itself.
      can the time of the last post. A subject of its own that only consoles read would spare the agents these messages, at the price of
      a new right for every agent; instead the gap between two early presences grows with the agents on the bus
      ([RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) step 1).
-     Since #1623 the graph can frame the agents by the machine each runs on: a "Runs on" switch
-     in its head, off at start and not there at all when no shown agent states a machine. A frame is
+     Since #1623 the graph frames the agents by the machine each runs on while the list is grouped
+     by Host, whose groups are the same machines under the same key; under any other grouping it has
+     no frames. A frame is
      labelled with the machine's name, one neutral screen glyph and a soft border wrapped around
      its agents and no other (the agents' column is ordered by frame), grouped by the owner's
      anchor, never the display name, so two owners' "Kubernetes" never merge, and an agent whose
@@ -5878,7 +5879,9 @@ the host tells them apart.
    level a captured console could also have a looser record signed while showing another (ADR-022's limits).
 10. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
    per home of their agents (one joined later signs until the record is sent there too; a home the console has seen as retired gets none
-   and is not named as lacking it, #1797, RT-6.52 step 1b). That home's agents, other members'
+   and is not named as lacking it, #1797, RT-6.52 step 1b; from 0.134.0 the login service names a person's retired homes in
+   `retired_names`, so a browser that missed the retirement knows it too, #1859, RT-6.50 step 4; not one they belonged to
+   through its Keycloak groups only, which stays named until the earlier setting ends, at most 30 days). That home's agents, other members'
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
@@ -7928,7 +7931,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
-**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Built in 0.134.0 too: the console's endpoint and its field, points 7 and 10 (the addition of 2026-12-25 at the end). Built too: the console's thread read (#796), as ADR-015's amendment of 2026-12-11 decides it — the remark stays on its `note` subject, outside that read's `ch` and `hu` filters, and the ask card shows it.
+**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Built in 0.134.0 too: the console's endpoint and its field, points 7 and 10 (the addition of 2026-12-25 at the end). Built in 0.134.0 too: the same field in the panel behind "Chat with agent" (the addition of 2027-01-02 at the end). Built too: the console's thread read (#796), as ADR-015's amendment of 2026-12-11 decides it — the remark stays on its `note` subject, outside that read's `ch` and `hu` filters, and the ask card shows it.
 
 **Notes:**
 
@@ -8191,7 +8194,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      does (point 5).
    - Until then the remark is part of the console's known deviation (RISK-12).
 10. **The field on the ask's card** (amended 2026-12-25: the owner chose the card over the thread
-    drawer, which point 10 first named beside `Asks.tsx`; the drawer's disabled box stays as it is).
+    drawer, which point 10 first named beside `Asks.tsx`; the drawer has the field too by the addition of 2027-01-02).
     - The card of an open ask on the Asks page has a field "Write to the agent" and Send wherever
       every check of point 7 but the text holds, by `/v1/asks` (a `console_remark` flag beside
       `console_answer`; no fresh login since 0.127.0, the addition to point 1). The label is the
@@ -8453,6 +8456,17 @@ points 2 and 3 above, and replaces `<bus>.remark` wherever this decision names i
 - **The answer card names only whom the host took.** The bridge copies a remark without knowing whether the
   asking agent's server takes it; the server names the remark its reply follows in the prop
   `<prefix>answers_remark` (RT-6.11 step 14), and only then does the card name the writer.
+
+**Addition of 2027-01-02: the field in the panel behind "Chat with agent" too (0.134.0, #770; RT-6.43 step 14).** It
+changes point 10, which left the panel its disabled box:
+
+- **The same field, by the same rule.** The panel has it exactly where the ask's card has it; no new route and
+  no new right. It says "approves nothing" on an approval ask, as the card does, and a "yes" written there is a
+  remark like any other.
+- **No field that takes nothing.** Elsewhere one sentence stands in its place: the agent must be updated (an open ask
+  the person may answer, its agent on a release before 0.134.0), or the ask's thread in Mattermost is the place.
+- **The page holds the text** per person and ask, in its memory alone: an unsent text outlives the closed panel and
+  the folded row, not the page. Nothing is written to the browser's storage.
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 

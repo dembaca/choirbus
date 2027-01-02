@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { listing } from "./hookTestHelper"
 import { TrustRefused, type HomesAnswer, type MyAgent, type Operator } from "../api/types"
+import { saveForeign } from "../trust/foreignStore"
 import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { b64u, chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, holdersOf, sendAgain, settled, signApprovals, targetsOf } from "./approvalsSign"
@@ -42,13 +43,14 @@ function storage(): void {
 }
 afterEach(() => { vi.unstubAllGlobals() })
 
-function Page({ now, mine, who = me, show }: {
+function Page({ now, mine, who = me, show, answer = data }: {
   now: number; mine: readonly MyAgent[] | null | undefined; who?: Operator; show?: (a: Approvals) => ReactNode
+  answer?: HomesAnswer
 }) {
-  const a = useApprovals({ own: ownFound, api: mockApi(), me: who, data, mine, now: now * 1000 })
-  const f = useForeign({ own: ownFound, api: mockApi(), me: who, data, mine, view: a.view, now: now * 1000 })
+  const a = useApprovals({ own: ownFound, api: mockApi(), me: who, data: answer, mine, now: now * 1000 })
+  const f = useForeign({ own: ownFound, api: mockApi(), me: who, data: answer, mine, view: a.view, now: now * 1000 })
   const s = useSettingsSigning(a, f)
-  return <>{show ? show(a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={who} data={data} />}</>
+  return <>{show ? show(a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={who} data={answer} />}</>
 }
 const box = (now = NOW, mine: readonly MyAgent[] | null = null): string =>
   renderToStaticMarkup(<Page now={now} mine={mine} />)
@@ -368,6 +370,21 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     storage()
     await run(api({ acme: "rate" }))
     expect(box()).toContain("Not updated: acme")
+  })
+
+  it("drops a retired home this browser never saw listed, and keeps a living one that is missing (#1859)", () => {
+    storage()
+    saveApprovals("ann", saved({ old: { gone: NOW + 100, left: NOW + 100 }, failed: ["gone", "left"], took: ["shop"] }))
+    saveForeign("ann", { default: "approved", homes: [], iat: NOW, until: NOW + 100, envelope: "{}", exp: NOW + 100,
+      took: ["shop"], old: { gone: NOW + 100, left: NOW + 100 }, failed: ["gone", "left"] })
+    const answer = { ...data, retired_names: ["gone"] } as HomesAnswer
+    const html = renderToStaticMarkup(<Page now={NOW} mine={null} answer={answer} />)
+    expect(html).toContain("Not updated: left<")
+    expect(html).toContain("Accept foreign requests from, not updated: left<")
+    // a login service before the field, in a browser that never heard of the retirement: as before
+    storage()
+    saveApprovals("ann", saved({ old: { gone: NOW + 100, left: NOW + 100 }, failed: ["gone", "left"], took: ["shop"] }))
+    expect(box()).toContain("Not updated: gone, left")
   })
 
   it("lists every home not reached when the login runs out in the middle", async () => {

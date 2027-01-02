@@ -515,7 +515,7 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
     expect((await old.foreign.signLast()).saved).toBeNull()
     old.foreign.again()
     expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0])
-    expect(page().approvals.note?.text).toBe(CHANGED_TEXT)
+    for (const which of ["approvals", "foreign"] as const) expect(page()[which].againNote?.text).toBe(CHANGED_TEXT)
   })
 
   it("the second question closes too where foreign requests lock before it is answered", async () => {
@@ -1914,7 +1914,7 @@ describe("RT-6.52 step 1b a home that waits for an agent and is not covered yet 
     expect(asked).toBe(1) // the click itself found nothing changed
     expect(await go).toBe(false)
     expect(trustSend).not.toHaveBeenCalled()
-    expect(page().approvals.note?.text).toBe(CHANGED_TEXT)
+    expect(page().approvals.againNote?.text).toBe(CHANGED_TEXT)
     expect(loadApprovals("ann")).toEqual(newer)
   })
 })

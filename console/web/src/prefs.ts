@@ -24,9 +24,6 @@ export interface Prefs {
   range: RangeKey
   /** The graph strip at the right edge of the Agents page (#353): folded at start. */
   graph: "open" | "folded"
-  /** The graph's "Runs on" frames (#1623): off at start; the switch is there only when
-   * a card states a machine. */
-  runsOn: "on" | "off"
   /** The height the operator dragged the unfolded graph to, in px; null: it fills the window
    * down to its bottom (GraphStrip.css). A stored value outside GRAPH_HEIGHT is dropped. */
   graphHeight: number | null
@@ -46,20 +43,26 @@ export interface Prefs {
   asksFolded: Record<string, boolean>
   /** The Asks page's filter: the open asks (default), the answered ones, or all. */
   asksState: AskState
+  /** The Agents page's list (#0134 lab find): "detailed" is the list as it was, one row per
+   * agent in four columns; "condensed" is one line per agent. Remembered as `by` is. */
+  density: Density
 }
 
 export type AskState = "open" | "answered" | "all"
+export type Density = "detailed" | "condensed"
 
 export const DEFAULT_PREFS: Prefs = {
-  panel: null, by: "home", scope: "mine", folded: {}, range: "7d", graph: "folded", runsOn: "off",
+  panel: null, by: "home", scope: "mine", folded: {}, range: "7d", graph: "folded",
   graphHeight: null,
   goalsBy: "home", goalsFolded: {}, goalSections: {}, asksBy: "home", asksFolded: {}, asksState: "open",
+  density: "detailed",
 }
 
-const BYS: readonly string[] = ["home", "repo", "owner", "status", "version", "none"]
+const BYS: readonly string[] = ["home", "repo", "owner", "host", "version", "none"]
 const SCOPES: readonly string[] = ["mine", "trusting", "everyone"]
 const GOAL_BYS: readonly string[] = ["home", "repo", "owner", "none"]
 const RANGE_KEYS: readonly string[] = ["24h", "7d", "30d", "90d", "12m"]
+const DENSITIES: readonly string[] = ["condensed", "detailed"]
 const MAX_FOLDED = 500
 /** The bounds of the graph's dragged height, in px (the strip's CSS minimum is the lower one). */
 export const GRAPH_HEIGHT = { min: 240, max: 2400 } as const
@@ -101,7 +104,6 @@ function prefsOf(r: Record<string, unknown>): Prefs {
     folded: flagsOf(r.folded),
     range: wordOf<RangeKey>(r.range, RANGE_KEYS, DEFAULT_PREFS.range),
     graph: r.graph === "open" ? "open" : "folded",
-    runsOn: r.runsOn === "on" ? "on" : "off",
     graphHeight: graphHeightOf(r.graphHeight),
     goalsBy: goalBy(r.goalsBy),
     goalsFolded: flagsOf(r.goalsFolded),
@@ -109,6 +111,7 @@ function prefsOf(r: Record<string, unknown>): Prefs {
     asksBy: goalBy(r.asksBy),
     asksFolded: flagsOf(r.asksFolded),
     asksState: wordOf<AskState>(r.asksState, ["answered", "all"], "open"),
+    density: wordOf<Density>(r.density, DENSITIES, DEFAULT_PREFS.density),
   }
 }
 

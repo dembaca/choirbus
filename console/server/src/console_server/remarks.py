@@ -120,16 +120,24 @@ def host_ask(ask: natsbus.OpenAsk) -> bool:
     return ask.scope in asks.SERVER_SCOPES or ask.title in (login_notice.ASK_TITLE, asks.RESET_TITLE)
 
 
-def check(fleet: Fleet, anchor: str | None, req: Request) -> tuple[str, str | None]:
-    """Whether the person with `anchor` may write `req` now (RT-6.43 step 14, ADR-031 point 7):
-    ("ok", the asking agent), or an answer's refusals that hold for a text too: `unknown` (also an
+def may_write(operator: bool) -> bool:
+    """Whether a person's role may write a remark at all: an operator's, never a member's."""
+    return operator
+
+
+def check(fleet: Fleet, anchor: str | None, ask_id: str, operator: bool) -> tuple[str, str | None]:
+    """Whether the person with `anchor` may write on the ask `ask_id` now (RT-6.43 step 14, ADR-031
+    point 7), for the route and the card's `console_remark` alike: ("ok", the asking agent), or
+    `not_operator`, or an answer's refusals that hold for a text too: `unknown` (also an
     ask the agent's server posted itself), `ambiguous`, `expired` (only with EXPIRED_TAKES_REMARK
     off), `agent_gone`, `agent_release` (also a login whose consumers carry no remarks). No card or choice: a remark approves nothing."""
-    target = fleet.answer_target(anchor, req.ask)
+    if not may_write(operator):
+        return "not_operator", None
+    target = fleet.answer_target(anchor, ask_id)
     if target is None:
         return "unknown", None
     agent, ask = target
-    if fleet.holders(req.ask) != [agent]:
+    if fleet.holders(ask_id) != [agent]:
         return "ambiguous", None
     if host_ask(fleet.full_card(agent, ask) or ask):
         return "unknown", None

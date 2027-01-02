@@ -7,7 +7,7 @@ import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignSto
 import { LIFE, type ForeignLevel } from "../trust/signedobj"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type SignerKey } from "../trust/unsigned"
 import {
-  goneHomes, held, holdersOf, homesFor, sendRecord, settled, stillLacking, targetsFor, type Gone, type Sent, type Targets,
+  answered, goneHomes, held, holdersOf, homesFor, NONE_KEPT, sendRecord, settled, stillLacking, targetsFor, TOO_OLD, type Gone, type Sent, type Targets,
 } from "./approvalsSign"
 import {
   endedForeign, entriesOf, foreignBox, foreignNumbers, foreignOver, NO_FOREIGN_PICKS, statedForeign, type ForeignPicks,
@@ -20,7 +20,7 @@ import { stillListed } from "./stillListed"
 import { approvalsSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
-import type { Note } from "./useApprovals"
+import { noteOf, placed, type Note } from "./useApprovals"
 import { loginOld, otherPerson, thenFresh } from "./freshLogin"
 
 export interface ForeignIn {
@@ -28,6 +28,8 @@ export interface ForeignIn {
   mine?: readonly MyAgent[] | null
   /** The homes without an agent of theirs where the login service gives the login the right (#1902, `waitsIn`): the record waits there. */
   waits?: readonly string[]
+  /** `mine` is too old to say where an agent of theirs runs (`agentsKnown`). */
+  unchecked?: boolean
   view: KeysView | null
   /** What was read back from the bus (RT-6.52 step 1f). */
   own: Own
@@ -99,7 +101,8 @@ async function sendForeign(i: Parameters<typeof signForeign>[0], { raw, iat, unt
   })
 }
 
-const targets = ({ data, mine, me, waits }: ForeignIn): Targets => targetsFor(data, mine, me.anchor ?? "", waits)
+const targets = ({ data, mine, me, waits, unchecked }: ForeignIn): Targets =>
+  ({ ...targetsFor(data, mine, me.anchor ?? "", waits), unchecked: unchecked || mine == null })
 
 const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? null
 
@@ -127,13 +130,14 @@ function useSaved(anchor: string, turn: number): [SavedForeign | null, (s: Saved
 function useRun(setSaved: (s: SavedForeign) => void, reread: () => void, onView: ForeignIn["onView"]) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const [again, setAgain] = useState(false) // whether the note is about "Send again"
   const run = async (job: Promise<Sent<SavedForeign>>, settled: () => void): Promise<boolean> => {
     setBusy(true)
     setNote(null)
     try {
       const got = await job
-      if (got.saved) { setSaved(got.saved); settled() }
-      setNote(got.problem === null ? null : { text: got.problem, login: got.login })
+      if (got.saved) { setSaved(got.saved); settled() } else reread()
+      setNote(noteOf(got))
       return got.saved !== null
     } catch (e: unknown) {
       if (e instanceof KeysChanged && e.view !== null) onView?.(e.view)
@@ -142,7 +146,7 @@ function useRun(setSaved: (s: SavedForeign) => void, reread: () => void, onView:
       return false
     } finally { setBusy(false) }
   }
-  return { busy, note, setNote, setBusy, run, waiting: useWaiting(setNote) }
+  return { busy, ...placed(note, again), setNote, setAgain, setBusy, run, waiting: useWaiting(setNote) }
 }
 
 interface Acting {
@@ -204,6 +208,7 @@ function nextRecord(at: Acting, picks: ForeignPicks, asked?: Asked): Promise<Sen
 
 function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise<boolean> {
   const { input, signing } = at
+  if (!signing.busy) signing.setAgain(false)
   if (!signing.busy && loginOld(input.me)) {
     // the fresh login in a pop-up first, then the same picks (RT-6.52 step 1b)
     return thenFresh(input, signing, (me) => signNext({ ...at, input: { ...input, me } }, picks, settled))
@@ -217,6 +222,8 @@ function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise
 /** One gesture over the setting this browser sent last without a signature, whole and as it is (RT-6.64 step 8).
  * What is picked and not signed yet stays picked. */
 async function signLast(at: Acting, asked?: Asked): Promise<Sent<SavedForeign>> {
+  // the word of an earlier click goes, and this round's wait is none of "Send again"; a click's own round keeps both
+  if (!at.signing.busy) { at.signing.setAgain(false); at.signing.setNote(null) }
   const last = keptNow(at)
   // the dialog itself compares the record with the row's, so the one kept now is the one it showed
   const job = last && nextRecord({ ...at, over: null, basis: basisOf(at.latest().me, "known", last), restores: false }, NO_FOREIGN_PICKS, asked)
@@ -238,10 +245,15 @@ const NEWER = "A newer setting is known here."
  * still never had a passkey. */
 function sendMissing(at: Acting): void {
   const { anchor, signing } = at
+  signing.setAgain(true)
   const now = sameNow(at)
   if (now === null) { at.setSaved(loadForeign(anchor)); signing.setNote(CHANGED); return }
   const { last, input } = now
-  if (!now.known || last === null || nowSec() >= last.exp) return
+  if (!now.known || last === null || nowSec() >= last.exp) {
+    at.setSaved(last)
+    signing.setNote({ text: now.known && last !== null ? TOO_OLD : NONE_KEPT, login: null })
+    return
+  }
   const asked = askedOf(at, undefined)
   const still = async (): Promise<void> => { await mayGo(input.api, anchor, last.unsigned); asked.person() }
   const send = async (): Promise<Sent<SavedForeign>> => {
@@ -249,11 +261,12 @@ function sendMissing(at: Acting): void {
     const record = settled(last, await holdersOf(input.api, last.envelope))
     await still()
     asked.check()
-    const { required, gone } = targets(input)
-    return sendRecord({
-      api: input.api, record, homes: stillLacking(record, nowSec(), gone), required, keep: keep(anchor),
+    const { required, gone, unchecked } = targets(input)
+    const now = nowSec(), homes = stillLacking(record, now, gone)
+    return answered(await sendRecord({
+      api: input.api, record, homes, required, keep: keep(anchor),
       patient: patient(anchor, signing.waiting(input.me), still),
-    })
+    }), homes, now, unchecked)
   }
   void signing.run(send(), () => {})
 }
@@ -332,7 +345,7 @@ export function useForeign(input: ForeignIn) {
   const sign = (wanted: "picked" | "renew"): Promise<boolean> =>
     signNext(at, wanted === "renew" ? NO_FOREIGN_PICKS : picks, reset)
   return {
-    ...view, anchor, now, own: input.own, busy: signing.busy, note: signing.note, sign, mark,
+    ...view, anchor, now, own: input.own, busy: signing.busy, note: signing.note, againNote: signing.againNote, sign, mark,
     missing: stopped ? [] : view.missing,
     /** Whether the next record goes out without a signature. */
     unsigned: keys === "never",
