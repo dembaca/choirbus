@@ -24,12 +24,19 @@ describe("what the console remembers per person (#283)", () => {
     expect(loadPrefs("vera").by).toBe("version")
   })
 
+  it("keeps the host grouping; a grouping or a switch of an older version opens Home, without the switch (#1623)", () => {
+    savePrefs("vera", { ...DEFAULT_PREFS, by: "host" })
+    expect(loadPrefs("vera").by).toBe("host")
+    window.localStorage.setItem("choirbus.console.old", JSON.stringify({ by: "status", scope: "everyone", runsOn: "on" }))
+    expect(loadPrefs("old")).toEqual({ ...DEFAULT_PREFS, scope: "everyone" })
+  })
+
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
-    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded", runsOn: "off", graphHeight: null,
+    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
       asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
     expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
-      folded: { "owner:carol": false }, range: "7d", graph: "folded", runsOn: "off", graphHeight: null,
+      folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
       asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
@@ -200,6 +207,13 @@ describe("the channel header's deep link (RT-6.6 step 7, #541)", () => {
   it("opens the list grouped by version (#1409)", () => {
     expect(deepLinkOf("?group=version")).toEqual({ group: "version" })
     expect(linkedPrefs(DEFAULT_PREFS, deepLinkOf("?group=version")).by).toBe("version")
+  })
+
+  it("opens the list grouped by host; a link by status, which is gone, opens Home (#1623)", () => {
+    expect(deepLinkOf("?group=host")).toEqual({ group: "host" })
+    expect(deepLinkOf("?group=status")).toEqual({ group: "home" })
+    expect(deepLinkOf("?group=status&open=working")).toEqual({ group: "home" })  // a state is no home
+    expect(linkedPrefs({ ...DEFAULT_PREFS, by: "repo" }, deepLinkOf("?group=status")).by).toBe("home")
   })
 
   it("the next move drops the link from the address", () => {

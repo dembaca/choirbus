@@ -24,9 +24,6 @@ export interface Prefs {
   range: RangeKey
   /** The graph strip at the right edge of the Agents page (#353): folded at start. */
   graph: "open" | "folded"
-  /** The graph's "Runs on" frames (#1623): off at start; the switch is there only when
-   * a card states a machine. */
-  runsOn: "on" | "off"
   /** The height the operator dragged the unfolded graph to, in px; null: it fills the window
    * down to its bottom (GraphStrip.css). A stored value outside GRAPH_HEIGHT is dropped. */
   graphHeight: number | null
@@ -51,12 +48,12 @@ export interface Prefs {
 export type AskState = "open" | "answered" | "all"
 
 export const DEFAULT_PREFS: Prefs = {
-  panel: null, by: "home", scope: "mine", folded: {}, range: "7d", graph: "folded", runsOn: "off",
+  panel: null, by: "home", scope: "mine", folded: {}, range: "7d", graph: "folded",
   graphHeight: null,
   goalsBy: "home", goalsFolded: {}, goalSections: {}, asksBy: "home", asksFolded: {}, asksState: "open",
 }
 
-const BYS: readonly string[] = ["home", "repo", "owner", "status", "version", "none"]
+const BYS: readonly string[] = ["home", "repo", "owner", "host", "version", "none"]
 const SCOPES: readonly string[] = ["mine", "trusting", "everyone"]
 const GOAL_BYS: readonly string[] = ["home", "repo", "owner", "none"]
 const RANGE_KEYS: readonly string[] = ["24h", "7d", "30d", "90d", "12m"]
@@ -101,7 +98,6 @@ function prefsOf(r: Record<string, unknown>): Prefs {
     folded: flagsOf(r.folded),
     range: wordOf<RangeKey>(r.range, RANGE_KEYS, DEFAULT_PREFS.range),
     graph: r.graph === "open" ? "open" : "folded",
-    runsOn: r.runsOn === "on" ? "on" : "off",
     graphHeight: graphHeightOf(r.graphHeight),
     goalsBy: goalBy(r.goalsBy),
     goalsFolded: flagsOf(r.goalsFolded),
