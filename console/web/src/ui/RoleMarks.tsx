@@ -1,5 +1,5 @@
 /** The role symbols of an agent (RT-6.70 step 11, #1643): the crown and the reviewer's eye, off (outline),
- * wanted (dim), active (lit) or ending (slow pulse), the reason in the tooltip. A click on the card's button is
+ * wanted (outline, slow pulse: pending), active (filled) or ending (filled, slow pulse), the reason in the tooltip. A click on the card's button is
  * the home owner's wish (`POST /v1/fleet/wish`); the coordinator carries it out or declines. */
 import { useEffect, useMemo, useState } from "react"
 import { AnswerRefused, type AgentCard, type ConsoleApi, type Operator, type RoleMark, type RoleName } from "../api/types"
@@ -8,17 +8,17 @@ import { useKnownOwn, type LostHomes } from "./ownRead"
 import { patternKept, patternNow, reviewersNow } from "./PatternSwitch"
 import { CrownIcon, EyeIcon } from "./icons"
 import { nowSec } from "./TrustParts"
-import { roleTitle, wantOn, wishFailure } from "./roles"
+import { agentName } from "./agents"
+import { roleText, roleTitle, rowTitle, wantOn, wishFailure } from "./roles"
 import "./RoleMarks.css"
 
 const ICONS = { crown: CrownIcon, reviewer: EyeIcon }
-const LABEL: Record<RoleName, string> = { crown: "Coordinator", reviewer: "Reviewer" }
 
 function Glyph({ role, mark, size = 13 }: { role: RoleName; mark: RoleMark | null; size?: number }) {
   const state = mark?.state ?? "off"
   const Icon = ICONS[role]
   return (
-    <span className={`role-mark role-mark--${state}`}><Icon size={size} outline={state === "off"} /></span>
+    <span className={`role-mark role-mark--${state}`}><Icon size={size} outline={state === "off" || state === "wanted"} /></span>
   )
 }
 
@@ -61,7 +61,7 @@ function RowRole({ card, role }: { card: AgentCard; role: RoleName }) {
   const mark = markNow(stated, sentFor(`${card.name}:${role}`, stated, Date.now()), Date.now())
   useLapse(mark?.until)
   return mark ? (
-    <span role="img" aria-label={roleTitle(role, mark)} title={roleTitle(role, mark)}>
+    <span role="img" aria-label={rowTitle(role, mark, card.home)} title={rowTitle(role, mark, card.home)}>
       <Glyph role={role} mark={mark} />
     </span>
   ) : null
@@ -138,8 +138,17 @@ export function sentMark(want: "on" | "end", stated: RoleMark | null, until: num
   return { state: stated?.state === "active" || stated?.state === "ending" ? "ending" : "off", until }
 }
 
-export function RoleButton({ api, card, role, acts, onSaid }: {
-  api: ConsoleApi; card: AgentCard; role: RoleName; acts: boolean; onSaid: (said: string) => void
+/** The shown name of the home's coordinator where another agent than the card's is one, for the tooltips: the
+ * agent a wish on this card waits for. None in a home without a coordinator, whose crown takes no wish. */
+export function holderFor(card: AgentCard, cards: AgentCard[], coordinated: boolean): string | undefined {
+  const holder = coordinated ? cards.find((c) => c.crown && c.home === card.home && c.name !== card.name) : undefined
+  return holder && agentName(holder).text
+}
+
+/** A role's button on an own card: its words say what a click makes or what the role does now (`roleText`),
+ * `holder` the home's coordinator the tooltip names (`holderFor`). */
+export function RoleButton({ api, card, role, acts, holder, onSaid }: {
+  api: ConsoleApi; card: AgentCard; role: RoleName; acts: boolean; holder?: string; onSaid: (said: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const key = `${card.name}:${role}`
@@ -159,10 +168,12 @@ export function RoleButton({ api, card, role, acts, onSaid }: {
     }
     setBusy(false)
   }
+  const takes = acts || !wantOn(mark)
+  const scene = { agent: agentName(card).text, home: card.home, holder, click: takes }
   return (
-    <button type="button" className={`role-button role-button--${mark?.state ?? "off"}`} disabled={busy || (!acts && wantOn(mark))}
-      aria-pressed={!wantOn(mark)} title={mark ? roleTitle(role, mark) : LABEL[role]} onClick={() => { void click() }}>
-      <Glyph role={role} mark={mark} /> {LABEL[role]}
+    <button type="button" className={`role-button role-button--${mark?.state ?? "off"}`} disabled={busy || !takes}
+      aria-pressed={!wantOn(mark)} title={roleTitle(role, mark, scene)} onClick={() => { void click() }}>
+      <Glyph role={role} mark={mark} /> {roleText(role, mark)}
     </button>
   )
 }
@@ -191,10 +202,11 @@ function RoleButtons({ api, card, cards, anchor, read }: {
   const [said, setSaid] = useState({ agent: "", text: "" })
   const now = nowSec()
   const acts = rolesAct(card, cards, anchor, now, read)
+  const holder = holderFor(card, cards, acts.crown)
   return (
     <>
       {rolesShown(card, cards, anchor, now, read).map((role) => (
-        <RoleButton key={`${card.name}:${role}`} api={api} card={card} role={role} acts={acts[role]}
+        <RoleButton key={`${card.name}:${role}`} api={api} card={card} role={role} acts={acts[role]} holder={holder}
           onSaid={(text) => { setSaid({ agent: card.name, text }) }} />
       ))}
       {said.agent === card.name && said.text && <span className="role-said" role="status">{said.text}</span>}
