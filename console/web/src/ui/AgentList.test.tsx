@@ -599,7 +599,7 @@ describe("the lights in the list (#1644)", () => {
   })
 })
 
-describe("the list's density: Condensed and Detailed (#0134 lab find)", () => {
+describe("the list's density: Condensed and Detailed", () => {
   /** One card with everything the row can hold, so that both densities are pinned on it. */
   async function full(): Promise<AgentCard> {
     const { cards } = await fleet()
@@ -613,7 +613,9 @@ describe("the list's density: Condensed and Detailed (#0134 lab find)", () => {
   it("offers the two densities beside Group by, and says which one is chosen", async () => {
     const one = await full()
     const detailed = await list({ cards: [one], asks: [], prefs: { density: "detailed" } })
-    expect(detailed).toContain('aria-label="Density"')
+    // no visible label (the draft has none); the group says what it is all the same
+    expect(detailed).toContain('aria-label="List"')
+    expect(detailed).not.toContain('seg__label">List<')
     expect(detailed).toContain('>Condensed</button>')
     expect(detailed).toContain('aria-pressed="true" class="seg__btn seg__btn--on">Detailed</button>')
     expect(detailed).toContain('aria-pressed="false" class="seg__btn">Condensed</button>')

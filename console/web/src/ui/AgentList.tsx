@@ -23,7 +23,7 @@ import "./AgentList.css"
 /** An empty value in the list: a dash, quieter than "n/a" in a dense table. */
 export const EMPTY = "–"
 
-/** The list's two densities (#0134 lab find): the row as it was, or one line per agent. */
+/** The list's two densities: the row as it was, or one line per agent. */
 export const DENSITY_LABEL: Record<Density, string> = { condensed: "Condensed", detailed: "Detailed" }
 
 export const BY_LABEL: Record<GroupBy, string> = {
@@ -301,8 +301,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
                 onClick={() => onPrefs?.({ by: id })}>{BY_LABEL[id]}</button>
             ))}
           </div>
-          <div className="seg" role="group" aria-label="Density">
-            <span className="seg__label">List</span>
+          <div className="seg" role="group" aria-label="List">
             {(Object.keys(DENSITY_LABEL) as Density[]).map((id) => (
               <button key={id} type="button" aria-pressed={prefs.density === id}
                 className={"seg__btn" + (prefs.density === id ? " seg__btn--on" : "")}
@@ -440,14 +439,14 @@ function GroupBlock({ item, by, density, stats, waiting, lit, homes, posts, sele
       {(!folded || by === "none") && (
         <ul className="rows">
           {cards.map((card) => (
-            <AgentRow key={card.name} card={card} by={by} density={density} stats={stats} light={agentLight(card, lit)}
-              waits={waitsOn(card, waiting)}
-              panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
+            <AgentLine key={card.name} card={card} by={by} density={density} stats={stats}
+              light={agentLight(card, lit)} waiting={waiting} selected={card.name === selected}
+              panelFolded={panelFolded} onOpen={onOpenAgent} />
           ))}
           {guests.map((card) => (
-            <AgentRow key={`guest:${card.name}`} card={card} by={by} density={density} stats={stats} guestOf={g.label}
-              light={agentLight(card, lit)} waits={waitsOn(card, waiting)}
-              panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
+            <AgentLine key={`guest:${card.name}`} card={card} by={by} density={density} stats={stats}
+              light={agentLight(card, lit)} waiting={waiting} guestOf={g.label} selected={card.name === selected}
+              panelFolded={panelFolded} onOpen={onOpenAgent} />
           ))}
         </ul>
       )}
@@ -493,8 +492,9 @@ function TodayCell({ card, row, wide, owner }: { card: AgentCard; row: AgentStat
 /** One agent in one line ("Condensed"): the status light, the name with its marks, "shared
  * name" and "waits on you", the status, the context bar, the task and today's posts. Only the
  * task takes the free space and is cut; what stands beside a name never is (AgentList.css).
- * What "Detailed" alone shows — model, tokens, repo, branch, PR, and with the panel folded the
- * tool calls and the owner — is left out here. A click opens the agent, as there. */
+ * What "Detailed" alone shows — model, tokens, repo, branch, PR, the background work, the last
+ * post, and with the panel folded the tool calls and the owner — is left out here. A click
+ * opens the agent, as there. */
 function CondensedRow({ card, light, waits, selected, onOpen, guestOf }: {
   card: AgentCard
   light: Light
@@ -532,13 +532,33 @@ function CondensedRow({ card, light, waits, selected, onOpen, guestOf }: {
   )
 }
 
-/** One agent: four columns of up to three lines (more in the last with the panel folded).
- * What the list is grouped by is not repeated in the row. A field the API does
- * not carry is left out, never invented. */
-function AgentRow({ card, by, density, stats, light, waits, panelFolded, selected, onOpen, guestOf }: {
+/** One row of a group, in the density the person chose: the detailed row, or one line. */
+function AgentLine({ card, by, density, stats, light, waiting, selected, panelFolded, onOpen, guestOf }: {
   card: AgentCard
   by: GroupBy
   density: Density
+  stats: ReadonlyMap<string, AgentStatsRow> | null
+  light: Light
+  waiting: ReadonlySet<string>
+  selected: boolean
+  panelFolded: boolean
+  onOpen: (card: AgentCard) => void
+  /** Set on a row shown as a guest under the channel of this label (home grouping). */
+  guestOf?: string
+}) {
+  const waits = waitsOn(card, waiting)
+  return density === "condensed"
+    ? <CondensedRow card={card} light={light} waits={waits} selected={selected} onOpen={onOpen} guestOf={guestOf} />
+    : <AgentRow card={card} by={by} stats={stats} light={light} waits={waits}
+        panelFolded={panelFolded} selected={selected} onOpen={onOpen} guestOf={guestOf} />
+}
+
+/** One agent: four columns of up to three lines (more in the last with the panel folded).
+ * What the list is grouped by is not repeated in the row. A field the API does
+ * not carry is left out, never invented. */
+function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen, guestOf }: {
+  card: AgentCard
+  by: GroupBy
   stats: ReadonlyMap<string, AgentStatsRow> | null
   light: Light
   waits: boolean
@@ -548,9 +568,6 @@ function AgentRow({ card, by, density, stats, light, waits, panelFolded, selecte
   /** Set on a row shown as a guest under the channel of this label (home grouping). */
   guestOf?: string
 }) {
-  if (density === "condensed") {
-    return <CondensedRow card={card} light={light} waits={waits} selected={selected} onOpen={onOpen} guestOf={guestOf} />
-  }
   const state = stateClass(card.state)
   const name = agentName(card)
   const model = harnessAndModel(card)

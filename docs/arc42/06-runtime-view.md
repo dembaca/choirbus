@@ -2294,16 +2294,19 @@ The rule that an operator reads the guest channels of agents that trust them onl
     open as `by=home`. The route is behind the operator's login like every `/v1`
     route and counted under its own bucket.
     **The list's density** (since 0.134.0, the lab round's sixth find): a switch "Condensed" /
-    "Detailed" stands beside "Group by" and is remembered per person as the grouping is
-    (`density` in the browser's local storage; "detailed" where nothing is stored and where the
-    stored word is unknown). "Detailed" is the list as it was: four columns of up to three lines,
-    the last wider with the panel folded. "Condensed" draws one line per agent, in a fixed
-    order — its status light, its name with its marks, "shared name" and "waits on you" (none of
-    them ever cut), its state word, its context bar, its task, cut with the whole text in the
-    title, and today's posts — and leaves out what only "Detailed" shows: the model, today's
-    tokens, the repo, the branch, the PR, and with the panel folded the tool calls and the
-    owner. The task alone takes what space is left; in a narrow list the context bar is what
-    gives way, so the line stays one line and never runs over the next column. A click on an
+    "Detailed" stands beside "Group by", without a label of its own (its group is "List" to a
+    screen reader), and is remembered per person as the grouping is (`density` in the browser's
+    local storage; "detailed" where nothing is stored and where the stored word is unknown).
+    "Detailed" is the list as it was: four columns of up to three lines, the last wider with the
+    panel folded. "Condensed" draws one line per agent, in five columns — its status light, its
+    name with its marks, "shared name" and "waits on you" (none of them ever cut), its state
+    word, its context bar, its task, cut with the whole text in the title, and today's posts.
+    The widths follow the list and never a row's content, so a column starts at the same place
+    down the whole list and in every group; only the task takes what is left over, and only the
+    task has a floor. In a narrow list the context bar is what gives way, so the line stays one
+    line and never runs over the next column. "Condensed" leaves out what only "Detailed" shows:
+    the model, today's tokens, the repo, the branch, the PR, the background work ("2 subagents,
+    1 job"), the last post, and with the panel folded the tool calls and the owner. A click on an
     agent opens its drawer in both, and every grouping takes it, "Host" and guest rows included.
     **An ask's link** (#669): an ask on the Agents page, in the panel's "Needs you"
     and in an agent's drawer (its open asks; an ask whose agent is gone shows "Open
