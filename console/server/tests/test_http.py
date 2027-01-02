@@ -126,10 +126,13 @@ async def test_asks_and_stats_answer_empty_until_nats_carries_them(
 async def test_groups_answer_empty_and_refuse_an_unknown_grouping(console: Console) -> None:
     """RT-6.43 step 11, #283: the groups of an empty fleet are none, the panel's numbers zero; a grouping or scope
     that does not exist is a 400, never a guess."""
-    status, _headers, body = await get(console, "/v1/groups?by=status&scope=everyone")
+    status, _headers, body = await get(console, "/v1/groups?by=host&scope=everyone")
     doc = json.loads(body)
     assert status == 200 and doc["groups"] == [] and doc["glance"]["flock"]["total"] == 0
     assert doc["glance"]["mine"]["tokens"] is None  # n/a, never 0
+    # an open page of an older version still asks by status: it gets the homes, no error
+    status, _headers, body = await get(console, "/v1/groups?by=status&scope=everyone")
+    assert status == 200 and json.loads(body)["by"] == "home"
     for bad in ("/v1/groups?by=colour", "/v1/groups?scope=all"):
         status, _headers, _body = await get(console, bad)
         assert status == 400, bad

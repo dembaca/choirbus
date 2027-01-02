@@ -1,16 +1,22 @@
 .role-mark { display: inline-flex; color: var(--accent); }
 .role-mark--off { color: var(--muted); }
-.role-mark--wanted { opacity: .4; }
-.role-mark--ending { padding: 2px; border-radius: 50%; animation: role-ending 2.4s ease-in-out infinite; }
-@keyframes role-ending {
+/* a wish that waits and a role that ends pulse slowly; the symbol tells them apart (outline, filled) */
+.role-mark--wanted, .role-mark--ending { padding: 2px; border-radius: 50%; animation: role-pulse 2.4s ease-in-out infinite; }
+@keyframes role-pulse {
   0%, 100% { box-shadow: 0 0 0 1px var(--accent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .role-mark--ending { animation: none; box-shadow: 0 0 0 2px var(--accent); }
-}
 .role-button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
-.role-button--active, .role-button--ending { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.role-button--off { color: var(--muted); }
-.role-button--active { color: var(--accent); }
+/* inside a button the button pulses, not its symbol, which takes the button's colour */
+.role-button .role-mark { padding: 0; border-radius: 0; color: inherit; animation: none; box-shadow: none; }
+.role-button--off { border-color: var(--muted); }
+.role-button--wanted, .role-button--ending { border-color: var(--accent); color: var(--accent); animation: role-pulse 2.4s ease-in-out infinite; }
+.role-button--active { border-color: var(--accent); background: var(--accent); color: var(--on-btn); }
+.role-button--active .role-mark circle { fill: var(--accent); }
+.role-button:disabled { cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .role-mark--wanted, .role-mark--ending { animation: none; box-shadow: 0 0 0 2px var(--accent); }
+  .role-button--wanted, .role-button--ending { animation: none; box-shadow: 0 0 0 2px var(--accent); }
+  .role-button .role-mark { box-shadow: none; }
+}
 .role-said { color: var(--muted); font-size: .85em; }

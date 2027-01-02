@@ -65,7 +65,7 @@ async function page() {
 it("lights the list and the graph by one event, and nothing by a page load, a filter, a grouping or another view", async () => {
   const { bus, own, seen, part, over } = await page()
   const list = () => part(AgentList) as unknown as { lit: Lit; onQuery: (q: string) => void; onPrefs: (p: Partial<Prefs>) => void }
-  for (const by of ["owner", "status", "none", "home"] as const) { list().onPrefs({ by }); await over(1_000) }
+  for (const by of ["owner", "host", "none", "home"] as const) { list().onPrefs({ by }); await over(1_000) }
   for (const scope of ["everyone", "mine"] as const) { list().onPrefs({ scope }); await over(1_000) }
   list().onQuery("helm"); await over(1_000)
   list().onQuery(""); await over(1_000)
@@ -79,6 +79,15 @@ it("lights the list and the graph by one event, and nothing by a page load, a fi
   expect(part(GraphStrip)?.lit).toBe(list().lit)
   await over(4_000)
   expect(list().lit.size).toBe(0)
+})
+
+it("frames the machines in the graph while the list is grouped by host, and only then (#1623)", async () => {
+  const { part, over } = await page()
+  const list = () => part(AgentList) as unknown as { onPrefs: (p: Partial<Prefs>) => void }
+  for (const by of ["home", "repo", "owner", "version", "none", "host", "home"] as const) {
+    list().onPrefs({ by }); await over(1_000)
+    expect((part(GraphStrip) as { runsOn?: boolean } | undefined)?.runsOn, by).toBe(by === "host")
+  }
 })
 
 it("lights nothing while the stream or the bus is away, nor for what it missed", async () => {

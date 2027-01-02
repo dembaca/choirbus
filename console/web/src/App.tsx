@@ -12,7 +12,7 @@ import { AGENT_STATES } from "./api/types"
 import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut } from "./api/http"
 import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
-import { AgentList } from "./ui/AgentList"
+import { AgentList, groupsMark } from "./ui/AgentList"
 import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
@@ -22,7 +22,7 @@ import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
-import { GraphStrip, graphHeightPatch, graphPatch, listedMark, listedNames, runsOnPatch } from "./ui/GraphStrip"
+import { GraphStrip, graphHeightPatch, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { useGraphFull } from "./ui/graphFull"
 import { useServices } from "./ui/Services"
@@ -42,12 +42,12 @@ import { nowSec } from "./ui/TrustParts"
  * #353), Asks, Progress (#326) and Stats, one live flock, the asks,
  * the chosen view, an agent's or an ask's detail as a drawer from the right
  * (not modal, the open agent in the address), and the footer
- * with the console's build (#182). It reads (ADR-015 stage 1) and writes one
+ * with the console's build (#182). Beside what its pages write it sends one
  * thing, the owner's "Seen" on a warning about their own login key (RT-6.34),
  * which every page shows: the Asks page under its heading, every other page as
- * a banner above its content, and the Asks number counts it. Nothing here
- * posts: the answer buttons and the thread's reply field are visibly disabled
- * and answers stay in the humans' chat until answering gets its own build (#285).
+ * a banner above its content, and the Asks number counts it. An
+ * answer to an ask and a text to its agent go out from the Asks page and the
+ * panel behind "Chat with agent" (RT-6.43 step 14).
  *
  * One connection state for the whole app (Fable's point 6): the flock
  * stream's own state shows in the top bar, every view's failed load in the
@@ -344,7 +344,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     setPostThread(null)              // another ask: no post's thread stays open (#796)
     go(askPlace(row))
   }, [go])
-  // The thread drawer of an ask (#285, read only): the ask's id, not in the
+  // The thread drawer of an ask (#285): the ask's id, not in the
   // address; it takes the drawer's place and closes with it. A post id an
   // ask's texts name opens the same drawer for its thread alone (#1624).
   const [threadAsk, setThreadAsk] = useState<string | null>(null)
@@ -400,8 +400,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const panelFolded = prefs.panel === null ? narrow : prefs.panel === "folded"
 
   // The groups and the panel's numbers (`GET /v1/groups`), counted by the
-  // server: read again when the grouping or scope changes, when a card's state
-  // or home changes (250 ms later, so a burst costs one read), when the asks
+  // server: read again when the grouping or scope changes, when a card's state,
+  // home or machine changes (250 ms later, so a burst costs one read), when the asks
   // change, when the bus is read again, and every 30 s.
   const [groups, setGroups] = useState<Read<GroupsAnswer>>({ answer: null, under: "wait" })
   const { unread, answer, counts } = readSoFar(reading, cards, groups, readsOn)
@@ -424,7 +424,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // the role buttons count what the switch counts: a pattern gone with its passkey, the records read back (RT-6.70)
   const switchRead = useSwitchRead(api, me)
   const listCards = useMemo(() => underSwitches(cards, me, nowSec(), switchRead), [cards, me, view, switchRead])
-  const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
+  const cardsMark = groupsMark(cards)
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
     return () => { clearTimeout(timer) }
@@ -480,8 +480,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                     start; its libraries load when it unfolds */}
                 <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
-                  runsOn={prefs.runsOn === "on"} onRunsOn={(on) => setPrefs(runsOnPatch(on))}
-                  api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)} names={listedNames(answer)}
+                  runsOn={prefs.by === "host"}
+                  api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
                   selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail}
                   fullscreen={{ on: graphFull.on, onToggle: graphFull.toggle, onEmpty: closeDetail, openAsks: open, asksLoaded }} />

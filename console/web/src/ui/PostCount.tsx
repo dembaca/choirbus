@@ -63,14 +63,15 @@ function Spark({ curve }: { curve: readonly number[] }) {
   )
 }
 
-/** Nothing while the bus is not read: a number would be an old one. */
-export function PostCount({ of: it }: { of: Posts | null | undefined }) {
+/** Nothing while the bus is not read: a number would be an old one. `bare` leaves the curve of
+ * the last hour out, where the line has room for the number only (the condensed list). */
+export function PostCount({ of: it, bare = false }: { of: Posts | null | undefined; bare?: boolean }) {
   const live = useContext(LiveContext)
   if (!live || !it) return null
   return (
     <span className="count"
       title={"posts today · last hour" + (it.known < it.of ? ` · ${it.known} of ${it.of} agents` : "")}>
-      <Spark curve={it.curve} />
+      {!bare && <Spark curve={it.curve} />}
       <span><MessageSquare size={13} aria-hidden="true" /> <b>{it.posts}</b> today</span>
     </span>
   )
