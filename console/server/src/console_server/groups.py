@@ -1,7 +1,7 @@
 """The agents list's groups and the "At a glance" panel (#283), counted here, so the
 browser no longer counts over every presence card.
 
-``/v1/groups?by=home|repo|owner|status|version|none&scope=mine|trusting|everyone`` (RT-6.43 step 11): the
+``/v1/groups?by=home|repo|owner|host|version|none&scope=mine|trusting|everyone`` (RT-6.43 step 11): the
 agents of the scope grouped by one key, each group with its members' names (the
 browser draws the rows from the fleet stream's cards), the state counts, how many
 are reachable and working, the open asks for the operator, and the sum of today's
@@ -9,7 +9,9 @@ tokens. Per-agent numbers stay visible only for own or trusted agents (ADR-015
 point 15): a group's token sum covers those of its agents the operator may see
 that state a count and says how many that are (``tokensAgents`` of ``total``). Grouped by
 version (#1409) the groups go oldest first, those of no stated version before all, and one older
-than the release the console pins and verified names it (``olderThan``, note_older). Without the
+than the release the console pins and verified names it (``olderThan``, note_older). Grouped by
+host (#1623) a group is one proven owner's machine, as a frame of the graph, and reads only what
+the viewer's cards state, so Fleet._machine_of alone decides who sees a machine. Without the
 operator's anchor nothing is "mine", no ask is "for you" and no tokens are summed.
 """
 from __future__ import annotations
@@ -17,7 +19,9 @@ from __future__ import annotations
 import re
 from typing import Any, Collection, Mapping
 
-BY = ("home", "repo", "owner", "status", "version", "none")
+BY = ("home", "repo", "owner", "host", "version", "none")
+# A grouping that is gone, as an open page of an older version still asks for it: what answers it.
+_GONE = {"status": "home"}
 SCOPES = ("mine", "trusting", "everyone")
 
 # The state words by status group (the card's word is Fleet.state_of's, ADR-015 point 5):
@@ -136,6 +140,17 @@ _FIELDS = {"home": ("home", "no home"), "repo": ("project", "no repo"),
            "owner": ("for", "no owner")}
 
 
+def _host_key(card: dict[str, Any]) -> tuple[str, str]:
+    """The group of a card's machine, keyed as the browser keys the graph's frame (model.ts
+    framesOf): the proven owner and the machine, or the agent itself where nothing proves an owner.
+    One group for every card that states none to this viewer, whether it is unknown or hidden."""
+    machine = card.get("machine")
+    if not machine:
+        return "", "Host unknown"
+    owner = card.get("machineOwner") or f"agent:{card['name']}"
+    return f"machine:{owner}\u001f{machine}", machine
+
+
 def _key(card: dict[str, Any], by: str) -> tuple[str, str]:
     """(key, label) of a card's group."""
     if by in _FIELDS:
@@ -144,9 +159,8 @@ def _key(card: dict[str, Any], by: str) -> tuple[str, str]:
     if by == "version":
         v = card["version"]
         return v, f"v{v}" if v else "Version unknown"
-    if by == "status":
-        g = status_of(card["state"])
-        return g, "No response" if g == "silent" else g.capitalize()
+    if by == "host":
+        return _host_key(card)
     return "all", "All agents"
 
 
@@ -174,20 +188,34 @@ def _group_rows(shown: list[dict[str, Any]], by: str, open_asks: list[dict[str, 
     guests = _guests_by_home(shown) if by == "home" else {}
     for channel in guests:
         keyed.setdefault(channel, (channel, []))
-    return [{"key": key, "label": label,
+    rows = [{"key": key, "label": label,
              "agents": sorted(c["name"] for c in members),
              **({"guests": guests.get(key, [])} if by == "home" else {}),
              **_numbers(members, open_asks, tokens, seen, tokens_eq)}
             for key, (label, members) in keyed.items()]
+    if by == "host":
+        _note_owners(rows, shown)
+    return rows
+
+
+def _note_owners(rows: list[dict[str, Any]], shown: list[dict[str, Any]]) -> None:
+    """A machine name that stands twice among the groups this viewer gets says whose each is
+    (``owner``): the `for` of the group's own cards, where the person is proven."""
+    labels = [g["label"] for g in rows if g["key"]]
+    owners = {c["name"]: c["for"] for c in shown if c.get("machineOwner") and c["for"]}
+    for group in rows:
+        named = [owners[n] for n in group["agents"] if n in owners]
+        if group["key"] and named and labels.count(group["label"]) > 1:
+            group["owner"] = named[0]
 
 
 def _order(group: dict[str, Any], by: str) -> Any:
-    """Where a group stands: by status and by version in that order alone, else the groups
-    with an ask for the operator first, then by name."""
-    if by == "status":
-        return STATUS_ORDER.index(group["key"])
+    """Where a group stands: by version in that order alone, else the groups with an ask for
+    the operator first, then by name; by host the agents of no known machine after all."""
     if by == "version":
         return version_key(group["key"])
+    if by == "host":
+        return not group["key"], group["asksForYou"] == 0, group["label"].lower(), group.get("owner", ""), group["key"]
     return group["asksForYou"] == 0, group["label"].lower()
 
 
@@ -220,6 +248,7 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     `own_or_trusted` are the agent names of the two scopes (Fleet.own,
     Fleet.own_or_trusted); `agent_rows` the rows of ``/v1/agent-stats``, which exist only
     for `own_or_trusted` agents."""
+    by = _GONE.get(by, by)
     if by not in BY:
         raise ValueError(f"by is one of {', '.join(BY)}")
     allowed = scope_agents(scope, own, own_or_trusted)

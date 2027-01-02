@@ -500,17 +500,23 @@ function mockKey(c: AgentCard, by: GroupBy): [string, string] {
   const field = MOCK_FIELDS[by]
   if (field) return [c[field[0]], c[field[0]] || field[1]]
   if (by === "version") return [c.version, c.version ? `v${c.version}` : "Version unknown"]
-  if (by === "status") return [statusOf(c.state), statusOf(c.state)[0].toUpperCase() + statusOf(c.state).slice(1)]
+  if (by === "host") return c.machine ? [`machine:${c.machineOwner ?? `agent:${c.name}`}\u001f${c.machine}`, c.machine] : ["", "Host unknown"]
   return ["all", "All agents"]
 }
 
-const STATUS_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"]
+/** Whose machine it is, where its name stands twice (groups._note_owners). */
+function mockOwner(key: string, g: { label: string; members: AgentCard[] },
+                   all: ReadonlyMap<string, { label: string }>): { owner?: string } {
+  const twice = [...all].some(([k, other]) => k && k !== key && other.label === g.label)
+  const owner = g.members.find((c) => c.machineOwner && c.for)?.for
+  return key && twice && owner ? { owner } : {}
+}
 
 /** The server's order of the groups (groups._order). */
 function mockOrder(by: GroupBy): (a: Group, b: Group) => number {
-  if (by === "status") return (a, b) => STATUS_ORDER.indexOf(a.key) - STATUS_ORDER.indexOf(b.key)
   if (by === "version") return (a, b) => a.key.localeCompare(b.key, "en", { numeric: true })
-  return (a, b) => Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label)
+  return (a, b) => (by === "host" ? Number(!a.key) - Number(!b.key) : 0)
+    || Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label)
 }
 
 export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow[],
@@ -535,6 +541,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
     key, label: g.label, agents: g.members.map((c) => c.name).sort(),
     ...(by === "home" ? { guests: (visiting.get(key) ?? []).sort() } : {}),
     ...numbers(g.members, open, rows, seeable),
+    ...(by === "host" ? mockOwner(key, g, keyed) : {}),
   })).sort(mockOrder(by))
   return { by, scope, groups, glance: {
     mine: numbers(all.filter(own), open, rows, seeable),

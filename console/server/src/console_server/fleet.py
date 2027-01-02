@@ -162,7 +162,7 @@ class _RolePass:
     anchor: str | None
     ad_hoc: set[str]
     off: set[str]
-    records: dict[tuple[str, str], tuple[bool, roles.RoleRecord | None]] = field(default_factory=dict)
+    records: dict[tuple[str, str], tuple[str, roles.RoleRecord | None]] = field(default_factory=dict)
 
 
 @dataclass
@@ -383,8 +383,8 @@ class Fleet:
         att = self._fresh_attestation(agent)
         return owner_token(att.home_owner) if att and att.home == self.home_of(agent) and att.home_owner else ""
 
-    def _counting(self, home: str, owner: str, once: _RolePass) -> tuple[bool, roles.RoleRecord | None]:
-        """Whether someone wears the home's crown, and the role record that counts; read once per home.
+    def _counting(self, home: str, owner: str, once: _RolePass) -> tuple[str, roles.RoleRecord | None]:
+        """Who wears the home's crown ("" for nobody), and the role record that counts; read once per home.
         Without a coordinator no record counts, only what the reviewer's host states."""
         got = once.records.get((home, owner))
         if got is None:
@@ -392,16 +392,26 @@ class Fleet:
             writers = {a: owner_token(row[2].owner_anchor) for a, row in self._attests.items()}
             record = None if home in once.ad_hoc else self._roles.record(
                 home, holder, self.claim_times(home).get(holder, 0.0), owner, writers, self.server_now)
-            got = once.records[(home, owner)] = (bool(holder), record)
+            got = once.records[(home, owner)] = (holder, record)
         return got
+
+    def _holder_old(self, agent: str, home: str, holder: str, once: _RolePass) -> str:
+        """The shown name of the home's crown holder while the release it states is before the roles' for sure, so
+        that a wish for `agent` waits for its update (RT-6.70 step 11); the name and the release are what the
+        holder's own card shows every reader. "" for a holder that states none or another form (not known is not
+        old), for `agent` itself, and without a coordinator, where no holder carries a wish out (step 7)."""
+        if not holder or holder == agent or home in once.ad_hoc:
+            return ""
+        stated = release.from_status(self._cards.get(holder, PresenceCard()).release or "")
+        return self.shown_name(holder) if roles_view.surely_old(stated.get("version", "")) else ""
 
     def _facts(self, agent: str, home: str, owner: str, once: _RolePass) -> roles_view.Facts:
         stated = release.from_status(self._cards.get(agent, PresenceCard()).release or "")
-        held, record = self._counting(home, owner, once)
+        holder, record = self._counting(home, owner, once)
         return roles_view.Facts(
             agent, self.server_now, self.state_of(agent), roles_view.old_host(stated.get("version", "")),
-            home in once.ad_hoc, held, record, home in once.off, *self._roles.history(agent),
-            switched=self._roles.switched_at(home))
+            home in once.ad_hoc, bool(holder), record, home in once.off, *self._roles.history(agent),
+            switched=self._roles.switched_at(home), holder_old=self._holder_old(agent, home, holder, once))
 
     def _role_marks(self, agent: str, wears: bool, once: _RolePass) -> dict[str, Any]:
         """The card's role symbols (RT-6.70 step 11): `mine` says the reader may click them."""
@@ -1266,7 +1276,7 @@ class Fleet:
             nodes.append(node)
         return {"nodes": nodes, "edges": edges}
 
-    def asks(self, anchor: str | None = None) -> list[dict[str, Any]]:
+    def asks(self, anchor: str | None = None, *, operator: bool = False) -> list[dict[str, Any]]:
         """The open asks of every fresh record, as `/v1/asks` rows (the ADR's spellings).
         `anchor`: the operator's anchor in subject form, as the login's own record of the
         operator's NATS credential gives it (points 1 to 6 of the addition); never derived from a login name
@@ -1275,6 +1285,8 @@ class Fleet:
         agent's attestation names it as owner or trusted; `expired` after
         24 h without an answer (a hint: the asking server decides), `answered` at any age;
         `agent_gone` when its presence is not fresh.
+        `operator`: the reader is in the operators group; a card's `console_remark` is what the
+        remark's route would say to them (`remarks.check`), so a member's never has it.
         Read-only: no answer, no thread text. The title is plain text, control and direction
         characters stripped. An ask over NATS (plan B piece 6) is a row like any other, its
         `id` and `thread_id` its NATS post id `n1:<home>:<n>`, under the same rule (#380)."""
@@ -1319,6 +1331,7 @@ class Fleet:
                 # before that anchor is known, gets the title alone and no `card` key.
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
+                    rows[-1]["card"]["console_remark"] = remarks.check(self, me, ask.mm, operator)[0] == "ok"
                     self._foreign(agent, ask, rows[-1], me)
         return self._ranked(rows)
 
@@ -1398,18 +1411,7 @@ class Fleet:
             and self.reachable(agent, ask)
             and not self._too_late(ask) and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
-        card["console_remark"] = self._takes_remark(agent, home, ask, whole, row["agent_gone"])
         return card
-
-    def _takes_remark(self, agent: str, home: str, ask: natsbus.OpenAsk,
-                      whole: natsbus.OpenAsk | None, gone: bool) -> bool:
-        """Whether a console remark can reach `ask` (RT-6.43 step 14, ADR-031): as
-        `console_answer`, without what only an answer needs (the whole wording, 24 h), and never
-        on an ask the agent's server posted itself."""
-        return (self.answers_in(agent, home) and ask.mm.startswith(f"n1:{home}:") and not gone
-                and self.remark_in_time(ask)
-                and self.gets_remarks(agent) and remarks.release_remarks(self.release_of(agent))
-                and not remarks.host_ask(whole or ask) and self.holders(ask.mm) == [agent])
 
     def full_card(self, agent: str, ask: natsbus.OpenAsk) -> natsbus.OpenAsk | None:
         """The full card of `ask`, an ask of `agent`'s fresh record (#667): the card book's, when

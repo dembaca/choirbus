@@ -6,7 +6,7 @@ import { loginHref, SignedOutError } from "../api/http"
 import { askerName, isOpen } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { threadPart } from "./threadPosts"
-import { answerDisabled, overNats } from "./ThreadDrawer"
+import { memberRight, mayType } from "./askRights"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon, ClockIcon } from "./icons"
@@ -24,7 +24,7 @@ import { useWaived, WAIVED_MARK, type Waived } from "./waived"
 import { shortDay } from "./term"
 import { searchOf } from "../nav"
 import { ForeignBox, foreignTitle, foreignWho, useForeignData, type ForeignData } from "./ForeignAsk"
-import { RemarkBox } from "./RemarkBox"
+import { remarkField } from "./RemarkBox"
 import "./Asks.css"
 import "./Sending.css"
 
@@ -307,13 +307,6 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
     </SignerContext.Provider></FollowOffersContext.Provider>
   )
 }
-
-/** The answer right `/v1/me` states, as far as an ask's box counts it (#1341): a member's
- * (her `memberView`) alone — the server names `memberAnswers` for an operator too, and hers
- * may still say "none" while her answer right builds up; her view answers where it has the
- * thread, which since #796 every view has, so a "none" must not take her box away. */
-const memberRight = (me: Operator | null): MemberAnswers | undefined =>
-  me?.memberView === true ? me.memberAnswers : undefined
 
 /** A marked ask's row (ADR-045): its title, only with a looked-up name, and the box that stands open on it
  * where the person can answer here. Nothing for any other ask. */
@@ -674,7 +667,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
   const mine = mayType(ask, true, memberAnswers)
   const answered = ask.end === "answered"
   const list = answersOf(ask)
-  const remark = remarkField(api, ask, mine, onThread, who)
+  const remark = remarkField(api, ask, memberAnswers, who)
   return (
     <div className="asks__unfolded">
       <UnsignedNote ask={ask} />
@@ -700,14 +693,6 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
   )
 }
 
-/** The free-text field (ADR-031): for an operator the ask is meant for, where the server says
- * a text can reach the agent; else null. */
-function remarkField(api: ConsoleApi, ask: Ask, mine: boolean, onThread: ((ask: Ask) => void) | null,
-  who: string | null): ReactNode {
-  return mine && onThread !== null && ask.consoleRemark === true
-    ? <RemarkBox api={api} ask={ask} who={who} /> : null
-}
-
 /** What stands under an answered ask: the field, which has no answer box then, in a box of
  * its own, and where the answer is. */
 function Answered({ ask, remark }: { ask: Ask; remark: ReactNode }) {
@@ -717,16 +702,6 @@ function Answered({ ask, remark }: { ask: Ask; remark: ReactNode }) {
       <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>
     </>
   )
-}
-
-/** Whether the answer box stands under an ask: it is for the person or they may answer it,
- * and their view answers at all — a member's (her `memberView`, #1341) where her
- * `memberAnswers` says so (memberRight gates it), any other view where it has the thread. */
-function mayType(ask: Ask, threads: boolean, member: MemberAnswers | undefined): boolean {
-  // a member answers where `/v1/me` says so (#1341); an operator where the view has
-  // the thread — which since #796 every view has, so the operator's word is `threads`
-  const may = member === undefined ? threads : member === "yes"
-  return may && (ask.forMe === true || ask.mayAnswer === true)
 }
 
 /** What a member reads under an ask of hers without an answer box (#1341): the chat counts
@@ -912,10 +887,19 @@ export function canAnswer(ask: Ask): boolean {
     && (ask.forMe === true || ask.mayAnswer === true)
 }
 
+/** An ask over NATS (plan B piece 6, #380) is named by its NATS post id
+ * `n1:<home>:<n>` (isNatsPostId). People answer it on the bridge's copy in
+ * Mattermost too (RT-6.11 step 7). */
+export const ANSWER_IN_MATTERMOST = "answer in Mattermost, where the bridge copies the ask"
+
+export function overNats(ask: Pick<Ask, "id">): boolean {
+  return isNatsPostId(ask.id)
+}
+
 /** Why an ask's buttons are disabled, and where to answer instead. */
 export function whyNotHere(ask: Ask): string {
   if (!isNatsPostId(ask.id)) return "an ask in Mattermost is answered in the chat"
-  if (ask.consoleAnswer === undefined) return answerDisabled(ask)   // a server before console answers
+  if (ask.consoleAnswer === undefined) return ANSWER_IN_MATTERMOST   // a server before console answers
   if (ask.outsideHome) return "asked outside the agent's home (the lobby or a guest channel), where the console cannot answer: answer in the chat"
   if (ask.cut && ask.full !== true) return "the console does not hold this ask's whole wording: answer it in Mattermost"
   if (ask.agentGone) return "the asking agent is gone, so an answer would be lost: answer in Mattermost"

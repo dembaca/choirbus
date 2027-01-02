@@ -5,10 +5,12 @@
 .drawer--detail { background: var(--surface); padding: 0; }
 @media (min-width: 800px) { .drawer--detail { width: min(620px, 100%); } }
 .detail { display: flex; flex-direction: column; gap: 14px; padding: 0 18px 20px; }
-.detail .panel { --md-bg: var(--bg); background: var(--bg); box-shadow: none; border-radius: var(--radius); }
-.detail .panel__head { padding: 0 0 8px; border-bottom: 0; }
-.detail .thread { padding: 12px 14px; }
-
+.detail .panel, .threadd .panel { --md-bg: var(--bg); background: var(--bg); box-shadow: none; border-radius: var(--radius); }
+.detail .panel__head, .threadd .panel__head { padding: 0 0 8px; border-bottom: 0; }
+/* one inside edge for the four panels that stand beside each other: the task, the
+   facts, the thread and the latest posts, whose rows keep their own rhythm inside
+   it as the thread's posts do; the latest panel alone had no edge of its own */
+.threadd .thread, .detail .thread, .detail .latest, .detail__task, .detail__facts { padding: 12px 14px; }
 /* the header row: what it is, and the close button */
 .detail__kicker {
   display: flex;
@@ -56,7 +58,7 @@
 
 .ink { color: var(--ink); }
 
-.detail__task { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.detail__task { display: flex; flex-direction: column; gap: 10px; }
 .detail__task-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .detail__task-head h2 { margin: 0; }
 .detail__task-text { font-size: 16px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
@@ -99,7 +101,6 @@
 .detail__ask-link:hover { text-decoration: underline; color: var(--accent); }
 .detail__asks--for-you .detail__ask-link:hover { color: var(--ask-text); }
 
-.detail__facts { padding: 12px 14px; }
 .detail__facts h2 { margin-bottom: 8px; }
 .detail__facts dl { margin: 0; display: flex; flex-direction: column; gap: 5px; }
 .detail__fact { display: flex; justify-content: space-between; gap: 14px; }
