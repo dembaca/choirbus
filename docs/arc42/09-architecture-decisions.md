@@ -9895,15 +9895,22 @@ which is not tested. The host ran inside the agent's sandbox, which a dispatcher
 
 - **"No response"** by the same rule as for an agent: its presence states `untaken`, here a
   message on its control subject not taken up for three minutes (RT-6.6 step 1). A dispatcher
-  with no presence fresher than 90 s is offline, as an agent is.
+  with no presence fresher than 90 s is offline, as an agent is. In both states it shows a dash
+  instead of numbers. An offline dispatcher stays in its place as long as an offline agent does,
+  and leaves by the same rule.
 - **Per template, running and maximum** ("reviewer 1/2"): the sessions of that template it has
   running, and the most it may run of it. Where the limits give no number per template, that is
   the quota of concurrent sessions, which the templates share, so the maxima do not add up.
+- **The cluster's instance in a home** shows only what runs there, beside the maximum all the
+  owner's homes share. Where other homes hold places of it, it says how many
+  ("reviewer 0/2 · 2 elsewhere"), so a used-up quota does not look free. Only its owner sees the
+  instance in the console.
 - **"x of y reachable" counts agents only,** never a dispatcher.
 - **Place:** grouped by host, a dispatcher stands in its machine; grouped by home, in its home,
   the cluster's instance in each of the owner's homes it serves, each with that home's agents
-  and the same numbers. Who may not see the machine (`Fleet._machine_of`, #1623) does not see
-  the dispatcher; its agents then stand without its frame.
+  and numbers. Who may not see the machine (`Fleet._machine_of`, #1623) does not see
+  the dispatcher; its agents then stand without its frame, and
+  the console says nowhere that a dispatcher started them.
 
 **Conditions of the build** (2027-01-02, from the security review):
 
