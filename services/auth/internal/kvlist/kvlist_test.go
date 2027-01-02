@@ -199,7 +199,10 @@ func start(t *testing.T) *server.Server {
 	return srv
 }
 
-// fill makes the bucket PROBE with probeKeys keys, published asynchronously.
+// fill makes the bucket PROBE with probeKeys keys, published asynchronously in
+// batches; after each batch it waits for all of that batch's acknowledgements,
+// so the outstanding async publishes stay far under nats.go's cap and the fill
+// cannot stall when the whole suite runs its packages in parallel.
 func fill(t *testing.T, nc *nats.Conn) {
 	t.Helper()
 	js, err := jetstream.New(nc)
@@ -211,15 +214,17 @@ func fill(t *testing.T, nc *nats.Conn) {
 	if _, err := js.CreateKeyValue(c, jetstream.KeyValueConfig{Bucket: "PROBE", History: 1}); err != nil {
 		t.Fatal(err)
 	}
-	for i := range probeKeys {
-		if _, err := js.PublishAsync(fmt.Sprintf("$KV.PROBE.k.%d.%d", i%10, i), []byte("v")); err != nil {
-			t.Fatal(err)
+	for i := 0; i < probeKeys; {
+		for end := min(i+256, probeKeys); i < end; i++ {
+			if _, err := js.PublishAsync(fmt.Sprintf("$KV.PROBE.k.%d.%d", i%10, i), []byte("v")); err != nil {
+				t.Fatalf("filling the bucket: publish of key %d of %d failed: %v", i, probeKeys, err)
+			}
 		}
-	}
-	select {
-	case <-js.PublishAsyncComplete():
-	case <-c.Done():
-		t.Fatal("filling the bucket timed out")
+		select {
+		case <-js.PublishAsyncComplete():
+		case <-time.After(30 * time.Second):
+			t.Fatalf("filling the bucket: timed out after storing %d of %d keys", i, probeKeys)
+		}
 	}
 }
 
