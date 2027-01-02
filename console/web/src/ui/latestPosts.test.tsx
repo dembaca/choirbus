@@ -14,6 +14,18 @@ import { sourceText } from "../sourceText"
 
 const css = sourceText("ui/Detail.css")
 
+/** The padding a selector's own rule sets, wherever in the file that rule stands. */
+function paddingOf(selector: string): string | undefined {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "")    // a rule's selector list may follow one
+  for (const block of withoutComments.match(/[^{}]+\{[^}]*\}/g) ?? []) {
+    const [selectors, body] = block.split("{")
+    if (!selectors.split(",").map((one) => one.trim()).includes(selector)) continue
+    const found = body.match(/padding:\s*([^;]+);/)
+    if (found) return found[1].trim()
+  }
+  return undefined
+}
+
 function card(extra: Partial<AgentCard> = {}): AgentCard {
   return {
     name: "agent-a", displayName: "agent-a", statedName: "", nameShared: false, home: "~bus-dev", guests: [],
@@ -297,5 +309,13 @@ describe("the thread and the latest posts follow the approved picture (#796 revi
 
   it("carries the chat button's symbol for other sites after its words", () => {
     expect(css).toMatch(/\.thread__chat-btn svg\s*\{[^}]*margin-left: 6px/)
+  })
+
+  it("gives the latest posts the inside edge of the panels beside them (#0134 lab find)", () => {
+    // the panel's rows bring their own 7px between them, as the thread's posts do; what
+    // was missing is the box's own edge, which the task, the facts and the thread all have
+    for (const selector of [".detail__task", ".detail__facts", ".detail .thread", ".detail .latest"]) {
+      expect(paddingOf(selector), selector).toBe("12px 14px")
+    }
   })
 })
