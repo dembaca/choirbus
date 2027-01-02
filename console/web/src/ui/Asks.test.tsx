@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { CLASS_WAIT_MS } from "./askMemory"
-import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, expiredOpen, inState, shownAsks,
-  canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, WaivedNote, whyNotHere } from "./Asks"
+import { ANSWER_IN_MATTERMOST, ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, expiredOpen, inState, shownAsks,
+  canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, overNats, REFUSED, sendAnswer, toggled, Unfolded, WaivedNote, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
@@ -16,7 +16,7 @@ import { gaps } from "./gaps"
 import { sourceText } from "../sourceText"
 import { shellTokens } from "./shell"
 import { PostRow } from "./Detail"
-import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
+import { ThreadDrawer } from "./ThreadDrawer"
 
 const base: Ask = {
   id: "a1", by: "agent-x", displayName: "x", home: "dev", kind: "approval", human: "dion",
@@ -49,23 +49,12 @@ describe("Asks (#285)", () => {
     expect(renderToStaticMarkup(<NewBadge n={3} />)).toContain(">3<")
   })
 
-  it("disables the reply field and says why", () => {
-    const html = renderToStaticMarkup(
-      <ThreadDrawer api={mockApi()} ask={base} onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
-    expect(html).toContain("<textarea disabled")
-    expect(html).toContain(ANSWER_DISABLED)
-    expect(html).toContain("<button type=\"submit\" disabled")
-  })
-
-  it("shows no reply field for a thread a post id opened: it belongs to no ask (#1624, #796 review)", () => {
+  it("shows no field and no sentence for a thread a post id opened: it belongs to no ask (#1624, #796 review)", () => {
     const html = renderToStaticMarkup(
       <ThreadDrawer api={mockApi()} postId="n1:dev:3" onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
     expect(html).not.toContain("<textarea")
-    expect(html).not.toContain('aria-label="Reply"')
+    expect(html).not.toContain("threadd__where")
     expect(html).toContain("Thread")            // the thread view stands, read only
-    const withAsk = renderToStaticMarkup(
-      <ThreadDrawer api={mockApi()} ask={base} onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
-    expect(withAsk).toContain('aria-label="Reply"')
   })
 
   const unfolded = (ask: Ask) =>
@@ -561,13 +550,7 @@ describe("an ask over NATS (#380)", () => {
     expect(html).toContain("Asked over NATS.")
     expect(html).toContain("Turn piece 6 on for dev")
     expect(html).toContain(`Disabled: ${ANSWER_IN_MATTERMOST}.`)
-    expect(html).not.toContain(ANSWER_DISABLED)
     expect(html.match(/<button type="button" disabled/g)?.length).toBe(2)
-    expect(answerDisabled(base)).toBe(ANSWER_DISABLED)
-    const drawer = renderToStaticMarkup(
-      <ThreadDrawer api={mockApi()} ask={nats} onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
-    expect(drawer).toContain("<textarea disabled")
-    expect(drawer).toContain(ANSWER_IN_MATTERMOST)
   })
 
   it("keeps its title and card plain text, never markup", () => {

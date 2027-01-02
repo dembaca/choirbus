@@ -316,7 +316,7 @@ export function toFlow(input: GraphInput): { nodes: Node[]; edges: Edge[] } {
 
   const order = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const out = lightUp([...nodes.values()].sort(order), [...edges.values()].sort(order), cards, input.lit)
-  // #1623: the frames are the switch's, never the graph's own shape.
+  // #1623: the frames come with the list's Host grouping, never the graph's own shape.
   return withFrames(out, cards, input.runsOn === true)
 }
 

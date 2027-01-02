@@ -137,7 +137,9 @@ def test_the_crown_symbol() -> None:
 
 def test_without_a_coordinator_only_a_worn_crown_shows_and_the_host_alone_lights_a_reviewer() -> None:
     f, feed = fleet(wish(role="crown"), pattern="ad-hoc")
-    assert marks(f)["crown"] is None and marks(f, B)["crown"] == {"state": "ending"}
+    assert marks(f)["crown"] is None and marks(f, B)["crown"] == {"state": "ending", "why": "no_coordinator"}
+    feed(*wish(B, "crown", "end"))      # an open wish to end it: nobody takes the crown over either
+    assert marks(f, B)["crown"] == {"state": "ending", "until": (int(NOW) - 60 + 3600) * 1000, "why": "no_coordinator"}
     feed(*presence(A, pattern="ad-hoc", review={"state": "active"}))
     assert marks(f)["reviewer"] == {"state": "active"}
 
@@ -214,7 +216,7 @@ def test_the_crown_stays_as_ending_while_worn_without_a_coordinator() -> None:
     f, feed = fleet(crown=A)
     subject, data = presence(A)
     feed(subject, json.dumps({**json.loads(data), "pattern": "ad-hoc"}).encode())
-    assert marks(f)["crown"] == {"state": "ending"}
+    assert marks(f)["crown"] == {"state": "ending", "why": "no_coordinator"}
 
 
 def lapsed_at(at: float) -> dict[str, Any]:
@@ -554,6 +556,77 @@ async def test_the_rate_bound_comes_before_the_login_service_is_asked(console: A
     monkeypatch.setattr(console.wish_bounds, "take", lambda who: False)
     assert (await post(console, body())) == (429, {"state": "rate"})
     assert asked == []
+
+
+def waits(f: Fleet, role: str) -> dict[str, Any]:
+    """The waiting mark of A's role without its `until`."""
+    mark = dict(marks(f)[role])
+    assert mark.pop("state") == "wanted" and mark.pop("until") > NOW * 1000
+    return mark
+
+
+def both_wished(holder: str | None, **a: Any) -> Fleet:
+    """A wished as coordinator and as reviewer, while B, the holder, states the release `holder` (None: as it was)."""
+    f, feed = fleet(wish(), wish(role="crown"), **a)
+    if holder is not None:
+        feed(*presence(B, release=holder))
+    return f
+
+
+def test_a_wish_says_when_the_holder_that_carries_it_out_must_be_updated_first() -> None:
+    """RT-6.70 step 11: the coordinator assigns a reviewer (step 4) and hands the crown over (step 10); a host before
+    0.134.0 reads no wish, so either wish waits for its update, and the card names that agent as its own card does."""
+    f = both_wished("v0.133.0")
+    told = {"why": "holder_old", "holder": f.shown_name(B), "needs": "0.134.0"}
+    assert waits(f, "crown") == told and waits(f, "reviewer") == told
+    assert waits(both_wished("v0.99.0"), "crown")["why"] == "holder_old"      # numbers, not text: 99 is before 134
+    idle = both_wished("v0.133.0", state="idle")                              # an idle agent waits for the update first
+    assert waits(idle, "crown")["why"] == waits(idle, "reviewer")["why"] == "holder_old"
+
+
+@pytest.mark.parametrize("stated", ["", "v0.133", "v0.133.0-rc1", "v0.133.0 rc1", "dev", "v0.133.0.1"])
+def test_a_holder_whose_release_is_not_known_is_never_called_too_old(stated: str) -> None:
+    f = both_wished(stated)
+    assert waits(f, "crown") == {} and waits(f, "reviewer") == {}
+    assert next(c for c in f.cards("dion") if c["name"] == B)["version"] == ""      # the card states none either
+
+
+def test_with_nobody_wearing_the_crown_the_wish_says_that_whatever_an_agent_states() -> None:
+    f, feed = fleet(wish(), wish(role="crown"), crown=None)
+    feed(*presence(B, release="v0.133.0"))
+    assert waits(f, "crown") == waits(f, "reviewer") == {"why": "no_holder"}
+
+
+@pytest.mark.parametrize("stated", [None, "v0.134.0", "v0.134.1", "v0.135.0", "v1.0.0"])
+def test_a_holder_at_the_roles_release_or_later_is_plainly_waited_for(stated: str | None) -> None:
+    f = both_wished(stated)
+    assert waits(f, "crown") == {} and waits(f, "reviewer") == {}
+
+
+def test_surely_old_compares_three_numbers_and_takes_anything_else_as_not_known() -> None:
+    old = ["0.99.0", "v0.99.0", "0.133.9", "v0.133.0"]
+    known_new = ["0.134.0", "v0.134.0", "0.135.0", "1.0.0", "10.0.0"]
+    unknown = ["", "0.133", "0.133.0-rc1", "0.133.0rc1", "v0.133.0 unsigned", "x0.133.0", "0.133.0.1", "dev"]
+    assert [roles_view.surely_old(v) for v in old] == [True] * len(old)
+    assert [roles_view.surely_old(v) for v in known_new + unknown] == [False] * len(known_new + unknown)
+    assert roles_view.NEEDS == "0.134.0" == ".".join(str(n) for n in roles_view.ROLES_RELEASE)
+
+
+def test_a_wish_for_the_holder_itself_names_no_other_agent_to_update() -> None:
+    """The holder is the wished agent: its own host is the one too old, which the reviewer's own reason says; its crown
+    is worn, so that symbol waits for nothing."""
+    f, feed = fleet(wish(B), wish(B, role="crown"))
+    feed(*presence(B, release="v0.133.0"))
+    reviewer = marks(f, B)["reviewer"]
+    assert (reviewer["state"], reviewer["why"]) == ("wanted", "old_host") and "holder" not in reviewer
+    assert marks(f, B)["crown"] == {"state": "active"}
+
+
+def test_without_a_coordinator_a_reviewers_wish_waits_for_no_holder_however_old() -> None:
+    """Step 7: the wished agent's own host takes the wish, so a crown still worn there by an old host holds nothing up."""
+    f, feed = fleet(wish(), pattern="ad-hoc")
+    feed(*presence(B, release="v0.133.0"))
+    assert marks(f, B)["crown"] == {"state": "ending", "why": "no_coordinator"} and waits(f, "reviewer") == {}
 
 
 def test_an_old_release_is_told_apart() -> None:

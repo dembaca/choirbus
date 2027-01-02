@@ -46,9 +46,11 @@ export function Step({ title, children }: { title: string; children: ReactNode }
 }
 
 /** What a signing said, with the plain fresh login where the pop-up was blocked. */
+export const NoteText = ({ note }: { note: Note }) => <>{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</>
+
 export function NoteLine({ note }: { note: Note | null }) {
   if (note === null) return null
-  return <p className="homes-note homes-card__note" role="status">{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</p>
+  return <p className="homes-note homes-card__note" role="status"><NoteText note={note} /></p>
 }
 
 /** Sends one envelope to a home's trust subject under the person's own login. */

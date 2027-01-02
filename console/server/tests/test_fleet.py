@@ -1481,9 +1481,9 @@ def test_an_untaken_push_says_no_response_and_is_not_reachable() -> None:
 
     quiet = shown(2, PresenceCard(state="working", untaken=1763979300))
     assert (quiet["state"], quiet["untakenSince"]) == ("silent", 1763979300000)
-    answer = groups.groups([quiet], [], [], by="status", scope="everyone", own=set(), own_or_trusted=set())
+    answer = groups.groups([quiet], [], [], by="home", scope="everyone", own=set(), own_or_trusted=set())
     [group] = answer["groups"]
-    assert (group["key"], group["label"], group["reachable"]) == ("silent", "No response", 0)
+    assert (group["states"]["silent"], group["reachable"]) == (1, 0)
     back = shown(3, PresenceCard(state="working", silent=1763979300))
     assert (back["state"], back["untakenSince"]) == ("working", None)
     gone = shown(4, PresenceCard(untaken=1763979300), status="bye")

@@ -475,8 +475,8 @@ COORDINATOR_SWITCH, REVIEWERS_SWITCH = "Designated Coordinator", "Designated Rev
 YES, NO = "Yes", "No"
 NO_COORDINATOR, A_COORDINATOR = "No coordinator", "Coordinator"
 WITH_REVIEWERS, NO_REVIEWERS = "Designated Reviewers", "No designated reviewers"
-COORDINATOR, REVIEWER = "Coordinator", "Reviewer"               # the buttons of the card
-WEARS_CROWN, REVIEWS = "coordinator", "reviewer"                # a role that is held: the tooltip, and the symbol's name
+COORDINATOR, REVIEWER = "Coordinator", "Reviewer"               # the buttons of the card, by their role
+WEARS_CROWN, REVIEWS = "Coordinator of", "Reviewer in"          # a role that is held: the tooltip and the symbol's name, before the home
 
 
 def coordinator_switch(page: Page, home: str) -> Locator:
@@ -508,13 +508,16 @@ def ended_pattern(page: Page, home: str, ended: str) -> Locator:
 
 
 def role_button(page: Page, role: str) -> Locator:
-    """A role on the open card of an agent of one's own, in a home of one's own. Its tooltip says the state."""
-    return page.get_by_role("complementary", name="Detail").get_by_role("button", name=role, exact=True)
+    """A role on the open card of an agent of one's own, in a home of one's own, whatever its state: its words say what
+    a click makes ("Make reviewer") or what the role does now ("Reviewer", "Reviewer · pending", "Reviewer · ending"), its
+    tooltip the rest."""
+    words = re.compile(rf"^(Make {role.lower()}|{role}( · (pending|ending))?)$")
+    return page.get_by_role("complementary", name="Detail").get_by_role("button", name=words)
 
 
 def role_symbol(page: Page, name: str, says: str) -> Locator:
-    """A role's symbol in the list, in the row of the agent of that name on the bus."""
-    return agent_row(page, name).get_by_role("img", name=says, exact=True)
+    """A held role's symbol in the list, in the row of the agent of that name on the bus: `says` and the home."""
+    return agent_row(page, name).get_by_role("img", name=re.compile(rf"^{re.escape(says)} ~?\S+$"))
 
 
 def crown_pill(page: Page, home: str) -> Locator:

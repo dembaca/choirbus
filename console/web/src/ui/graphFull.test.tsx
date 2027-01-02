@@ -125,7 +125,7 @@ describe("the strip in fullscreen (#1878)", () => {
     const html = renderToStaticMarkup(<GraphStrip {...props} fullscreen={full(true)} />)
     expect(html).toContain('aria-label="Leave fullscreen"')
     expect(html).toContain('Asks <b class="is-open">2</b>')
-    for (const gone of ["<h2>", "Fold the graph", "graph-strip__hint", 'role="separator"', "height:500px", "Runs on"]) {
+    for (const gone of ["<h2>", "Fold the graph", "graph-strip__hint", 'role="separator"', "height:500px"]) {
       expect(html).not.toContain(gone)
     }
   })

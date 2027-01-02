@@ -8,7 +8,7 @@ import { mockApi } from "../api/mock"
 import type { AgentCard } from "../api/types"
 import { DEFAULT_PREFS, loadPrefs, savePrefs } from "../prefs"
 import { sourceText } from "../sourceText"
-import { GraphStrip, GRAPH_STEP, clampGraphHeight, graphHeightPatch, graphPatch, listedMark, runsOnPatch } from "./GraphStrip"
+import { GraphStrip, GRAPH_STEP, clampGraphHeight, graphHeightPatch, graphPatch, listedMark } from "./GraphStrip"
 import { GRAPH_HEIGHT } from "../prefs"
 
 // The graph's module stands in here: the counter says whether it was imported.
@@ -148,36 +148,13 @@ describe("the graph's height (the operator's drag, remembered per person)", () =
   })
 })
 
-describe("the Runs on switch (#1623)", () => {
-  const onCard = { name: "agent-mac-aaaaaa", displayName: "aaaaaa", statedName: "", nameShared: false,
-    home: "dev", guests: [], state: "working", crown: false, harness: "claude-code", model: "m",
-    task: "t", role: "member", for: "dion", autonomous: false, trusts: [], capabilities: [],
-    project: "p", branch: null, pr: null, ctx: null, limits: null, version: "0",
-    openAsks: 0, asksForOperator: 0, helloAt: 0, lastPostAt: null, background: null,
-    helloPostId: "h", machine: "dion-mbp" } as AgentCard
-
-  it("is not there at all when no shown card states a machine", () => {
-    const html = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...props} />)
-    expect(html).not.toContain("Runs on")
-  })
-
-  it("is there only when a shown agent states one: of the list's scope and search", () => {
-    const hidden = (over: object) => renderToStaticMarkup(
-      <GraphStrip open onToggle={() => {}} {...props} cards={[onCard]} {...over} />)
-    expect(hidden({ names: new Set(["someone-else"]) })).not.toContain("Runs on")
-    expect(hidden({ query: "nobody-matches-this" })).not.toContain("Runs on")
-    expect(hidden({ names: new Set([onCard.name]) })).toContain("Runs on")
-  })
-
-  it("sits in the graph's head, off at start, and its pick is remembered per person", () => {
-    const withMachine = { ...props, cards: [onCard] }
-    const off = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...withMachine} runsOn={false} />)
-    expect(off).toContain("Runs on")
-    expect(off).toMatch(/<input[^>]*type="checkbox"[^>]*\/>/)  // React leaves an unchecked box bare
-    const on = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...withMachine} runsOn={true} />)
-    expect(on).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/)
-    expect(runsOnPatch(true)).toEqual({ runsOn: "on" })
-    expect(runsOnPatch(false)).toEqual({ runsOn: "off" })
-    expect(DEFAULT_PREFS.runsOn).toBe("off")
+describe("the machines' frames (#1623)", () => {
+  it("has no switch of its own: the list's grouping decides", () => {
+    const cards = [{ name: "agent-a", machine: "box" } as AgentCard]
+    for (const runsOn of [false, true]) {
+      const html = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...props} cards={cards} runsOn={runsOn} />)
+      expect(html).not.toContain("checkbox")
+      expect(html).not.toContain("Runs on")
+    }
   })
 })
