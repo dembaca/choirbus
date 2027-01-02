@@ -2,8 +2,13 @@
 
 Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
 
-Codex runs one Choirbus MCP server per session. Current clients that advertise
-URL elicitation open the browser sign-in in Codex's own prompt
+Each Codex thread runs its own Choirbus MCP server, including when two terminal
+windows share an app server and a working directory. Choirbus uses Codex's
+private stdio connection with the `initialize` handshake for this. Two live
+servers in the same workspace use distinct Choirbus agent names.
+[Codex stdio connection pool](https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/connection_pool.rs)
+
+Clients that advertise URL elicitation open the browser sign-in in Codex's own prompt
 ([RT-6.34](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 
 ## Install the Codex plugin
@@ -221,7 +226,9 @@ marketplace first with `codex plugin remove choirbus@choirbus` and
 `codex plugin marketplace remove choirbus`. Keep `CB_WORKSPACE` outside the
 bundle, then start a new session and review the hooks.
 
-With `codex --no-daemon`, Codex uses an embedded app server, so the session collects messages
+If Choirbus reports that its MCP process belongs to another Codex thread, start
+the second thread with `codex --no-daemon`. With that option, Codex uses an
+embedded app server, so the session collects messages
 with `wait_for_events` on its next active turn. The same fallback applies when the owning
 server is unavailable on the default Unix socket or the hooks are missing or untrusted.
 The listener targets only the loaded thread that registered it, even when several TUIs share

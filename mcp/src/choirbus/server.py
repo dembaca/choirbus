@@ -26,7 +26,9 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from mcp.server.mcpserver import Context, Image, MCPServer
-from mcp_types import (CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY,
+from mcp.server.runner import _replay_from_opening_request
+from mcp.shared.exceptions import MCPError
+from mcp_types import (CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, INVALID_REQUEST, PROTOCOL_VERSION_META_KEY,
                        BlobResourceContents, EmbeddedResource, InputRequiredResult)
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
@@ -895,6 +897,8 @@ CLAUDE_SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PR
 
 
 _client_kind = ""  # the name the client gave in the handshake (`claude-code` for Claude Code)
+_CODEX_SHARED = ("This Choirbus server is already attached to another Codex thread. "
+                 "Start this session with `codex --no-daemon`.")
 
 
 def is_claude_code() -> bool:
@@ -1513,6 +1517,18 @@ def _envelope(params: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return meta if isinstance(meta, Mapping) and PROTOCOL_VERSION_META_KEY in meta else None
 
 
+def _check_codex_thread(params: Mapping[str, Any]) -> None:
+    """Only a legacy tool call carrying the client's thread metadata can identify a second thread."""
+    if stats.harness(_client_kind) != "codex" or params.get("name") == "codex_turn":
+        return  # the hook checks both its thread argument and the metadata
+    meta = params.get("_meta")
+    session_id = meta.get("threadId") if isinstance(meta, Mapping) else None
+    if isinstance(session_id, str) and _codex_listener.thread:
+        thread = codexwake.thread_id(session_id, meta)
+        if thread and thread != _codex_listener.thread:
+            raise MCPError(code=INVALID_REQUEST, message=_CODEX_SHARED)
+
+
 async def _note_client(ctx: Any, call_next: Any) -> Any:
     """The harness's name, for the stats (RT-6.9) and the join (RT-6.51 step 5): from the
     initialize handshake, and once initialized its workspace from roots/list (RT-6.17 step 2).
@@ -1521,8 +1537,10 @@ async def _note_client(ctx: Any, call_next: Any) -> Any:
     so no roots are asked (the workspace comes from the session id or the environment), and the
     handshake counts as done. A notification, which carries no envelope there, names nothing."""
     global _handshake_done
+    params: Mapping[str, Any] = ctx.params if isinstance(ctx.params, Mapping) else {}
+    if ctx.method == "tools/call":
+        _check_codex_thread(params)
     try:
-        params: Mapping[str, Any] = ctx.params if isinstance(ctx.params, Mapping) else {}
         if ctx.method == "initialize":
             _take_name(_client_name(params.get("clientInfo")), params.get("protocolVersion"),
                        params.get("capabilities"))
@@ -2308,7 +2326,11 @@ async def codex_turn(ctx: Context, event: codexwake.Turn, session_id: str) -> st
         return "{}"
     params = ctx.request_context.params or {}
     thread = codexwake.thread_id(session_id, params.get("_meta"))
-    if _codex_listener.bind(thread) and api is not None and not lease.has_left():
+    if not thread:
+        return "{}"
+    if not _codex_listener.bind(thread):
+        raise ToolError(_CODEX_SHARED)
+    if api is not None and not lease.has_left():
         since = int(time.time() * 1000)
         _codex_listener.turn(event, lambda: api.codex_wake(since, _codex_waiting))
     return "{}"
@@ -6180,7 +6202,7 @@ async def serve(read_stream: Any, write_stream: Any) -> None:
     on the host (RT-6.18); as a channel when started as one (RT-6.12)."""
     low = mcp._lowlevel_server
     if not PUSH:
-        await low.run(read_stream, write_stream, low.create_initialization_options())
+        await _serve_plain_stdio(low, read_stream, write_stream)
         return
     caps: dict[str, dict[str, Any]] = {channel.CAPABILITY: {}}
     if RELAY:
@@ -6233,8 +6255,24 @@ def _leave_channel_mode(client: str) -> None:
         pass
 
 
-async def _run_as_channel() -> None:
-    """stdio on the handshake era with the channel capability (RT-6.12)."""
+async def _serve_plain_stdio(low: Any, read_stream: Any, write_stream: Any) -> None:
+    """Decline a Codex modern probe before the SDK commits the pipe to that era (#1909)."""
+    opts = low.create_initialization_options()
+    async with _replay_from_opening_request(read_stream) as (first, replayed):
+        meta = _envelope(first.params or {}) if first is not None and first.method != "initialize" else None
+        name = _client_name(meta.get(CLIENT_INFO_META_KEY)) if meta is not None else None
+        if name is None or stats.harness(name) != "codex":
+            await low.run(replayed, write_stream, opts)
+            return
+        async with low.lifespan(low) as state:
+            await channel.serve_handshake_only(
+                low, replayed, write_stream, lifespan_state=state, init_options=opts,
+                modern_refusal="Choirbus needs the initialize handshake for a private Codex stdio connection",
+            )
+
+
+async def _run_stdio() -> None:
+    """Serve the client's stdio connection with its supported transport."""
     from mcp.server.stdio import stdio_server
 
     async with stdio_server() as (read_stream, write_stream):
@@ -6422,12 +6460,9 @@ def main() -> None:
     _install_exit_handlers()
     why = "stdin closed"
     try:
-        if PUSH:
-            import anyio
+        import anyio
 
-            anyio.run(_run_as_channel)
-        else:
-            mcp.run()
+        anyio.run(_run_stdio)
     except BaseException as exc:  # noqa: BLE001 — the exit work runs either way
         why = f"{type(exc).__name__}: {exc}"
     _finish(why, EOF_DEADLINE_SEC)

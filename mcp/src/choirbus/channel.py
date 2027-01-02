@@ -799,16 +799,18 @@ async def serve_handshake_only(
     *,
     lifespan_state: Any,
     init_options: Any,
-    pusher: Pusher,
-    on_connected: Callable[[], Coroutine[Any, Any, None]],
+    pusher: Pusher | None = None,
+    on_connected: Callable[[], Coroutine[Any, Any, None]] | None = None,
     on_permission: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None,
     on_initialize: Callable[[Any], Any] | None = None,
+    modern_refusal: str = "channel server: handshake protocol era only",
 ) -> None:
-    """The SDK's handshake-era loop, keeping the connection for the pusher.
+    """The SDK's handshake-era loop, keeping the connection for a channel pusher.
 
     Mirrors mcp.server.runner._serve_legacy_stream; a request in the
     2026-07-28 envelope is refused, which makes the client fall back to
-    `initialize` — the revision Claude Code can register a channel on.
+    `initialize` — the revision Claude Code can register a channel on and
+    Codex uses for a private stdio connection.
     A permission prompt (RT-6.13) goes to `on_permission` in a task of its
     own, so posting it never holds up the connection.
     """
@@ -816,14 +818,15 @@ async def serve_handshake_only(
         read_stream, write_stream, inline_methods=frozenset({"initialize"})
     )
     connection = Connection.for_loop(dispatcher)
-    pusher.connection = connection
+    if pusher is not None:
+        pusher.connection = connection
     runner = ServerRunner(server, connection, lifespan_state, init_options=init_options)
 
     async def on_request(dctx: Any, method: str, params: Mapping[str, Any] | None) -> dict[str, Any]:
         if method != "initialize" and _has_modern_envelope(params):
             raise MCPError(
                 code=INVALID_REQUEST,
-                message="channel server: handshake protocol era only",
+                message=modern_refusal,
             )
         if method == "initialize" and on_initialize is not None:
             # The client names itself: other options for one that is no
@@ -846,11 +849,13 @@ async def serve_handshake_only(
                     return
                 await runner.on_notify(dctx, method, params)
 
-            tg.start_soon(on_connected)
+            if on_connected is not None:
+                tg.start_soon(on_connected)
             await dispatcher.run(on_request, on_notify)
             tg.cancel_scope.cancel()
     finally:
-        pusher._lost()  # a connection that ends without a failed push ends the confirmation too (#539)
-        pusher.connection = None
+        if pusher is not None:
+            pusher._lost()  # a connection that ends without a failed push ends the confirmation too (#539)
+            pusher.connection = None
         await aclose_shielded(connection)
         await write_stream.aclose()

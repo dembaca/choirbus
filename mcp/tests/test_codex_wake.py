@@ -337,7 +337,8 @@ async def test_status_file_follows_the_verified_codex_thread(monkeypatch: pytest
     await server.codex_turn(ctx, "prompt", THREAD)
     other = "019abcd0-0000-7000-8000-0123456789ab"
     ctx.request_context.params = {"_meta": {"threadId": other}}
-    await server.codex_turn(ctx, "prompt", other)
+    with pytest.raises(server.ToolError, match="codex --no-daemon"):
+        await server.codex_turn(ctx, "prompt", other)
     status = server.statusfile.StatusFile(where=server._status_path)
     assert status.update(conn="online", name="agent")
     path = tmp_path / f"status-codex-{THREAD}.json"
