@@ -7,11 +7,12 @@ of another anchor is dropped, counted."""
 from __future__ import annotations
 
 import asyncio
+import pytest
 import json
 from typing import Any
 
 from console_server import notices
-from console_server.fleet import Fleet
+from console_server.fleet import NOTICE_MAX, Fleet
 from console_server.nats_read import View
 
 NOW = 1764061800.0
@@ -183,3 +184,137 @@ def test_seen_waits_for_the_confirmed_record() -> None:
         assert await view.confirm_notice(KEY, wait=0.05) == "unknown"
 
     asyncio.run(run())
+
+
+def test_the_cap_drops_the_oldest_iat_and_keeps_the_rest() -> None:
+    """`NOTICE_MAX` records are kept: the 65th open record drops the one with the oldest
+    `iat` — not the first delivered, not the oldest key — and the cap holds there."""
+    f = Fleet()
+    keys = [f"c{i:015d}" for i in range(NOTICE_MAX + 1)]
+    for i, key in enumerate(keys, 1):
+        # the first delivered carries the newest iat, a middle one the oldest: the drop
+        # must follow the iat, not the delivery order or the key
+        iat = int(NOW) + (1000 if i == 1 else -1000 if i == 33 else i)
+        assert deliver(f, i, record(key=key, iat=iat, exp=iat + 86400), key=key) is True
+    assert len(f._notices) == NOTICE_MAX
+    assert set(f._notices) == set(keys) - {keys[32]}     # the oldest iat goes, nothing else
+    assert keys[0] in f._notices                          # the first delivered stays
+    rows = f.notices("alice~example")
+    assert len(rows) == NOTICE_MAX and {r["id"] for r in rows} == set(keys) - {keys[32]}
+
+
+def test_a_delete_of_a_key_that_is_not_there_changes_nothing() -> None:
+    """DEL and PURGE on a key that is not held say False, count nothing and warn nothing;
+    only a delete of a held key says True, and PURGE removes like DEL."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    assert deliver(f, 1, b"", headers={"KV-Operation": "DEL"}) is False
+    assert deliver(f, 2, b"", key=MOVED, headers={"KV-Operation": "PURGE"}) is False
+    assert deliver(f, 3, record()) is True                                    # held now
+    assert deliver(f, 4, b"", headers={"KV-Operation": "PURGE"}) is True     # PURGE removes like DEL
+    assert f.notices("alice~example") == []
+    assert deliver(f, 5, b"", headers={"KV-Operation": "DEL"}) is False      # gone again
+    assert counted == []
+
+
+def test_an_expired_record_on_delivery_removes_what_it_names() -> None:
+    """A record already past its exp when it is delivered is not kept: it removes the key it
+    names — a held record goes with it — and says False when it named nothing. A refusal
+    would count, so the empty count also pins that the record itself was read as valid."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    stale = record(iat=int(NOW) - 100000, exp=int(NOW) - 1)
+    assert deliver(f, 1, stale) is False        # valid, past its exp, nothing held under the key
+    assert deliver(f, 2, record()) is True      # a fresh one is held under the same key
+    assert deliver(f, 3, stale) is True         # the stale one removes it
+    assert f.notices("alice~example") == []
+    assert counted == []
+
+
+def test_a_record_over_the_cap_is_refused_before_it_is_read() -> None:
+    """RECORD_MAX: over 512 bytes the record is refused whole, whatever else it carries —
+    the size check stands before the reading."""
+    with pytest.raises(ValueError, match="^record too big$"):
+        notices.decode_record(record() + b" " * 512, KEY)
+    with pytest.raises(ValueError, match="^record too big$"):
+        notices.decode_record(b"x" * 600, KEY)   # too big and not JSON: the size first
+
+
+def test_a_record_without_the_optional_agent_is_accepted() -> None:
+    """`agent` is optional: a record without it decodes with the empty name."""
+    body = json.dumps({"v": 1, "key": KEY, "kind": "session", "verdict": "copied",
+                       "iat": int(NOW), "exp": int(NOW + 30 * 86400), "state": "open"}).encode()
+    got = notices.decode_record(body, KEY)
+    assert got.agent == "" and got.state == "open" and got.kind == "session"
+
+
+def test_a_confirmation_before_the_ask_or_without_a_login_is_refused() -> None:
+    """A confirmed record's time must not lie before its iat, and its login must be a login."""
+    with pytest.raises(ValueError, match="^a confirmation without its time or login$"):
+        notices.decode_record(record(state="confirmed", confirmed_at=int(NOW) - 1, confirmed_by=LOGIN), KEY)
+    with pytest.raises(ValueError, match="^a confirmation without its time or login$"):
+        notices.decode_record(record(state="confirmed", confirmed_at=int(NOW) + 1, confirmed_by=5), KEY)
+
+
+def test_a_float_expiry_is_refused() -> None:
+    """The times are integers: a float exp is no time."""
+    with pytest.raises(ValueError, match="^times$"):
+        notices.decode_record(record(exp=float(int(NOW) + 100)), KEY)
+
+
+def test_the_checks_keep_their_order() -> None:
+    """Two faults each: the first check's text is the one raised, as on the wire."""
+    cases = [
+        (record(v=2, key="zzzzzzzzzzzzzzzz"), "v is not 1"),                  # v before the key
+        (record(kind="token", agent="a b"), "kind or verdict"),                # kind/verdict before the agent
+        (record(agent="a b", exp=int(NOW) - 1), "agent is not an agent name"),  # agent before the times
+        (record(exp=int(NOW) - 1, state="seen"), "times"),                     # times before the state
+        (record(state="seen", confirmed_at=int(NOW)), "state"),                # state before the open rule
+    ]
+    for body, text in cases:
+        with pytest.raises(ValueError, match=f"^{text}$"):
+            notices.decode_record(body, KEY)
+
+
+@pytest.mark.parametrize(("body", "text"), [
+    (b'{"v": 1}', "not the record's fields"),                                # a required field missing
+    (b'["v", "key", "kind", "verdict", "iat", "exp", "state"]',
+     "not the record's fields"),                                             # the fields, as a list
+    (b"[1, 2]", "not the record's fields"),                                  # no object
+    (b'"session"', "not the record's fields"),                               # no object either
+    (record(verdict="stolen"), "kind or verdict"),                            # unknown verdict, known kind
+    (record(agent=5), "agent is not an agent name"),                          # the agent is no string
+    (record(iat=float(int(NOW))), "times"),                                   # a float iat
+    (record(exp=int(NOW)), "times"),                                          # iat equal to exp
+    (record(confirmed_by=LOGIN), "an open record names a confirmation"),       # an open one with only `by`
+    (record(state="confirmed", confirmed_at=float(int(NOW)) + 1.0, confirmed_by=LOGIN),
+     "a confirmation without its time or login"),                             # confirmed_at no integer
+], ids=["missing-field", "list-of-fields", "array", "string", "unknown-verdict",
+        "agent-not-a-string", "float-iat", "iat-equals-exp", "open-with-only-by",
+        "float-confirmed-at"])
+def test_a_record_outside_the_login_services_shape_is_refused(body: bytes, text: str) -> None:
+    """A review's rows, refused today: a required field missing, JSON that is no object, an unknown
+    verdict beside a known kind, an `agent` that is not a string, a float `iat`, `iat` equal to
+    `exp`, an open record that names only `confirmed_by`, a `confirmed_at` that is no integer —
+    each its own refusal, in that order, as the strict decoder reads the login service."""
+    with pytest.raises(ValueError, match=f"^{text}$"):
+        notices.decode_record(body, KEY)
+
+
+def test_a_record_of_exactly_the_cap_is_read() -> None:
+    """A review's row: `RECORD_MAX` is the most, never one less — a record of exactly 512 bytes is
+    read, one byte more is refused whole."""
+    body = record()
+    exact = body + b" " * (notices.RECORD_MAX - len(body))
+    assert len(exact) == notices.RECORD_MAX
+    assert notices.decode_record(exact, KEY).key == KEY
+    with pytest.raises(ValueError, match="^record too big$"):
+        notices.decode_record(exact + b" ", KEY)
+
+
+def test_a_confirmation_in_the_asks_own_second_is_accepted() -> None:
+    """A confirmation may come in the ask's own second: `confirmed_at` equal to `iat` is
+    accepted; only a confirmation before the ask is refused."""
+    rec = notices.decode_record(
+        record(state="confirmed", confirmed_at=int(NOW), confirmed_by=LOGIN), KEY)
+    assert rec.state == "confirmed" and rec.iat == int(NOW)

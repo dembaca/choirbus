@@ -163,52 +163,17 @@ class StatsBook:
         asks over the range and over the range before it, the bus traffic by category and the
         tokens by category."""
         label, sec, _bucket = RANGES[range_key]
-        held = [at for at, _seq, _agent, _line in lines if at >= now - sec]
-        oldest = {"label": "age of the oldest line", "unit": "s",
-                  "value": round(now - min(held)) if held else None}
+        oldest = _oldest_line(lines, sec, now)
         week = [line for at, _seq, _agent, line in lines if at >= now - sec]
         rows = _safe(stats.report, week) or []
-        # The overhead segment of the token split (RT-6.9 step 3), in input-token
-        # equivalents: a version without the split is n/a, never 0.
-        share = [{"label": f"version {row['version']}", "unit": "%",
-                  "value": _pct(((row.get("split") or {}).get("eq_pct") or {}).get(stats.OVERHEAD))}
-                 for row in rows]
-        out = [self._activity(range_key, lines, now),
-               {"id": "share-per-version", "title": "bus overhead share of all tokens, per version",
-                "window": label, "note": stats.SPLIT_NOTE,
-                "fields": [*share, {"label": "lines", "unit": "count", "value": len(week) or None}, oldest]}]
         before_na = _before_unavailable(sec, lines, now)
         before = [] if before_na else [line for at, _seq, _agent, line in lines
                                        if now - 2 * sec <= at < now - sec]
-        for rid, window, rows_of in (("asks", label, week),
-                                     ("asks-before", f"the {label} before", before)):
-            a = ({} if rid == "asks-before" and before_na else _safe(stats.asks_summary, rows_of)) or {}
-            out.append({"id": rid, "title": "asks to humans", "window": window,
-                        **({"unavailable": before_na} if rid == "asks-before" and before_na else {}),
-                        "fields": [
-                {"label": "asks", "unit": "count", "value": a.get("asks")},
-                {"label": "answered", "unit": "count", "value": a.get("answered")},
-                {"label": "answered share", "unit": "%", "value": _pct(a.get("answered_pct"))},
-                {"label": "mean wait for an answer", "unit": "s", "value": a.get("mean_wait_sec")},
-                {"label": "longest wait for an answer", "unit": "s", "value": a.get("max_wait_sec")},
-                {"label": "still open at the part's end", "unit": "count", "value": a.get("open")},
-                *_wait_fields(a),
-                {**oldest, "value": None} if rid == "asks-before" and before_na else oldest]})
-        t = _safe(stats.traffic_summary, week) or {}
-        ovh, coord = t.get("overhead") or [None, None], t.get("coordination") or [None, None]
-        out.append({"id": "traffic-by-category", "title": "bus traffic by category", "window": label, "fields": [
-            {"label": "bus overhead, items", "unit": "count", "value": ovh[0]},
-            {"label": "bus overhead, characters", "unit": "count", "value": ovh[1]},
-            {"label": "coordination, items", "unit": "count", "value": coord[0]},
-            {"label": "coordination, characters", "unit": "count", "value": coord[1]},
-            {"label": "bus overhead share of characters", "unit": "%", "value": _pct(t.get("overhead_chars_pct"))},
-            {"label": "polls", "unit": "count", "value": t.get("polls")},
-            {"label": "empty polls share", "unit": "%", "value": _pct(t.get("empty_polls_pct"))},
-            {"label": "lines with these counts", "unit": "count", "value": t.get("lines")},
-            {"label": "lines", "unit": "count", "value": len(week) or None},
-            oldest]})
-        out.append(self._split_report(week, rows, oldest, label))
-        return out
+        return [self._activity(range_key, lines, now),
+                _share_card(rows, label, oldest, week),
+                *_asks_cards(label, week, before, before_na, oldest),
+                _traffic_card(week, label, oldest),
+                self._split_report(week, rows, oldest, label)]
 
     def _activity(self, range_key: str, lines: tuple[tuple[float, int, str, dict[str, Any]], ...],
                   now: float) -> dict[str, Any]:
@@ -225,37 +190,8 @@ class StatsBook:
                 "bucket": bucket, "groups": [{"id": g, "label": name} for g, name, _w in ACTIVITY_GROUPS],
                 "bars": []}}
         if bucket == "hour":
-            got = _safe(stats.hours_of, [line for at, _seq, _agent, line in lines if at >= now - DAY_SEC])
-            if not got:
-                card["activity"]["unavailable"] = HOURLY_NA
-                card["activity"]["reason"] = HOURLY_NOTE
-                return card
-            first = int(now // 3600) * 3600 - 23 * 3600
-            bars: list[dict[str, Any]] = [
-                {"start": first + 3600 * i, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
-                for i in range(24)]
-            for start, words in got["hours"].items():
-                if start < first or start >= first + 24 * 3600:
-                    continue
-                bar = bars[(start - first) // 3600]
-                for word, n in words.items():
-                    bar["words"][word] = bar["words"].get(word, 0) + n
-                    bar["groups"][_GROUP_OF.get(word, "organising")] += n
-            card["activity"]["bars"] = bars
-            card["activity"]["hours"] = {"lines": got["lines"], "of": got["of"]}
-            return card
-        starts = _bucket_starts(now, bucket, BARS[bucket][range_key])
-        bars = [{"start": s, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
-                for s in starts]
-        for at, _seq, _agent, line in lines:
-            if at < starts[0]:
-                continue
-            i = bisect_right(starts, at) - 1
-            for word, n in _words(line):
-                bars[i]["words"][word] = bars[i]["words"].get(word, 0) + n
-                bars[i]["groups"][_GROUP_OF.get(word, "organising")] += n
-        card["activity"]["bars"] = bars
-        return card
+            return _activity_hours(card, lines, now)
+        return _activity_buckets(card, lines, now, bucket, range_key)
 
     def _split_report(self, week: list[dict[str, Any]], rows: list[dict[str, Any]],
                       oldest: dict[str, Any], window: str) -> dict[str, Any]:
@@ -306,6 +242,117 @@ class StatsBook:
                 groups.setdefault(agent, []).append((at, line))
         return [_safe(lambda rs, a=agent: _row(a, rs, day), rows) or _row_na(agent)
                 for agent, rows in sorted(groups.items())]
+
+
+def _oldest_line(lines: tuple[tuple[float, int, str, dict[str, Any]], ...], sec: int,
+                 now: float) -> dict[str, Any]:
+    """The age of the oldest line in the range, n/a without one."""
+    held = [at for at, _seq, _agent, _line in lines if at >= now - sec]
+    return {"label": "age of the oldest line", "unit": "s",
+            "value": round(now - min(held)) if held else None}
+
+
+def _share_card(rows: list[dict[str, Any]], label: str, oldest: dict[str, Any],
+                week: list[dict[str, Any]]) -> dict[str, Any]:
+    """The bus overhead share of all tokens, per version."""
+    # The overhead segment of the token split (RT-6.9 step 3), in input-token
+    # equivalents: a version without the split is n/a, never 0.
+    share = [{"label": f"version {row['version']}", "unit": "%",
+              "value": _pct(((row.get("split") or {}).get("eq_pct") or {}).get(stats.OVERHEAD))}
+             for row in rows]
+    return {"id": "share-per-version", "title": "bus overhead share of all tokens, per version",
+            "window": label, "note": stats.SPLIT_NOTE,
+            "fields": [*share, {"label": "lines", "unit": "count", "value": len(week) or None}, oldest]}
+
+
+def _asks_cards(label: str, week: list[dict[str, Any]], before: list[dict[str, Any]],
+                before_na: str | None, oldest: dict[str, Any]) -> list[dict[str, Any]]:
+    """The asks card and the card of the range before it."""
+    out = []
+    for rid, window, rows_of in (("asks", label, week),
+                                 ("asks-before", f"the {label} before", before)):
+        a = ({} if rid == "asks-before" and before_na else _safe(stats.asks_summary, rows_of)) or {}
+        out.append({"id": rid, "title": "asks to humans", "window": window,
+                    **({"unavailable": before_na} if rid == "asks-before" and before_na else {}),
+                    "fields": _asks_fields(a, rid, before_na, oldest)})
+    return out
+
+
+def _asks_fields(a: dict[str, Any], rid: str, before_na: str | None,
+                 oldest: dict[str, Any]) -> list[dict[str, Any]]:
+    """The asks card's fields; the range before keeps the oldest line's age n/a when not held."""
+    return [
+        {"label": "asks", "unit": "count", "value": a.get("asks")},
+        {"label": "answered", "unit": "count", "value": a.get("answered")},
+        {"label": "answered share", "unit": "%", "value": _pct(a.get("answered_pct"))},
+        {"label": "mean wait for an answer", "unit": "s", "value": a.get("mean_wait_sec")},
+        {"label": "longest wait for an answer", "unit": "s", "value": a.get("max_wait_sec")},
+        {"label": "still open at the part's end", "unit": "count", "value": a.get("open")},
+        *_wait_fields(a),
+        {**oldest, "value": None} if rid == "asks-before" and before_na else oldest]
+
+
+def _traffic_card(week: list[dict[str, Any]], label: str, oldest: dict[str, Any]) -> dict[str, Any]:
+    """The bus traffic by category card."""
+    t = _safe(stats.traffic_summary, week) or {}
+    ovh, coord = t.get("overhead") or [None, None], t.get("coordination") or [None, None]
+    return {"id": "traffic-by-category", "title": "bus traffic by category", "window": label, "fields": [
+        {"label": "bus overhead, items", "unit": "count", "value": ovh[0]},
+        {"label": "bus overhead, characters", "unit": "count", "value": ovh[1]},
+        {"label": "coordination, items", "unit": "count", "value": coord[0]},
+        {"label": "coordination, characters", "unit": "count", "value": coord[1]},
+        {"label": "bus overhead share of characters", "unit": "%", "value": _pct(t.get("overhead_chars_pct"))},
+        {"label": "polls", "unit": "count", "value": t.get("polls")},
+        {"label": "empty polls share", "unit": "%", "value": _pct(t.get("empty_polls_pct"))},
+        {"label": "lines with these counts", "unit": "count", "value": t.get("lines")},
+        {"label": "lines", "unit": "count", "value": len(week) or None},
+        oldest]}
+
+
+def _activity_hours(card: dict[str, Any], lines: tuple[tuple[float, int, str, dict[str, Any]], ...],
+                    now: float) -> dict[str, Any]:
+    """The 24 h card: the hours of the lines that carry them, 24 bars up to the current hour."""
+    got = _safe(stats.hours_of, [line for at, _seq, _agent, line in lines if at >= now - DAY_SEC])
+    if not got:
+        card["activity"]["unavailable"] = HOURLY_NA
+        card["activity"]["reason"] = HOURLY_NOTE
+        return card
+    first = int(now // 3600) * 3600 - 23 * 3600
+    bars: list[dict[str, Any]] = [
+        {"start": first + 3600 * i, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
+        for i in range(24)]
+    _fill_hour_bars(bars, first, got["hours"])
+    card["activity"]["bars"] = bars
+    card["activity"]["hours"] = {"lines": got["lines"], "of": got["of"]}
+    return card
+
+
+def _fill_hour_bars(bars: list[dict[str, Any]], first: int, hours: dict[int, dict[str, int]]) -> None:
+    """Each hour's words into its bar, in place; an hour outside the 24 is left out."""
+    for start, words in hours.items():
+        if start < first or start >= first + 24 * 3600:
+            continue
+        bar = bars[(start - first) // 3600]
+        for word, n in words.items():
+            bar["words"][word] = bar["words"].get(word, 0) + n
+            bar["groups"][_GROUP_OF.get(word, "organising")] += n
+
+
+def _activity_buckets(card: dict[str, Any], lines: tuple[tuple[float, int, str, dict[str, Any]], ...],
+                      now: float, bucket: str, range_key: str) -> dict[str, Any]:
+    """The day/week/month card: one bar per bucket, a part in the bucket it was received in."""
+    starts = _bucket_starts(now, bucket, BARS[bucket][range_key])
+    bars: list[dict[str, Any]] = [{"start": s, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
+                                  for s in starts]
+    for at, _seq, _agent, line in lines:
+        if at < starts[0]:
+            continue
+        i = bisect_right(starts, at) - 1
+        for word, n in _words(line):
+            bars[i]["words"][word] = bars[i]["words"].get(word, 0) + n
+            bars[i]["groups"][_GROUP_OF.get(word, "organising")] += n
+    card["activity"]["bars"] = bars
+    return card
 
 
 def _before_unavailable(sec: int, lines: tuple[tuple[float, int, str, dict[str, Any]], ...],

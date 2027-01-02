@@ -438,6 +438,19 @@ def test_an_answer_waiting_for_the_human_counts_in_the_part_they_come_back():
     assert two["saved_open_n"] == 0
 
 
+def test_an_ask_posted_while_the_terminal_was_busy_saves_nothing():
+    """RT-6.9 step 1: the human was at the terminal when the ask was posted (`busy`), so the answer
+    saved nothing — an answered idle ask would count a wait nobody waited (the `_not_idle` rule)."""
+    now = int(time.time())
+    _write_events(
+        {"k": "ask", "t": now - 900, "id": "q1", "busy": 1},
+        {"k": "answer", "t": now - 800, "id": "q1", "wait": 100, "at": now - 800},
+        {"k": "turn", "t": now - 500, "by": "human"},              # back later: a wait to count, were it idle
+    )
+    s = stats.summary("0.91.0")
+    assert (s["asks_answered"], s["asks_idle"], s["saved_n"]) == (1, 0, 0)
+
+
 def test_a_runtime_without_turn_hooks_sends_no_saved_waiting():
     """RT-6.9: without the human's turns idle cannot be told: absent, not zero."""
     now = int(time.time())
@@ -575,6 +588,163 @@ def test_a_cut_that_died_is_recovered_and_late_lines_go_on():
     assert {"k": "turn_end", "t": now - 1} in kept                   # the late line goes on
     two = stats.summary("0.91.0")
     assert (two["turns"], two["turns_timed"], two["turn_sec"], two["posts"]) == (1, 1, 9, [0, 0])
+
+
+def test_the_summary_pins_every_field_of_a_rich_part_and_what_it_carries(monkeypatch):
+    """#1892: `_summarize`'s whole result pinned before its split — one part with
+    every event kind, the line and the carry key for key, in order, number for
+    number, so the split moves nothing. Empty input and broken lines pin what
+    the callers rely on around it (`summary` and `cut` never pass an empty
+    list; `_parse` drops the lines that are not events)."""
+    monkeypatch.setattr(stats, "harness", lambda name=None: "other")  # the env must not choose
+    monkeypatch.setattr(stats, "_crown_until", lambda: 100500)         # the crown still held
+    monkeypatch.delenv("CB_AGENT_KIND", raising=False)
+    now, fixed = 100000.0, overhead.Fixed(10, 20, 30)
+    # In the counter file's time order (`_load` sorts by `_t`): an event without
+    # a usable time counts as 0 and stands first.
+    events = [
+        {"k": "post", "chars": 25},
+        {"k": "tool", "t": "broken", "name": "post_message", "chars": "7"},
+        {"k": "part", "t": 90000, "sid": "0123456789ab", "n": 2, "hooks": 1},
+        {"k": "turn", "t": 90010, "by": "human"}, {"k": "turn_end", "t": 90070},
+        {"k": "heard", "t": 90080, "agent": 1, "human": 0, "trusted": 0, "other": 0, "pushed": 1},
+        {"k": "turn", "t": 90090, "by": "bus"},
+        {"k": "wake", "t": 90095, "reason": "dm"},
+        {"k": "block", "t": 90100, "kind": "drain"},
+        {"k": "tool", "t": 90110, "name": "list_recent", "chars": 42},
+        {"k": "post", "t": 90120, "chars": 100, "w": "ask"},
+        {"k": "post", "t": 90130, "chars": 50, "w": "bogus"},
+        {"k": "compact", "t": 90140, "chars": 500},
+        {"k": "turn_end", "t": 90150},
+        {"k": "in", "t": 90160, "c": "human", "chars": 30, "env": 12},
+        {"k": "in", "t": 90161, "c": "agent", "chars": 20, "env": 8},
+        {"k": "in", "t": 90162, "c": "bogus", "chars": 99, "env": 99},
+        {"k": "poll", "t": 90170}, {"k": "poll", "t": 90171, "empty": 1},
+        {"k": "inject", "t": 90180, "name": "digest", "chars": 60},
+        {"k": "inject", "t": 90181, "name": "bogus", "chars": 10},
+        {"k": "ask", "t": 90200, "id": "q1"},
+        {"k": "answer", "t": 90300, "id": "q1", "wait": 100, "at": 90300},
+        {"k": "ask", "t": 90400, "id": "q2"},
+        {"k": "answer", "t": 90500, "id": "q2", "wait": 100, "at": 90500},
+        {"k": "turn", "t": 90600, "by": "human"}, {"k": "turn_end", "t": 90660},
+        {"k": "ask", "t": 90700, "id": "q3", "coord": 1},
+        {"k": "ask", "t": 90710, "id": "q4", "coord": 1},
+        {"k": "ask", "t": 90730, "id": "q5", "forwarded": 1},
+        {"k": "answer", "t": 90750, "id": "q5", "wait": 20, "at": 90750},
+        {"k": "advice", "t": 90800, "id": "q3"},
+        {"k": "ask", "t": 90800, "id": "q8", "coord": 1},
+        {"k": "forwarded", "t": 90810, "id": "q8"},
+        {"k": "ask", "t": 90900, "id": "q6"},
+        {"k": "remind", "t": 90950},
+        {"k": "task_done", "t": 90960, "id": "t1"},
+        {"k": "task_done", "t": 90961, "id": "t1"},
+        {"k": "task_done", "t": 90962, "id": "t2", "human": 1},
+        {"k": "crown", "t": 91000, "on": 1}, {"k": "crown", "t": 91100, "on": 0},
+        {"k": "crown", "t": 91200, "on": 1},
+        {"k": "transcript", "t": 91300, "path": "/nowhere/t.jsonl"},
+        {"k": "usage", "t": 91400, "req": 2, "req_ovh": 1, "req_coord": 0,
+         "a_in": 1000, "a_read": 2000, "a_w": 300, "a_out": 100,
+         "o_in": 100, "o_read": 200, "o_w": 30, "o_out": 10,
+         "c_in": 50, "c_read": 100, "c_w": 10, "c_out": 5,
+         "h_read": 400, "h_w": 100, "h_in": 200},
+        {"k": "turn", "t": 95000, "by": "human"}, {"k": "turn_end", "t": 95060},
+        {"k": "saving", "t": 97000, "at": 97000},
+        {"k": "heard", "t": 98000, "agent": 0, "human": 1, "trusted": 1, "other": 0, "pushed": 1},
+        {"k": "turn", "t": 99000, "by": "bus"},
+        {"k": "heard", "t": 99100, "agent": 1, "human": 0, "trusted": 0, "other": 1},
+        {"k": "ask", "t": 99600, "id": "q9"},
+    ]
+    data, carry = stats._summarize(events, "0.133.0", fixed, now, final=True)
+    expected = {
+        "v": "0.133.0", "sid": "0123456789ab", "part": 2, "final": True,
+        "rt": "other", "kind": "session", "min": 167,
+        "turns": 5, "turns_timed": 4, "turn_sec": 240, "turn_max_sec": 60,
+        "bus_turns": 2, "bus_turns_timed": 1, "bus_turn_sec": 60, "bus_turn_max_sec": 60,
+        "wakes": {"dm": 1}, "blocks": {"drain": 1},
+        "tools": {"post_message": [1, 7], "list_recent": [1, 42]},
+        "posts": [3, 175], "compact": [1, 500],
+        "post_words": {"other": [2, 75], "ask": [1, 100]},
+        "post_hours": {"25": {"ask": 1, "other": 1}},
+        "inbound": {"human": [1, 30], "envelope": [2, 20], "agent": [1, 20]},
+        "polls": [2, 1],
+        "inject": {"digest": [1, 60], "other": [1, 10], "compact": [1, 500]},
+        "static": 30, "skill": 30,
+        "asks": 5, "asks_answered": 3, "ask_wait_sec": 220, "ask_wait_max_sec": 100,
+        "ask_waits": [1, 2, 0, 0, 0, 0],
+        "asks_open": 2, "ask_open_sec": 9500, "ask_open_max_sec": 9100, "ask_reminders": 1,
+        "asks_idle": 3, "saved_n": 3, "saved_sec": 4650, "saved_max_sec": 4250,
+        "saved_open_n": 1, "saved_open_sec": 3000,
+        "crown_sec": 8900,
+        "bus_turns_agent": 1, "bus_turns_human": 1,
+        "asks_crown": 3, "asks_crown_answered": 1, "asks_human": 4,
+        "tasks_agent_only": 1, "tasks_with_human": 1,
+        "human_posts_trusted": 1, "human_posts_other": 1, "human_answers": 3,
+        "tok": {"req": 2, "req_ovh": 1, "req_coord": 0, "m": 1,
+                "all": {"in": 1000, "read": 2000, "w5m": 300, "out": 100, "w1h": 0},
+                "ovh": {"in": 100, "read": 215, "w5m": 30, "out": 10, "w1h": 0},
+                "coord": {"in": 50, "read": 100, "w5m": 10, "out": 5, "w1h": 0}},
+    }
+    assert carry == []
+    assert data == expected
+    assert json.dumps(data) == json.dumps(expected)  # the key order, at every level
+
+    data, carry = stats._summarize(events, "0.133.0", fixed, now, final=False)
+    # The same line without `final`: what the cut carries out (the running turn,
+    # the open asks, the open answer, the crown) counts in the next part instead.
+    line = {k: v for k, v in expected.items() if k != "final"} | {
+        "turns": 4, "bus_turns": 1, "asks": 3, "asks_open": 0, "ask_open_sec": 0,
+        "ask_open_max_sec": 0, "saved_open_n": 0, "saved_open_sec": 0,
+        "bus_turns_human": 0, "asks_crown": 2, "asks_human": 2}
+    assert data == line
+    assert json.dumps(data) == json.dumps(line)
+    assert carry == [
+        {"k": "part", "t": 100000, "sid": "0123456789ab", "n": 3, "hooks": 1},
+        {"k": "turn", "t": 99000, "by": "bus", "wk": 1, "wa": 0, "wh": 1},
+        {"k": "ask", "t": 90710, "id": "q4", "coord": 1, "busy": 1},
+        {"k": "ask", "t": 90900, "id": "q6", "busy": 1},
+        {"k": "ask", "t": 99600, "id": "q9"},
+        {"k": "crown", "t": 100000, "on": 1},
+        {"k": "saving", "t": 97000, "at": 97000},
+        {"k": "transcript", "t": 91300, "path": "/nowhere/t.jsonl"},
+    ]
+
+    with pytest.raises(ValueError):  # no event, no start: the callers never pass one
+        stats._summarize([], "0.133.0", None, now, final=True)
+
+    # Broken lines: `_parse` keeps only the events, and a broken field counts as
+    # its type's zero (a time as 0, chars as their int).
+    text = ('{"k": "part", "t": 1, "sid": "abcdef012345", "n": 1, "hooks": 1}\n'
+            "not json at all\n"
+            '{"k": "turn", "t": 2, "by": "bus"\n'
+            "[1, 2]\n"
+            "42\n"
+            '{"k": "post", "t": "x", "chars": "7"}\n'
+            '{"k": "post", "t": 5, "chars": 3}\n'
+            '{"k": "turn_end", "t": 9}\n')
+    data, carry = stats._summarize(stats._parse(text), "0.133.0", None, 10.0, final=True)
+    small = {
+        "v": "0.133.0", "sid": "abcdef012345", "part": 1, "final": True,
+        "rt": "other", "kind": "session", "min": 0,
+        "turns": 0, "turns_timed": 0, "turn_sec": 0, "turn_max_sec": 0,
+        "bus_turns": 0, "bus_turns_timed": 0, "bus_turn_sec": 0, "bus_turn_max_sec": 0,
+        "wakes": {}, "blocks": {}, "tools": {},
+        "posts": [2, 10], "compact": [0, 0],
+        "post_words": {"other": [2, 10]}, "post_hours": {"0": {"other": 1}},
+        "inbound": {}, "polls": [0, 0], "inject": {},
+        "asks": 0, "asks_answered": 0, "ask_wait_sec": 0, "ask_wait_max_sec": 0,
+        "ask_waits": [0, 0, 0, 0, 0, 0],
+        "asks_open": 0, "ask_open_sec": 0, "ask_open_max_sec": 0, "ask_reminders": 0,
+        "asks_idle": 0, "saved_n": 0, "saved_sec": 0, "saved_max_sec": 0,
+        "saved_open_n": 0, "saved_open_sec": 0,
+        "crown_sec": 0,
+        "bus_turns_agent": 0, "bus_turns_human": 0,
+        "asks_crown": 0, "asks_crown_answered": 0, "asks_human": 0,
+        "tasks_agent_only": 0, "tasks_with_human": 0,
+        "human_posts_trusted": 0, "human_posts_other": 0, "human_answers": 0,
+    }
+    assert carry == []
+    assert data == small
+    assert json.dumps(data) == json.dumps(small)
 
 
 def test_the_report_counts_a_session_once_and_splits_by_role():
@@ -1454,3 +1624,184 @@ async def test_rt_6_43_the_last_part_goes_on_nats_once(monkeypatch):
     await server._final_stats_on_nats()
     await server._final_stats_on_nats()
     assert len(sent) == 1 and sent[0]["final"] and stats.final_nats == "published"
+
+
+# --- the missing rows of the six functions, green before their splits --------------------
+
+def test_a_skewed_clocks_wait_counts_zero_never_below():
+    """A `wait` below 0 (a skewed clock) counts 0: the sum never goes negative,
+    and the answer still falls into the first bucket."""
+    events = [{"k": "ask", "t": 100, "id": "q1"}, {"k": "answer", "t": 200, "id": "q1", "wait": -50}]
+    got = stats._asks(events, 300.0)
+    assert (got["asks"], got["asks_answered"], got["ask_wait_sec"]) == (1, 1, 0)
+    assert got["ask_waits"] == [1, 0, 0, 0, 0, 0] and got["asks_open"] == 0
+
+
+def test_an_ask_or_answer_without_an_id_is_ignored():
+    """No id: no question to count. The ask without one is neither posted nor
+    open, the answer without one answers nothing."""
+    events = [{"k": "ask", "t": 100}, {"k": "answer", "t": 200, "wait": 30},
+              {"k": "ask", "t": 100, "id": "q1"}]
+    got = stats._asks(events, 300.0)
+    assert (got["asks"], got["asks_answered"], got["asks_open"]) == (1, 0, 1)
+    assert got["ask_open_sec"] == 200 and got["ask_open_max_sec"] == 200
+
+
+def test_an_answer_whose_ask_is_not_in_the_part_counts_as_answered():
+    """The union of posted and answered: an answer whose question is not in the
+    part (closed in an earlier one, not carried, not marked `coord`) counts as
+    answered here and is never open."""
+    events = [{"k": "answer", "t": 200, "id": "q9", "wait": 30}]
+    got = stats._asks(events, 300.0)
+    assert (got["asks"], got["asks_answered"], got["ask_wait_sec"]) == (1, 1, 30)
+    assert got["asks_open"] == 0 and got["ask_open_sec"] == 0 and got["ask_open_max_sec"] == 0
+
+
+def test_a_second_answer_to_the_same_ask_saves_once():
+    """`_saved` sees each answer once: a second answer to the same ask is no
+    second idle answer and saves nothing more."""
+    events = [{"k": "ask", "t": 100, "id": "q1"},
+              {"k": "answer", "t": 200, "id": "q1", "at": 200},
+              {"k": "answer", "t": 300, "id": "q1", "at": 300},
+              {"k": "turn", "t": 400, "by": "human"}]
+    got, pending = stats._saved(events)
+    assert got == {"asks_idle": 1, "saved_n": 1, "saved_sec": 200, "saved_max_sec": 200}
+    assert pending == []
+
+
+def test_a_coord_ask_answered_while_idle_is_not_idle():
+    """A question to the 👑 is no wait for a human: answered while the terminal
+    was idle, it saves nothing."""
+    events = [{"k": "ask", "t": 100, "id": "q1", "coord": 1},
+              {"k": "answer", "t": 200, "id": "q1", "at": 200},
+              {"k": "turn", "t": 400, "by": "human"}]
+    got, pending = stats._saved(events)
+    assert got == {"asks_idle": 0, "saved_n": 0, "saved_sec": 0, "saved_max_sec": 0}
+    assert pending == []
+
+
+def test_an_answer_whose_ask_is_not_in_the_part_saves_nothing():
+    """An answer without its ask in the part is not an idle answer (and not a
+    `saving` event either): nothing saved, nothing pending."""
+    events = [{"k": "answer", "t": 200, "id": "q9", "at": 200},
+              {"k": "turn", "t": 400, "by": "human"}]
+    got, pending = stats._saved(events)
+    assert got == {"asks_idle": 0, "saved_n": 0, "saved_sec": 0, "saved_max_sec": 0}
+    assert pending == []
+
+
+def test_the_servers_own_hand_over_wakes_no_turn():
+    """A `heard` with neither agent nor human (the server's own event) is no
+    hand-over: the bus turn it precedes counts in neither class."""
+    stats.record("heard", agent=0, human=0, trusted=0, other=0, pushed=1)
+    stats.record("turn", by="bus")
+    stats.record("turn_end")
+    s = stats.summary("0.91.1")
+    assert (s["bus_turns"], s["bus_turns_agent"], s["bus_turns_human"]) == (1, 0, 0)
+
+
+def test_an_advice_without_an_id_answers_no_question():
+    events = [{"k": "ask", "t": 100, "id": "q1", "coord": 1}, {"k": "advice", "t": 200}]
+    got = stats._settled(events, events)
+    assert (got["asks_crown"], got["asks_crown_answered"]) == (1, 0)
+
+
+def test_an_answer_without_an_id_is_no_human_answer():
+    events = [{"k": "answer", "t": 200, "wait": 30}]
+    got = stats._settled(events, events)
+    assert got["human_answers"] == 0
+
+
+def test_two_tasks_done_without_an_id_count_as_two():
+    """No id: no thread to dedup by, so each event counts once (the id-less key
+    is the event's own identity)."""
+    events = [{"k": "task_done", "t": 100}, {"k": "task_done", "t": 200}]
+    got = stats._settled(events, events)
+    assert (got["tasks_agent_only"], got["tasks_with_human"]) == (2, 0)
+
+
+def test_allowed_passes_what_it_does_not_list_through():
+    """An unlisted key and a value that is not an object pass through unchanged;
+    the filtering happens only below the listed keys."""
+    assert stats._allowed("min", 5) == 5
+    assert stats._allowed("post_words", 5) == 5
+    assert stats._allowed("post_words", {"TASK": [1, 2], "secret": [3, 4]}) == {"TASK": [1, 2]}
+
+
+def test_allowed_filters_the_token_types_below_every_tok_object():
+    """The types below `tok.all`, `tok.bus`, `tok.ovh` and `tok.coord` are
+    filtered like the keys beside them, each object on its own."""
+    tok = {"req": 3, "all": {"in": 10, "peer": 7}, "bus": {"read": 5, "peer": 7},
+           "ovh": {"in": 2}, "coord": {"out": 1, "peer": 7}, "m": 1}
+    assert stats._allowed("tok", tok) == {"req": 3, "all": {"in": 10}, "bus": {"read": 5},
+                                          "ovh": {"in": 2}, "coord": {"out": 1}, "m": 1}
+
+
+def test_the_split_names_a_line_without_a_runtime_other():
+    line = {"v": "0.103.0", "min": 60,
+            "tok": {"req": 7, "m": 1, "all": {"in": 10}, "ovh": {"in": 2}, "coord": {"in": 3}}}
+    got = stats._split_of([line])
+    assert got["harnesses"] == ["other"]
+    assert (got["req"], got["lines"], got["of"]) == (7, 1, 1)
+    assert got["raw"] == {"task": 5, "overhead": 2, "coordination": 3}
+
+
+def test_the_split_of_all_zero_tokens_gives_no_shares():
+    """Shares are None, never 0, when there is nothing to share out."""
+    line = {"v": "0.103.0", "rt": "claude-code", "min": 60,
+            "tok": {"req": 0, "m": 1, "all": {"in": 0}, "ovh": {"in": 0}, "coord": {"in": 0}}}
+    got = stats._split_of([line])
+    assert got["raw"] == {"task": 0, "overhead": 0, "coordination": 0}
+    assert got["raw_pct"] == {"task": None, "overhead": None, "coordination": None}
+    assert got["eq_pct"] == {"task": None, "overhead": None, "coordination": None}
+
+
+def test_a_turn_woken_by_several_hand_overs_counts_the_humans_too():
+    """RT-6.9: what woke a bus turn is read from every hand-over since the turn before it ended,
+    not from the first one — an agent's push and then a human's post is the human's."""
+    events = [
+        {"k": "turn", "t": 100.0, "by": "human"},
+        {"k": "turn_end", "t": 200.0},
+        {"k": "heard", "t": 210.0, "agent": True},
+        {"k": "heard", "t": 220.0, "human": True},
+        {"k": "turn", "t": 300.0, "by": "bus"},
+    ]
+    assert stats._woke(events, 4) == (True, True)
+
+
+def test_a_hand_over_only_in_a_later_turn_does_not_wake_this_one():
+    """The first hand-over is looked for up to the next turn, not past it: what came after a turn
+    ended woke that one, not this."""
+    events = [
+        {"k": "turn", "t": 100.0, "by": "bus"},
+        {"k": "turn_end", "t": 150.0},
+        {"k": "heard", "t": 200.0, "human": True},
+        {"k": "turn", "t": 300.0, "by": "bus"},
+    ]
+    assert stats._first_wake_after(events, 0) == []
+    assert stats._woke(events, 0) is None
+
+
+def test_the_advice_is_looked_for_in_all_events_not_only_the_counted_ones():
+    """RT-6.9 step 2: a question to the 👑 may be answered in a part that is not this one — the
+    advice is looked for in the whole session, the questions only in what this part counted."""
+    ask = {"k": "ask", "t": 100.0, "id": "p1", "coord": True}
+    figures = stats._questions_settled([ask], [{"k": "advice", "t": 50.0, "id": "p1"}, ask])
+    assert (figures["asks_crown"], figures["asks_crown_answered"], figures["asks_human"]) == (1, 1, 0)
+
+
+def test_the_first_closing_of_a_thread_decides_whether_a_human_was_in_it():
+    """A thread closed twice counts once, as it was closed first: the first `task_done` decides."""
+    counted = [
+        {"k": "task_done", "t": 100.0, "id": "th1"},
+        {"k": "task_done", "t": 200.0, "id": "th1", "human": True},
+    ]
+    figures = stats._tasks_settled(counted)
+    assert (figures["tasks_agent_only"], figures["tasks_with_human"]) == (1, 0)
+
+
+def test_a_negative_overhead_or_coordination_count_counts_zero():
+    """RT-6.9: the overhead is held to the total and the coordination to the rest, and neither may
+    come out negative — a forged negative counts as none, never as task work handed back."""
+    assert stats._split_type({"all": {"in": 10}, "ovh": {"in": -5}, "coord": {"in": 3}}, "in") == (10, 0, 3)
+    assert stats._split_type({"all": {"in": 10}, "ovh": {"in": 4}, "coord": {"in": -2}}, "in") == (10, 4, 0)

@@ -79,6 +79,180 @@ def test_presence_and_freshness_by_the_servers_clock() -> None:
     assert abs(f.server_now - 1090.0) < 0.05
 
 
+def test_the_last_delivery_stamp_moves_only_on_an_accepted_delivery() -> None:
+    f = Fleet()
+    subject, data = presence("agent-a", "dion", "online")
+    assert f.last_delivery_at == 0.0
+    assert not f.on_delivery(subject, data, None, "PRESENCE", "console")  # dropped: no metadata
+    assert f.last_delivery_at == 0.0  # a dropped delivery leaves no stamp
+    assert f.on_delivery(subject, data, ack("PRESENCE", "console", 1, 1, 1000.0), "PRESENCE", "console")
+    assert f.last_delivery_at > 0.0  # the accepted one stamps it
+
+
+def test_subjects_outside_the_routes_are_dropped_before_any_handler() -> None:
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    good = ack("PRESENCE", "console", 1, 1, 1000.0)
+    for subject in (
+        "presence.dion",                     # too few segments for any route
+        "presence.dion.agent-a.extra",        # too many for the presence route, no kind matches
+        "presence.strange.dion.agent-a",      # a kind no route knows
+        "presence.crown.Dev.agent-a",         # the channel is not CHANNEL_RE's form
+        "presence.member.dev._agent",         # the agent is not agent_ok's form
+    ):
+        assert not f.on_delivery(subject, b"{}", good, "PRESENCE", "console"), subject
+    assert counted == []  # no handler ran: the guards dropped them, nothing unreadable was counted
+
+
+def test_a_subject_outside_the_presence_prefix_is_dropped() -> None:
+    """The first segment is `presence_subject`'s own: a delivery for any other subject is no part
+    of this view, whatever it carries (#1892, the `_route` guard)."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    good = ack("PRESENCE", "console", 1, 1, 1000.0)
+    for subject in (
+        "other.dion.agent-a",             # another prefix, the presence route's own shape
+        "stats.import.agent-demo-1",      # another consumer's subject on the same stream
+        "Presence.dion.agent-a",          # the prefix is exact, not case-folded
+    ):
+        assert not f.on_delivery(subject, encode_presence("online"), good, "PRESENCE", "console"), subject
+    assert f._presence == {} and counted == []  # no presence taken, no handler reached
+
+
+@pytest.mark.parametrize("subject, why", [
+    # the agent's name, one route at a time (natsbus.agent_ok)
+    ("presence.dion._agent", "the presence route's agent"),
+    ("presence.crown.dev._agent", "the crown route's agent"),
+    ("presence.ask.dev._agent", "the ask route's agent"),
+    ("presence.askhint.dev._agent", "the hint route's agent"),
+    ("presence.wish.dev._agent", "the wish route's agent"),
+    ("presence.role.dev._agent", "the role route's agent"),
+    ("presence.machine.dion._agent", "the machine route's agent"),
+    ("presence.attest._agent.v1", "the attestation route's agent"),
+    # the home's form, one route at a time (natsbus.CHANNEL_RE)
+    ("presence.member.Dev.agent-a", "the member route's channel"),
+    ("presence.ask.Dev.agent-a", "the ask route's channel"),
+    ("presence.askhint.Dev.agent-a", "the hint route's channel"),
+    ("presence.wish.Dev.agent-a", "the wish route's channel"),
+    ("presence.role.Dev.agent-a", "the role route's channel"),
+    # the segment count, one route at a time: a route never reads past its own length
+    ("presence.crown.dev.agent-a.x", "the crown route's length"),
+    ("presence.member.dev.agent-a.x.y", "the member route's length"),
+    ("presence.ask.dev.agent-a.x", "the ask route's length"),
+    ("presence.askhint.dev.agent-a.x", "the hint route's length"),
+    ("presence.wish.dev.agent-a.x", "the wish route's length"),
+    ("presence.role.dev.agent-a.x", "the role route's length"),
+    ("presence.machine.dion.agent-a.x", "the machine route's length"),
+    ("presence.attest.agent-a.v1.x", "the attestation route's length"),
+])
+def test_each_route_drops_a_subject_that_breaks_its_own_guard(subject: str, why: str) -> None:
+    """The guards stand in the route that reads the token, not in the dispatch: broken one at a
+    time, the delivery is dropped before the handler, and nothing unreadable is counted (#1892).
+    A three-segment subject is not in the table: `presence.<kind>.<x>` is the presence route's own
+    shape, and reads as the presence of `<x>` in `<kind>` — the fall-through as it was."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    assert not f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 1, 1, 1000.0),
+                             "PRESENCE", "console"), why
+    assert counted == [], why  # the guard dropped it: no handler ran, nothing was counted
+
+
+def test_a_consumer_made_anew_forgets_the_claims() -> None:
+    """#1767: a claim may not be in the replay of a consumer made anew, so the crown goes with it
+    — the reset clears `_claims`, and the holder is read from there."""
+    f = Fleet()
+    s_b, d_b = presence("b", "dion", "online")
+    feed(f, (s_b, d_b, ack("PRESENCE", "console", 1, 1, 1000.0)),
+            ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.holder_of("dev") == "b"
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int(1002.0 * 1e9)}.0"
+    f.on_delivery(s_b, d_b, anew, "PRESENCE", "console", anew=True)
+    assert f.holder_of("dev") is None
+
+
+def test_a_consumer_made_anew_forgets_the_claim_books() -> None:
+    """`_claim_at` is the claim's place in the order and `_claim_seen` its newest renewal; both
+    decide the crown with it, so neither may survive the reset of a consumer made anew (#1767)."""
+    f = Fleet()
+    s_b, d_b = presence("b", "dion", "online")
+    feed(f, (s_b, d_b, ack("PRESENCE", "console", 1, 1, 1000.0)),
+            ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)),
+            # a renewal keeps the place and moves the newest renewal (RT-6.38 step 1)
+            ("presence.crown.dev.b", encode_claim(since=1001.0), ack("PRESENCE", "console", 3, 3, 1030.0)))
+    assert f._claim_at == {("dev", "b"): 1001.0}
+    assert f._claim_seen == {("dev", "b"): 1030.0}
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int(1040.0 * 1e9)}.0"
+    f.on_delivery(s_b, d_b, anew, "PRESENCE", "console", anew=True)
+    assert f._claim_at == {} and f._claim_seen == {}
+
+
+def test_an_anew_first_delivery_with_nothing_pending_ends_synced() -> None:
+    """The reset runs before the synced mark, so a consumer made anew whose first delivery has
+    nothing pending is in step, not out of it — and its forgotten claims stay forgotten
+    (`d17533837`'s order, measured there for #1892)."""
+    f = Fleet()
+    s_b, d_b = presence("b", "dion", "online")
+    feed(f, ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1000.0, 3)))
+    assert not f.synced and f.last_sync_at is None  # two more behind: not caught up yet
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int(1002.0 * 1e9)}.0"  # nothing pending
+    assert f.on_delivery(s_b, d_b, anew, "PRESENCE", "console", anew=True)
+    assert f.synced is True and f.last_sync_at is not None
+    assert f._claims == {}  # the reset ran first, and did not undo the mark
+
+
+def test_an_acked_delivery_no_route_takes_still_stamps() -> None:
+    """The stamp and the server clock move before the route: a delivery no route takes still
+    proves the consumer alive, which is what the /healthz floor reads (#108, #1892)."""
+    f = Fleet()
+    assert not f.on_delivery("other.dev.agent-a", b"{}",
+                             ack("PRESENCE", "console", 3, 3, 1100.0), "PRESENCE", "console")
+    assert f.last_delivery_at > 0.0
+    assert abs(f.server_now - 1100.0) < 0.5
+
+
+def test_an_anew_delivery_no_route_takes_still_resets() -> None:
+    """The reset stands before the route too: a consumer made anew forgets its claims even where
+    the delivery it replays is no route's (it may be the only one the new consumer delivers)."""
+    f = Fleet()
+    feed(f, ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1000.0)))
+    assert f._claims
+    assert not f.on_delivery("other.dev.agent-a", b"{}",
+                             ack("PRESENCE", "console", 3, 3, 1100.0, 2), "PRESENCE", "console", anew=True)
+    assert f._claims == {} and f.synced is False  # two still behind: the reset left the mark unset
+
+
+def test_a_member_record_that_cannot_be_read_is_counted_and_not_kept() -> None:
+    """`_on_member` decodes the record before it keeps anything (#1892 moved `decode_claim` in
+    there): a body outside the rules is counted and the membership stands as it was."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    subject = "presence.member.dev.agent-a"
+    assert not f.on_delivery(subject, b"not a record", ack("PRESENCE", "console", 1, 1, 1000.0),
+                             "PRESENCE", "console")
+    assert counted == [1] and f._members == {}
+    assert f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 2, 2, 1001.0),
+                         "PRESENCE", "console")
+    assert f.is_member("dev", "agent-a")
+
+
+def test_an_attestation_outside_v1_or_older_than_the_kept_one_is_dropped() -> None:
+    f = Fleet()
+    subject, data = atestation("agent-a", "dion", [("dion", "dion")], exp=2000.0)
+    assert f.on_delivery(subject, data, ack("PRESENCE", "console", 1, 1, 1000.0), "PRESENCE", "console")
+    # an older redelivery of the same record changes nothing and says so
+    assert not f.on_delivery(subject, data, ack("PRESENCE", "console", 1, 1, 900.0), "PRESENCE", "console")
+    # another version of the record is not this route's
+    assert not f.on_delivery("presence.attest.agent-a.v2", data,
+                             ack("PRESENCE", "console", 2, 2, 1100.0), "PRESENCE", "console")
+
+
+def test_an_older_member_record_is_dropped_and_says_so() -> None:
+    f = Fleet()
+    subject = "presence.member.dev.agent-a"
+    assert f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 2, 2, 1002.0), "PRESENCE", "console")
+    assert not f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 1, 1, 1001.0), "PRESENCE", "console")
+
+
 def test_bye_is_offline_and_cards_mark_unknown() -> None:
     f = Fleet()
     subject, data = presence("agent-demo-a1b2c3", "dion", "bye")
@@ -1372,3 +1546,55 @@ def test_ad_hoc_and_an_older_hosts_crown(states: bool, owner: str) -> None:
     assert [cards[a]["crownDespiteAdHoc"] for a in "ab"] == [False, shows]
     assert [cards[a]["patternCounts"] for a in "ab"] == [owner == "dion", True]   # silence counts too
     assert cards["b"]["crown"] is True
+
+
+def test_two_agents_of_one_owner_share_one_person_node() -> None:
+    """Two agents of one owner hang on one person node, each with its own `trusts` edge:
+    the person is the anchor, not the agent, so a second agent of the same owner adds an
+    edge and no node."""
+    f = Fleet()
+    feed(f,
+         (*presence("agent-a", "sam~one", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence("agent-b", "sam~one", "online"), ack("PRESENCE", "console", 2, 2, 1000.0)),
+         (*attestation_of("agent-a", "sam.one", "sam"), ack("PRESENCE", "console", 3, 3, 1001.0)),
+         (*attestation_of("agent-b", "sam.one", "sam"), ack("PRESENCE", "console", 4, 4, 1001.0)))
+    graph = f.graph("sam~one")
+    persons = [n for n in graph["nodes"] if n["kind"] == "person"]
+    assert len(persons) == 1 and persons[0]["label"] == "sam"
+    assert persons[0]["id"] == person_id("sam~one") and persons[0].get("you") is True
+    trusts = [e for e in graph["edges"] if e["kind"] == "trusts"]
+    assert {e["from"] for e in trusts} == {"agent:agent-a", "agent:agent-b"}
+    assert {e["to"] for e in trusts} == {persons[0]["id"]}
+
+
+def test_two_people_of_one_name_stay_two_nodes_and_only_one_is_you() -> None:
+    """Two owners with the same name keep two person nodes — the id is the anchor's hash,
+    not the name — and only the node whose anchor is the operator's carries `you`."""
+    f = Fleet()
+    feed(f,
+         (*presence("agent-a", "sam~one", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence("agent-b", "sam~two", "online"), ack("PRESENCE", "console", 2, 2, 1000.0)),
+         (*attestation_of("agent-a", "sam.one", "sam"), ack("PRESENCE", "console", 3, 3, 1001.0)),
+         (*attestation_of("agent-b", "sam.two", "sam"), ack("PRESENCE", "console", 4, 4, 1001.0)))
+    graph = f.graph("sam~one")
+    persons = [n for n in graph["nodes"] if n["kind"] == "person"]
+    assert len(persons) == 2 and {p["label"] for p in persons} == {"sam"}
+    assert len({p["id"] for p in persons}) == 2
+    you = [p for p in persons if p.get("you") is True]
+    assert len(you) == 1 and you[0]["id"] == person_id("sam~one")
+    trusts = {e["from"]: e["to"] for e in graph["edges"] if e["kind"] == "trusts"}
+    assert trusts["agent:agent-a"] == you[0]["id"]     # the operator's own agent on the you node
+    assert trusts["agent:agent-b"] != you[0]["id"]
+    other = [p for p in f.graph("sam~two")["nodes"] if p["kind"] == "person" and p.get("you") is True]
+    assert len(other) == 1 and other[0]["id"] == person_id("sam~two")
+    assert not any(p.get("you") for p in f.graph(None)["nodes"] if p["kind"] == "person")
+
+
+def test_an_agent_without_an_owner_is_one_node_and_no_edge() -> None:
+    """An agent whose presence names an owner outside OWNER_RE's form (`_`): the graph shows
+    its own node and no person, no `trusts` edge — no owner is attested, so none is named."""
+    f = Fleet()
+    feed(f, (*presence("agent-a", "_", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    graph = f.graph(None)
+    assert [n["id"] for n in graph["nodes"]] == ["agent:agent-a"]
+    assert graph["edges"] == []
