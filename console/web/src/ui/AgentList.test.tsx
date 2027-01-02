@@ -604,7 +604,7 @@ describe("the list's density: Condensed and Detailed", () => {
   async function full(): Promise<AgentCard> {
     const { cards } = await fleet()
     return { ...cards[0], name: "agent-full", alias: "agent-full-alias", displayName: "agent-full-alias",
-      statedName: "agent-full", nameShared: true, crown: true, ctx: 62,
+      statedName: "agent-full", nameShared: true, crown: false, roles: undefined, ctx: 62,
       task: "write the condensed row and its test", project: "acme/bus", branch: "fix/0134-list-density",
       pr: { number: 1930, url: "https://example.invalid/pr" },
       for: "dembaca", harness: "claude-code", model: "opus", background: { subagents: 2, jobs: 1 } }
@@ -641,11 +641,28 @@ describe("the list's density: Condensed and Detailed", () => {
     expect(row).toContain('class="ctx"')
     expect(row).toContain('title="write the condensed row and its test"')
     expect(row).toContain('>write the condensed row and its test</span>')
+    // the id beside the name stands in no column: the name's tooltip carries it
+    expect(row).not.toContain("agent-full-alias</span>")
+    expect(row).toContain('title="agent-full · another agent states this name too: not confirmed"')
+    // today's posts are the number alone, without the curve of the last hour
+    expect(row).toContain("</b> today")
+    expect(row).not.toContain("class=\"spark\"")
     // and nothing of what "Detailed" alone shows
     expect(row).not.toContain("agents__model")
     expect(row).not.toContain("agents__where")
     expect(row).not.toContain("tool calls")
     expect(row).not.toContain("acme/bus")
+    expect(row).not.toContain("2 subagents")
+  })
+
+  it("says in the status word's tooltip what the column may cut: the whole text with its duration", async () => {
+    const one: AgentCard = { ...(await full()), state: "silent", untakenSince: Date.now() - 20 * 60_000 }
+    const html = await list({ cards: [one], asks: [], prefs: { density: "condensed", folded: { [`home:${one.home}`]: false } } })
+    const at = html.indexOf('<li class="agents__row agents__row--condensed')
+    const row = html.slice(at, html.indexOf("</li>", at) + 5)
+    expect(row).toContain('title="no response · 20 min">no response · 20 min</span>')
+    // the readable name with the bus id, since the id stands in no column here
+    expect(row).toContain('title="agent-full-alias · agent-full"')
   })
 
   it('keeps "Detailed" exactly as it was: the same markup and classes for a card with everything on it', async () => {
@@ -657,31 +674,32 @@ describe("the list's density: Condensed and Detailed", () => {
 })
 
 // The detailed row of a card with everything on it, as the list drew it before the density
-// switch: pinned byte for byte, so that "Detailed" cannot drift while "Condensed" grows.
+// switch: pinned byte for byte, so that "Detailed" cannot drift while "Condensed" grows. The card
+// carries no role, so that a role's wording — its own tests' matter — leaves this pin alone.
 const DETAILED_ROW =
-  '<li class="agents__row" data-agent="agent-full"><div class="agents__who"><span class="agents__name"><spa' +
-  'n class="led" aria-hidden="true"></span><button type="button" class="linkish mono agents__clip" title="a' +
-  'gent-full">agent-full-alias</button><span class="mono muted small" title="agent-full">agent-full-alias</' +
-  'span><span role="img" aria-label="Coordinator of ~web-app" title="Coordinator of ~web-app"><span class="role-mark role-mark--act' +
-  'ive"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none" stroke-width="0" ' +
-  'aria-hidden="true"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"></path></svg></span></span><span class=' +
-  '"chip chip--for-me">waits on you</span></span><span class="agents__model agents__clip" title="Claude Cod' +
-  'e · opus">Claude Code · opus</span><span class="agents__ctxline"><span class="ctx" title="context 62 %">' +
-  '<span class="ctx__track"><span class="ctx__fill" style="width:62%"></span></span><span class="ctx__text"' +
-  '>62 %</span></span></span></div><div class="agents__status" title="waiting · 2 subagents, 1 background j' +
-  'ob · waits on you"><span class="pill pill--waiting">waiting</span><span class="muted small">2 subagents,' +
-  ' 1 background job</span><span class="muted small">Last post 2 min</span></div><div class="agents__work">' +
-  '<span class="agents__where mono small muted" title="acme/bus · fix/0134-list-density · #1930"><span clas' +
-  's="agents__clip">acme/bus</span><span class="agents__clip">fix/0134-list-density</span><span class="chip' +
-  ' chip--pr">#1930</span></span><span class="agents__task-text" title="write the condensed row and its tes' +
-  't">write the condensed row and its test</span></div><div class="agents__today small muted"><span class="' +
-  'count" title="posts today · last hour"><svg class="spark" width="62" height="18" role="img" aria-label="' +
-  'posts in the last hour"><polygon points="2,17 2.0,12.8 7.3,3.0 12.5,6.3 17.8,6.3 23.1,9.5 28.4,3.0 33.6,' +
-  '9.5 38.9,12.8 44.2,3.0 49.5,12.8 54.7,12.8 60.0,12.8 60,17" fill="currentColor" opacity=".13"></polygon>' +
-  '<polyline points="2.0,12.8 7.3,3.0 12.5,6.3 17.8,6.3 23.1,9.5 28.4,3.0 33.6,9.5 38.9,12.8 44.2,3.0 49.5,' +
-  '12.8 54.7,12.8 60.0,12.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><' +
-  '/polyline><circle cx="60.0" cy="12.8" r="2" fill="currentColor"></circle></svg><span><svg xmlns="http://' +
-  'www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke' +
-  '-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-message-square" aria-hidd' +
-  'en="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg> <b>46</b' +
-  '> today</span></span></div></li>'
+  '<li class="agents__row" data-agent="agent-full"><div class="agents__who"><span class="agen' +
+  'ts__name"><span class="led" aria-hidden="true"></span><button type="button" class="linkish' +
+  ' mono agents__clip" title="agent-full">agent-full-alias</button><span class="mono muted sm' +
+  'all" title="agent-full">agent-full-alias</span><span class="chip chip--for-me">waits on yo' +
+  'u</span></span><span class="agents__model agents__clip" title="Claude Code · opus">Claude ' +
+  'Code · opus</span><span class="agents__ctxline"><span class="ctx" title="context 62 %"><sp' +
+  'an class="ctx__track"><span class="ctx__fill" style="width:62%"></span></span><span class=' +
+  '"ctx__text">62 %</span></span></span></div><div class="agents__status" title="waiting · 2 ' +
+  'subagents, 1 background job · waits on you"><span class="pill pill--waiting">waiting</span' +
+  '><span class="muted small">2 subagents, 1 background job</span><span class="muted small">L' +
+  'ast post 2 min</span></div><div class="agents__work"><span class="agents__where mono small' +
+  ' muted" title="acme/bus · fix/0134-list-density · #1930"><span class="agents__clip">acme/b' +
+  'us</span><span class="agents__clip">fix/0134-list-density</span><span class="chip chip--pr' +
+  '">#1930</span></span><span class="agents__task-text" title="write the condensed row and it' +
+  's test">write the condensed row and its test</span></div><div class="agents__today small m' +
+  'uted"><span class="count" title="posts today · last hour"><svg class="spark" width="62" he' +
+  'ight="18" role="img" aria-label="posts in the last hour"><polygon points="2,17 2.0,12.8 7.' +
+  '3,3.0 12.5,6.3 17.8,6.3 23.1,9.5 28.4,3.0 33.6,9.5 38.9,12.8 44.2,3.0 49.5,12.8 54.7,12.8 ' +
+  '60.0,12.8 60,17" fill="currentColor" opacity=".13"></polygon><polyline points="2.0,12.8 7.' +
+  '3,3.0 12.5,6.3 17.8,6.3 23.1,9.5 28.4,3.0 33.6,9.5 38.9,12.8 44.2,3.0 49.5,12.8 54.7,12.8 ' +
+  '60.0,12.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></' +
+  'polyline><circle cx="60.0" cy="12.8" r="2" fill="currentColor"></circle></svg><span><svg x' +
+  'mlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" s' +
+  'troke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class' +
+  '="lucide lucide-message-square" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a' +
+  '2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg> <b>46</b> today</span></span></div></li>'

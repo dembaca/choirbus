@@ -2300,14 +2300,19 @@ The rule that an operator reads the guest channels of agents that trust them onl
     "Detailed" is the list as it was: four columns of up to three lines, the last wider with the
     panel folded. "Condensed" draws one line per agent, in five columns — its status light, its
     name with its marks, "shared name" and "waits on you" (none of them ever cut), its state
-    word, its context bar, its task, cut with the whole text in the title, and today's posts.
-    The widths follow the list and never a row's content, so a column starts at the same place
-    down the whole list and in every group; only the task takes what is left over, and only the
-    task has a floor. In a narrow list the context bar is what gives way, so the line stays one
-    line and never runs over the next column. "Condensed" leaves out what only "Detailed" shows:
-    the model, today's tokens, the repo, the branch, the PR, the background work ("2 subagents,
-    1 job"), the last post, and with the panel folded the tool calls and the owner. A click on an
-    agent opens its drawer in both, and every grouping takes it, "Host" and guest rows included.
+    word, its context bar, its task, cut with the whole text in the title, and today's posts as
+    the number alone, without the curve of the last hour. Four of the columns hold words of a
+    known width, so each has a fixed width (20, 10, 6.5 and 5 rem) and a column starts at the
+    same place down the whole list and in every group, whatever a row holds; the task takes what
+    is left over and has a floor of 9 rem. The line gives way by those widths: below 1000 px of
+    list today's posts stand down, below 840 px the context bar too, and below 680 px — where a
+    name beside both its marks, the state word and a task no longer fit — the task takes the
+    second line. The id beside a readable name stands in no column here; the name's tooltip says
+    the readable name and the bus id, and the state word's says the whole text, with how long a
+    silent agent has been silent. "Condensed" leaves out what only "Detailed" shows: the model,
+    today's tokens, the repo, the branch, the PR, the background work ("2 subagents, 1 job"), the
+    last post, and with the panel folded the tool calls and the owner. A click on an agent opens
+    its drawer in both, and every grouping takes it, "Host" and guest rows included.
     **An ask's link** (#669): an ask on the Agents page, in the panel's "Needs you"
     and in an agent's drawer (its open asks; an ask whose agent is gone shows "Open
     on the Asks page"), is a link to the Asks page with that ask, the address
