@@ -156,6 +156,37 @@
 }
 .agents__task-text { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Condensed: one line per agent, in five columns — the light with the name and its marks, the
+   state word, the context bar, the task, today's posts. Every row divides the list's width the
+   same way, so a column starts at the same place down the list and in every group: the widths
+   follow the list, never a row's content. Only the task takes what is left over, and only the
+   task has a floor, so it is never nothing. A detailed row keeps the four columns above and
+   none of this. */
+.agents__row--condensed {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, .55fr) minmax(0, .8fr) minmax(9em, 2.5fr) minmax(0, .5fr);
+  gap: 4px 14px;
+  align-items: center;
+}
+/* the name's own text gives way first: what stands beside it is never cut, and the line
+   never runs over the next column */
+.agents__row--condensed > .agents__name { flex-wrap: nowrap; overflow: hidden; min-width: 0; }
+.agents__row--condensed > .agents__name > .linkish { flex-shrink: 1; min-width: 0; }
+/* the id beside the name: one line with an ellipsis, never a letter per line */
+.agents__row--condensed > .agents__name > span.mono {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.agents__row--condensed > .pill { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agents__row--condensed > .agents__name > .chip,
+.agents__row--condensed > .agents__name > .crown,
+.agents__row--condensed > .agents__name > .guest,
+.agents__row--condensed > .agents__name > [role="img"],
+.agents__row--condensed > .agents__name > .led { flex: none; }
+.agents__row--condensed .agents__task-text { min-width: 0; }
+.agents__row--condensed .agents__today {
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  min-width: 0; white-space: nowrap;
+}
+
 .agents__empty {
   margin: 0;
   padding: 20px 14px;
@@ -171,4 +202,13 @@
   .agents__row, .agents__row--wide { grid-template-columns: minmax(0, 1fr) auto; }
   .agents__status, .agents__work { grid-column: 1 / -1; }
   .agents__today { grid-column: 2; grid-row: 1; }
+  /* the condensed line stays one line and keeps the same columns down the list: the context
+     bar is what gives way, so four widths follow the list's own, and the task keeps the floor */
+  .agents__row--condensed {
+    grid-template-columns: minmax(0, 1.9fr) minmax(0, .7fr) minmax(7em, 1.6fr) minmax(0, .6fr);
+  }
+  .agents__row--condensed > .agents__name { grid-column: auto; grid-row: auto; }
+  .agents__row--condensed > .pill { grid-column: auto; grid-row: auto; }
+  .agents__row--condensed > .ctx, .agents__row--condensed > .ctx__text { display: none; }
+  .agents__row--condensed .agents__today { grid-column: auto; grid-row: auto; }
 }
