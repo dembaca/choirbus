@@ -462,9 +462,11 @@ async def test_a_stop_during_a_planned_renewal_is_no_loss(rig: Rig, monkeypatch:
     assert bob._nc is None and not bob._lost
 
 
-async def test_a_renewal_whose_drain_ran_out_of_time_is_not_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_renewal_whose_drain_ran_out_of_time_is_not_lost(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """A slow handler holds the drain up to DRAIN_SEC on a living connection: a planned renewal still."""
     monkeypatch.setattr(natsbus, "DRAIN_SEC", 0.3)
+    caplog.set_level("WARNING", logger="choirbus.natsbus")
     hellos = _spy_hellos(monkeypatch)
     alice, _ = await rig.agent("alice")
     bob = await _slow_bob(rig, 3600, [])
@@ -472,10 +474,18 @@ async def test_a_renewal_whose_drain_ran_out_of_time_is_not_lost(rig: Rig, monke
     await alice.post("home", "stuck")
     await asyncio.sleep(0.2)
     old = bob._nc
+    caplog.clear()  # only the renewal's own window counts for the gap's log line
     _renew(bob)
     await until(lambda: bob._nc not in (None, old) and bob.connected, timeout=5, what="the renewal")
     await asyncio.sleep(2.5)
-    assert [h.get("lost", False) for h in hellos] == [False]
+    lost = [h.get("lost", False) for h in hellos]
+    # The renewal's own hello says not lost; a presence delivery in flight at the close is gone
+    # (ack none, natsbus.py DRAIN_SEC comment) and its gap adds the safe reconnect as lost
+    # (_presence_gap), so a second hello may say lost — but only together with the gap's log line.
+    assert lost[0] is False
+    assert lost in ([False], [False, True])
+    if lost == [False, True]:
+        assert any("gap on presence" in r.getMessage() for r in caplog.records)
 
 
 async def test_a_first_connect_that_failed_sends_no_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
