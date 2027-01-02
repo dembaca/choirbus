@@ -232,6 +232,61 @@ def test_a_reason_that_holds_an_address_says_only_its_kind() -> None:
         assert word not in said
 
 
+def test_an_answer_is_said_by_its_status_and_one_of_the_console_s_words() -> None:
+    """Row 21's red: the HTTP status, a number, and the state as a word the console's own code gives. The document also
+    carries the path of a fresh login, and that must not appear."""
+    for word in ("confirmed", "sent", "login_stale", "no_right", "unavailable", "unknown", "expired", "ambiguous",
+                 "cut", "agent_gone", "agent_release", "choice", "card", "proof", "class_unknown", "not_operator",
+                 "cross_site", "media_type", "body", "rate"):
+        assert word in smoke_common.ANSWER_STATES
+        assert smoke_common._answer_words(403, {"state": word}) == f"answer 403 {word}"
+    assert smoke_common._answer_words(503, {"state": "unavailable", "login": "/login?fresh=1"}) == \
+        "answer 503 unavailable"
+    assert smoke_common._answer_words(200, {"state": "surprise"}) == "answer 200 other"
+    assert smoke_common._answer_words(None, "not a document") == "answer no status other"
+    said = smoke_common._answer_words(403, {"state": "login_stale", "login": "/login?fresh=1"})
+    assert "/login" not in said and "fresh" not in said
+
+
+def test_the_answer_waits_for_the_card_the_way_the_page_does() -> None:
+    """Asks.tsx keeps its yes disabled while the card says `class_pending`, and only the card states an ask's class: the
+    row reads the same field, so it waits as a person's page does."""
+    import smoke_rows_quickstart
+
+    assert smoke_rows_quickstart._class_pending({"card": {"class_pending": True}}) is True
+    assert smoke_rows_quickstart._class_pending({"card": {"class_pending": None}}) is False
+    assert smoke_rows_quickstart._class_pending({"card": {"sha256": "ab"}}) is False
+    assert smoke_rows_quickstart._class_pending({"card": "not a card"}) is False
+    assert smoke_rows_quickstart._class_pending(None) is False
+
+
+def test_the_answer_sends_the_hash_the_session_shows_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_answer_now` called for real, its page fetch replaced: one GET of the ask's row, then the POST with that row's
+    own hash. It is the case a stale hash made red (card, class_unknown), so the call itself has to run."""
+    import smoke_rows_quickstart
+
+    seen: list[tuple[str, str, dict | None]] = []
+    rows = [{"id": "ask-1", "card": {"sha256": "stale", "class_pending": True}},
+            {"id": "ask-1", "card": {"sha256": "fresh", "class_pending": None}}]
+
+    def fake(browser: object, method: str, path: str, act: dict | None = None) -> tuple[int, object]:
+        seen.append((method, path, act))
+        if method == "GET":
+            return 200, {"asks": rows[:1]}
+        return 200, {"state": "confirmed"}
+
+    monkeypatch.setattr(smoke_rows_quickstart, "console_fetch", fake)
+    status, doc = asyncio.run(smoke_rows_quickstart._answer_now(None, "ask-1"))
+    assert (status, doc) == (200, {"state": "confirmed"})
+    assert seen[0][:2] == ("GET", "/v1/asks") and seen[1][:2] == ("POST", "/v1/asks/answer")
+    assert seen[1][2] == {"ask": "ask-1", "choice": "go", "card": "stale"}
+
+    seen.clear()
+    rows.reverse()  # the card read now is the fresh one, as a retry sends it
+    asyncio.run(smoke_rows_quickstart._answer_now(None, "ask-1"))
+    assert seen[1][2] == {"ask": "ask-1", "choice": "go", "card": "fresh"}
+
+
 def test_the_fingerprint_sources_are_the_four_the_start_can_name() -> None:
     """hostsettings.State.fingerprint_source: hand, dns, tls-only, none. A TXT record is a source of its own, and a run
     that printed it as "other" hid which half of the gate it stood at."""

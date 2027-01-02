@@ -56,13 +56,13 @@ measures() {
 }
 
 # A browser part runs a script that seeds and throws away its own stack, with its own limits and its own log
-# checks (browser/run.sh, the parts of tmzu's reorder): nothing of the stack is this script's there.
+# checks (browser/run.sh, the parts of its reorder): nothing of the stack is this script's there.
 if [ "$PART" = browser-alone ] || [ "$PART" = browser-quickstart ]; then
-    # Until browser/run.sh takes a part - it names the three in its own reorder, tmzu's commit - it knows no
+    # Until browser/run.sh takes a part - it names the three in its own reorder - it knows no
     # argument at all and would run its whole default suite under either name. A part it does not name is
     # skipped with a line, in the log and in the summary, rather than run as something it is not. The name has
     # to stand where a case's label stands (`browser-alone)` or `browser-alone|...`), not in a comment: a mere
-    # mention must not make the whole default suite run under a part's name (tmzu, n1:ai-agent-bus-dev:75853).
+    # mention must not make the whole default suite run under a part's name.
     if ! grep -qE '^[[:space:]]*[A-Za-z0-9_|-]*[[:space:]]*'"$PART"'[[:space:]]*[|)]' "$COMPOSE/browser/run.sh"; then
         say "browser part $PART: skipped, browser/run.sh names no part yet (its reorder is not in this branch)"
         summary "- **$PART** (browser): skipped, browser/run.sh takes no part yet"
@@ -70,7 +70,7 @@ if [ "$PART" = browser-alone ] || [ "$PART" = browser-quickstart ]; then
     fi
     say "browser part $PART: browser/run.sh takes its stack up and down"
     # Its output stays live and goes to a file as well, so that the summary can take the measures it prints
-    # (`MEASURE browser_tests <passed> of <total>`, tmzu's line) in the same two forms the smoke parts go by.
+    # (`MEASURE browser_tests <passed> of <total>`, its own line) in the same two forms the smoke parts go by.
     rc=0
     "$COMPOSE/browser/run.sh" "$PART" 2>&1 | tee "$LOGS/browser" || rc=$?
     measures "$LOGS/browser"
@@ -287,11 +287,13 @@ if [ "$PART" = scripted ]; then
     }
     # Only the rows that take their lab as an argument run here: the others bring a lab of their own.
     # `--tb=short`: a long traceback prints a frame's arguments, and `approve()` hands the login's link and
-    # code to `subprocess.run` as arguments (jm53, n1:ai-agent-bus-dev:76399). `--assert=plain`: a rewritten
-    # assertion prints the values it compared, and this log is public (7dw7, n1:ai-agent-bus-dev:76412).
+    # code to `subprocess.run` as arguments. `--assert=plain`: a rewritten assertion prints the values it
+    # compared, and this log is public.
+    # `-s`: the row's `STEP` lines are its measures, and pytest would show them only with a failure - the
+    # question "why ten seconds" is asked of a run that passes.
     phase "rows scripted" "$ROWS_LIMIT" rows \
         env CB_STACK_LAB=1 PYTHONPATH="$COMPOSE:$REPO/testrig/src" \
-        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q --tb=short --assert=plain \
+        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q -s --tb=short --assert=plain \
         "$REPO/testrig/tests/test_scripted_agent.py" -k first_seconds || rc=$?
     scriptedcounts "$LOGS/rows"
     show "scripted rows, part $PART" "$LOGS/rows" --tail 120

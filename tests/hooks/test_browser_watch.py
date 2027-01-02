@@ -188,7 +188,7 @@ def drop_passkeys(user):
 import os
 
 class BusAgent:
-    def __init__(self, name, person, home):
+    def __init__(self, name, person, home, **env):     # `host`: a test may start it as its session's host
         self.name = name
     def start(self):
         return self
@@ -331,7 +331,9 @@ def test_no_test_begins_when_its_limit_would_end_after_run_sh_s(tmp_path: Path) 
 
 
 def test_the_limits_fit_into_run_sh_s() -> None:
-    minutes = re.search(r'^phase "tests" (\d+) ', (BROWSER / "run.sh").read_text(), re.MULTILINE)
+    # the part without a name: the parts that name themselves carry their own limit, and conftest.py's budget is the
+    # shared run's alone
+    minutes = re.search(r'^TESTS_LIMIT=(\d+)', (BROWSER / "run.sh").read_text(), re.MULTILINE)
     all_of_them = re.search(r"^ALL_SEC = (\d+)", (BROWSER / "conftest.py").read_text(), re.MULTILINE)
     assert minutes and all_of_them and int(all_of_them[1]) < int(minutes[1]) * 60
 
@@ -385,8 +387,9 @@ def steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
     stub("playwright.sync_api", Error=type("Error", (Exception,), {}), expect=nothing,
          **dict.fromkeys(("BrowserContext", "Locator", "Page"), object))
     stub("approve")
-    stub("smoke_common", CONSOLE=CONSOLE, ISSUER="http://localhost:8081/realms/x", **dict.fromkeys(
-        ("_owned", "authd_log", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
+    stub("smoke_common", CONSOLE=CONSOLE, ISSUER="http://localhost:8081/realms/x",
+         HERE=tmp_path / "compose", PROJECT="choirbus-test", **dict.fromkeys(   # `service`: the stack's folder and name
+             ("_owned", "authd_log", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
     for name in ("logcheck", "scrub", "pictures"):
         _load(name, monkeypatch)
     module = _load("steps", monkeypatch)

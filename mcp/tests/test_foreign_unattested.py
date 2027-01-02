@@ -183,7 +183,7 @@ async def _earlier(start: Callable[[], Process], asked: list[str], at: float) ->
     await p.inbox.ensure_connected()
     post = await p.dm(7, at + 1)
     await until(lambda: len(asked) == 1, what="the first ask")
-    await _settled()
+    await _there(lambda: p.kept(post).ask == asked[0], "the ask's id")
     assert p.kept(post).ask == asked[0]
     await p.end()
     return raw, post
@@ -206,7 +206,7 @@ async def test_a_running_process_whose_attestation_ran_out_holds_a_foreign_reque
     await p.attested(now + LIFE + 61, STRANGER, BOB)
     await p.attested(now + LIFE + 61)
     await until(lambda: bool(asked), what="the ask")
-    await _settled()
+    await _there(lambda: p.kept(post).ask == asked[0], "the ask's id")
     assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
 
 
@@ -301,7 +301,7 @@ async def test_a_first_sweep_past_the_wait_is_not_done_either(
     assert p.reached() == [] and p.kept(post).ask == asked[0] and p.me not in foreignsweep._SWEPT
     await p.replayed(now + 2, raw)
     await until(lambda: len(asked) == 2, what="the new ask")
-    await _settled()
+    await _there(lambda: p.kept(post).ask == asked[1], "the ask's id")
     assert len(asked) == 2 and p.kept(post).ask == asked[1] and not asks.is_open(p.me, asked[0])
 
 
@@ -442,7 +442,7 @@ async def test_the_owner_s_key_list_outlasts_sixteen_other_people_s(
     assert ownerkeys.record_of(ME) is not None and len(ownerkeys._records) == ownerkeys.HELD_ANCHORS
     post = await p.dm(7, now + 2)
     await until(lambda: bool(asked), what="the ask")
-    await _settled()
+    await _there(lambda: p.kept(post).ask == asked[0], "the ask's id")
     assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
 
 
@@ -479,7 +479,7 @@ async def test_a_request_waits_for_the_owner_s_key_list(start: Callable[[], Proc
     assert p.reached() == [] and not asked
     ownerkeys.offer(_keys()[1], ME, 99)
     await until(lambda: bool(asked), what="the ask")
-    await _settled()
+    await _there(lambda: p.kept(post).ask == asked[0], "the ask's id")
     assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
 
 
@@ -610,7 +610,7 @@ async def test_a_request_waits_until_attestation_key_list_and_trust_objects_are_
     assert foreignrecord.offer(raw, sender=ME)
     follow.delivered(0, first=True)
     await until(lambda: bool(asked), what="the ask")
-    await _settled()
+    await _there(lambda: p.kept(post).ask == asked[0], "the ask's id")
     assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
 
 

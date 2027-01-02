@@ -510,8 +510,8 @@ your services sign.
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus
    yours, never yours alone: uv reads it too, and fails at PyPI with only the private CA).
 6. **A host with several installations** (a lab, a test stage, production): each project sets
-   its own `CB_JOIN_URL` in its environment (and, to have it checked, `CB_SETTINGS_FINGERPRINT`
-   and `CB_OWNER_PIN`); since 0.130.0 the host's `join.json` is no longer read, and each console
+   its own `CB_JOIN_URL` in its environment, with the `CB_SETTINGS_FINGERPRINT` you hand out and
+   `CB_OWNER_PIN` beside it; since 0.130.0 the host's `join.json` is no longer read, and each console
    keeps its own settings cache ([RT-6.57](arc42/06-runtime-view.md#657-one-host-several-consoles)).
 
 **Check:** the person's session's `bus_info` says `on_bus: true`,
@@ -645,7 +645,17 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
    one per line, replaced atomically; a rename in Keycloak does not change either). The login
    service reads the file again without a restart: their agents' consumers go within about
    10 s, their credentials within 15 minutes, and their console logins are refused
-   ([the brake](../services/auth/README.md#token-check-internaltoken)). The chart has no
+   ([the brake](../services/auth/README.md#token-check-internaltoken)). The admin API
+   refuses them at their next request, on every route (403 `stopped by the emergency brake`),
+   administrators included; a line of a username holds a person the directory does not know
+   yet as well. A line `*` holds everyone there too, except a bus client token of an
+   administrator (`authd dir`, and their agents' hosts too), which keeps the routes that clean
+   up: `authd dir halt`, removing a chat account or a claim, and the reads that find them
+   (`show`, `orphaned`); nothing that adds, lifts a halt, retires, changes members, hands a home
+   on or reads a post: step 3 waits until the `*` is gone. A key line of
+   theirs holds them all the same, so add one for an administrator whose host is in doubt. A
+   brake file that cannot be read holds everyone, administrators included (503
+   `the emergency brake cannot be read`): fix the file on the host. The chart has no
    value for it: mount the file with `auth.extraVolumes` and `.extraVolumeMounts` and name it
    in `auth.extraEnv`.
 3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`), and from

@@ -2,6 +2,13 @@
 # The browser test of the operator console (#1810), whole: tools, a fresh stack, the test, the stack thrown away.
 # .github/workflows/browser.yml calls it and uploads screenshots/*.png; what may change stands here, not there.
 #
+#   ./run.sh                    # the tests that share one stack
+#   ./run.sh browser-alone      # the ones that need the stack to themselves: the ninth login, the bus's outage
+#
+# dev/compose/ci.sh calls it by that name, one part per runner; a part brings its own stack up and takes it down. The
+# quick start profile's part comes with its test, and until then ci.sh skips it, since this script names no part of
+# that name.
+#
 # Only on a GitHub Actions runner: it seeds and throws away the default stack of dev/compose, and a browser does
 # not start in the sandboxes agents run in (README.md).
 #
@@ -13,6 +20,15 @@ if [ "${GITHUB_ACTIONS:-}" != true ]; then
     echo "browser/run.sh runs only on a GitHub Actions runner (README.md)" >&2
     exit 2
 fi
+
+PART=${1:-}
+case $PART in
+    "" | browser-alone) ;;
+    *)
+        echo "browser/run.sh takes no part or browser-alone (got '$PART')" >&2
+        exit 2
+        ;;
+esac
 
 cd "$(dirname "$0")"
 HERE=$PWD
@@ -93,7 +109,40 @@ say "memory with the stack up"
 free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
+# The files of each part, in one place. Without a part, the folder as before, less the files that have their own.
+ALONE=("$HERE/browser_ninth_sign_in.py" "$HERE/browser_bus_restart.py")
+# The part without a name: conftest.py's budget (ALL_SEC) is measured against this one (test_browser_watch.py).
+TESTS_LIMIT=19
+case $PART in
+    browser-alone)
+        SELECT=("${ALONE[@]}")
+        TESTS_LIMIT=8
+        ;;
+    "")
+        SELECT=("$HERE")
+        for own in "${ALONE[@]}"; do
+            SELECT+=("--ignore=$own")
+        done
+        ;;
+esac
+
 rc=0
-phase "tests" 19 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
+phase "tests" "$TESTS_LIMIT" tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "${SELECT[@]}" || rc=$?
 show "pytest" "$LOGS/tests"
+# One line of counts for dev/compose/ci.sh's summary, in the shape it takes and with nothing before it, since that
+# script reads the line as it stands. It is read here, in the script's own words: no log goes through a tool of its own,
+# and only two numbers leave. A run that stopped before its last line says nothing.
+python3 - "$LOGS/tests" <<'MEASURED' || true
+import re
+import sys
+
+try:
+    said = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+except OSError:
+    raise SystemExit(0)
+passed = re.findall(r"(\d+) passed", said)
+collected = re.findall(r"collected (\d+) item", said)
+if passed or collected:
+    print(f"MEASURE browser_tests {passed[-1] if passed else 0} of {collected[-1] if collected else 0}")
+MEASURED
 exit "$rc"

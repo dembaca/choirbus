@@ -301,20 +301,22 @@ _KIND_TYPES = (("ssl", "tls"), ("certificate", "tls"), ("gaierror", "dns"), ("ur
                ("httperror", "fetch"), ("timeout", "fetch"), ("connect", "fetch"), ("reset", "fetch"))
 
 
+def _first_kind(pairs: tuple[tuple[str, str], ...], text: str) -> str:
+    """The kind of the first pair whose word stands in `text`, else "": the pair order is the rule, so a word that sits
+    inside another comes first in its list."""
+    return next((kind for word, kind in pairs if word in text), "")
+
+
 def _reason_kind(reason: object) -> str:
     """One reason as its kind, by the words or the exception type it names and never by the reason itself."""
     if not isinstance(reason, str) or not reason.strip():
         return "none"
     text = reason.lower()
-    for word, kind in _KIND_WORDS:
-        if word in text:
-            return kind
+    found = _first_kind(_KIND_WORDS, text)
+    if found:
+        return found
     named = re.findall(r"\(([a-z_]*error[a-z_]*)\)", text)  # an exception class, wherever the start names it
-    if named:
-        for part, kind in _KIND_TYPES:
-            if part in named[-1]:
-                return kind
-    return "other"
+    return (_first_kind(_KIND_TYPES, named[-1]) if named else "") or "other"
 
 
 def _settings_words(settings: object) -> str:
@@ -329,6 +331,23 @@ def _settings_words(settings: object) -> str:
                                   else "other")
             + ", settings reason " + _reason_kind(settings.get("reason"))
             + ", join reason " + _reason_kind(join.get("reason")))
+
+
+# The words `POST /v1/asks/answer` can put in its answer's `state` (console app._answer, _answer_refused,
+# _answer_not_sent): the answer is taken, or why it was not. The document also carries the path of a fresh login,
+# which names an address of the console and so stays out of a public log.
+# `answer_check`'s own refusals come as 409 (`_REFUSAL_STATUS` maps only unknown, expired and unavailable elsewhere):
+# ambiguous, cut, agent_gone, agent_release, choice, card, proof, class_unknown.
+ANSWER_STATES = frozenset({"confirmed", "sent", "login_stale", "no_right", "unavailable", "unknown", "expired",
+                           "ambiguous", "cut", "agent_gone", "agent_release", "choice", "card", "proof",
+                           "class_unknown", "not_operator", "cross_site", "media_type", "body", "rate"})
+
+
+def _answer_words(status: object, doc: object) -> str:
+    """An answer's outcome in fixed words: the HTTP status, a number, and its state as one of the known words."""
+    word = doc.get("state") if isinstance(doc, dict) else None
+    return ("answer " + (str(status) if isinstance(status, int) else "no status")
+            + " " + (word if isinstance(word, str) and word in ANSWER_STATES else "other"))
 
 
 def _login_words(state: object, took: int) -> str:

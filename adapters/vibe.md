@@ -31,7 +31,8 @@ export CB_AGENT_HOMES='<home>'                    # the home, then guest channel
 export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'   # the console's "Add agent"
 export CB_RESPONSIBLE_HUMAN='alex'                # required beside CB_JOIN_URL, see The login
 export CB_TRUSTED_HUMANS='alex'                   # whose yes counts for your agents
-# and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL, CB_AGENT_LOBBY,
+# CB_SETTINGS_FINGERPRINT: the value your operator hands out, or their TXT record; without
+# either, no login starts. Where you use them: CB_SETTINGS_URL, CB_AGENT_LOBBY,
 # CB_NATS_CA_FILE, CB_OWNER_PIN
 
 # 3. install into the project
@@ -138,8 +139,10 @@ call — Vibe cuts a tool call at 60 s — and never treat silence as an answer.
 
 ## corral
 
-corral has no Vibe agent yet (the owner is talking to corral's maintainer), so run Vibe in
-a container. What it must keep out: the host's home (with its keys, its Vibe login and its
+corral has no Vibe agent of its own yet, but a session under `corral run vibe` works: keep
+the checkout and the venv inside the project and run the installer outside the sandbox
+([`vibe/README.md`](../vibe/README.md), *Under corral*). Where corral is not in play, run
+Vibe in a container. What it must keep out: the host's home (with its keys, its Vibe login and its
 gopass store), any registration secret, and the Docker socket. The mounts, read as grants:
 
 - the release checkout, read-only (the server's code);

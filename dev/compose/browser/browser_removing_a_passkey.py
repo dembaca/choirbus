@@ -5,9 +5,11 @@ What this does not prove:
 - That a browser would refuse a passkey prompt that comes too late. Chromium asks for no click before
   `navigator.credentials.get`, Safari does. So the test reads what the browser holds of the person's click at that moment
   (`watch_gestures`), and that the page asked nothing of the console in between.
-- Why the bus would refuse a setting. The login service lists a person's agents from the same record that a send's right
-  comes from, so in this stack the page is told of a home without the right before it sends there. The refusal in the first
-  part is therefore made up in the browser: that part proves the page alone.
+- Why the bus would refuse a setting. The login service tells the page the person's agents and the homes of a send's
+  right from the same records that the right comes from, so in this stack the page knows of a home without the right before
+  it sends there. The refusal in the first part is therefore made up in the browser: that part proves the page alone.
+- That a setting signed again waits in a home without an agent until one comes (#1902): the dialog offers it, and the
+  person here takes "Remove only".
 - What the page that waited does once the lock is its own: it is closed before that.
 - A person's touch or their Cancel, a login older than ten minutes, the last passkey, and the other kinds of settings
   ("Require Signed Approvals", "Accept tasks from").
@@ -151,15 +153,17 @@ def _the_switches_say_what_ended(page: Page, here: str) -> None:
 
 
 def _only_removal_is_left(page: Page, passkey: Authenticator, gestures: Gestures, here: str) -> None:
-    """No agent of the person's runs in any home of theirs, so nothing can be signed again: the dialog says so before a
-    click, and after "Remove only" the page speaks of no signature."""
+    """No agent of the person's runs in any home of theirs. The switch cannot be signed again then, and the dialog says so
+    before a click. The foreign requests' setting can: it waits in an open home for an agent (#1902), so the dialog offers
+    to sign it. The person takes "Remove only" all the same, and after it the page speaks of no signature."""
     page.wait_for_timeout(REFILL_MS)
     dialog = open_removal(page, SECOND)
     _shows_what_ends(dialog, here)
     expect(removal_row(dialog, here, NO_COORDINATOR)).to_have_text([here, NO_COORDINATOR, A_COORDINATOR])
-    expect(dialog.get_by_text("No agent of yours runs in any home: not signed again.", exact=True)).to_be_visible()
     expect(dialog.get_by_text(f"No agent of yours runs in {here}: not signed again.", exact=True)).to_be_visible()
-    expect(dialog.get_by_role("button")).to_have_text(["Cancel", "Remove only"])
+    expect(dialog.get_by_text("No agent of yours runs in any home")).to_have_count(0)
+    expect(dialog.get_by_text("1 signature", exact=True)).to_be_visible()     # the foreign requests' alone
+    expect(dialog.get_by_role("button")).to_have_text(["Cancel", "Remove only", f"Sign with “{THIRD}” & remove"])
     page.wait_for_timeout(REFILL_MS)
 
     before, asked, sent, removals = passkey.signatures(), len(gestures()), count_sent(page), count_removals(page)
