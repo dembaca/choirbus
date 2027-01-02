@@ -27,13 +27,15 @@ function useStill(): boolean {
   return still
 }
 
-/** The dot of a lit line: it runs from the home to the agent, or stands in the middle when the system has
+/** The dot of a lit line: it runs from the agent, whose event it is, to the
+ * home (the line is drawn the other way), or stands in the middle when the system has
  * animations off. */
 export function Dot({ path, x, y, still }: { path: string; x: number; y: number; still: boolean }) {
   if (still) return <circle className="graph__dot" r="3.5" cx={x} cy={y} />
   return (
     <circle className="graph__dot" r="3.5">
-      <animateMotion dur="1.6s" repeatCount="indefinite" path={path} />
+      <animateMotion dur="0.75s" repeatCount="indefinite" path={path}
+                     keyPoints="1;0" keyTimes="0;1" calcMode="linear" />
     </circle>
   )
 }

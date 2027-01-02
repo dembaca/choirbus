@@ -72,6 +72,7 @@ describe("the watch", () => {
     const { watch, shown } = settled(card())
     watch.take({ type: "card", card: card({ postMark: 101 }) })
     expect(shown).toEqual([["a"]])
+    expect(LIT_MS).toBe(1_500)
     vi.advanceTimersByTime(LIT_MS - 1)
     expect(shown).toEqual([["a"]])
     vi.advanceTimersByTime(1)

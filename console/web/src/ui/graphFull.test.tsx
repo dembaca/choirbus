@@ -133,6 +133,7 @@ describe("the strip in fullscreen (#1878)", () => {
   it("lets the dot of a lit line stand still when animations are off", () => {
     const dot = (still: boolean) => renderToStaticMarkup(<svg><Dot path="M0 0L9 9" x={4} y={4} still={still} /></svg>)
     expect(dot(false)).toContain("animateMotion")
+    expect(dot(false)).toContain('keyPoints="1;0"')  // from the agent to the home: the line starts at the home
     expect(dot(true)).not.toContain("animateMotion")
     expect(dot(true)).toContain('cx="4"')
   })
