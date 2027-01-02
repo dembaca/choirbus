@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from choirbus.natsbus import PresenceCard, encode_presence
 
-from console_server import app, auth, config, early
+from console_server import answers, app, auth, config, early
 from console_server.app import Console
 from console_server.fleet import Fleet
 from console_server.nats_read import PersonReader, View
@@ -621,18 +621,23 @@ async def test_the_trust_state_asks_for_the_first_home_not_tried(monkeypatch: py
     assert t.dials == dials and t.right_untried({"dev", "ops"}) is None  # nothing more is asked
 
 
-async def test_the_trust_state_covers_by_the_login_service_s_own_clock() -> None:
+async def test_the_trust_state_covers_by_the_login_service_s_own_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1812 (``app._trust_state``): a home is covered where an agent of the person's held a
     credential already when the session's credential was issued (`last_login`, the login
     service's own clock, which read the trust index at the issue); a home that appeared after
-    it is covered once the renewal lands."""
+    it is covered once the renewal lands. `left` is the login's window exactly
+    (``answers.login_fresh_sec``), not only somewhere inside it: the clock is frozen and the
+    login is 590.5 s old, so `left` is exactly 9 — the value the state read at its entry is
+    the value the assertion computes, though the first call waits out a renewal meanwhile."""
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
     person = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
-                           auth_time=time.time())
+                           auth_time=now - 590.5)
     rows = [{"home": "dev", "last_login": 100}, {"home": "ops", "last_login": 300}]
     t = trigger_of(Fleet(), "dion")
     renewed(t, 200)
     got = await app._trust_state(trust_view_of(t), rows, person)
-    assert got["covered"] == ["dev"] and 0 < got["left"] <= 600
+    assert got["covered"] == ["dev"] and got["left"] == 9 == answers.login_fresh_sec(person.auth_time)
     # the home that appeared after the issue: the renewal the state asks for covers it
     asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
     got = await app._trust_state(trust_view_of(t), rows, person)

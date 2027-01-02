@@ -1963,6 +1963,9 @@ that front end: it is the operators' view of the bus itself.
    renewal keeping its place, step 1, #1416), the login service's
    attestation of owner and trusted list (RT-6.41), the ask records and cards (RT-6.43 steps 5 to 6), `STATS`
    (RT-6.43 step 7) and the goal record (RT-6.46). A field the presence does not state is left out, never invented.
+   A record is taken by the hosts' rule — the newest by server time, then sequence (RT-6.37 step 3) — and one that
+   does not decode is dropped before its number is counted, so a broken record never keeps an older good one off
+   the page, as in the host (`fleet._take_presence`).
    - **The state** (`Fleet.state_of`, the owner's observation of 2026-12-04), the first that holds: `offline` (a
      `bye`, or no presence fresher than 90 s); `waiting` while the agent's ask record holds an ask no trusted human
      answered; `silent`, shown as "no response · <time it has waited>", while the presence
@@ -6395,8 +6398,10 @@ paper differs from this record.
        agent at work for a day), one day again after its first reminder;
        three, not more, since after a restart old 👀 are missing (#1841) and
        every 👀-only post of the read's 14 days would get a reminder. After
-       that day it rests until something new is written there;
-       `coordinator("tasks")` still lists it (#807).
+       that day it rests until something new is written there; `coordinator("tasks")`
+       still lists it, or names it in `gone_tasks` where its agent is off the roster
+       and the thread stays quiet, if the window read holds that thread (RT-6.14
+       step 3, #807).
      - The watch grants nothing: no `for_crown`, no mandate, no routing of asks.
        When it leaves, the next in order watches.
    - **Untrusted plain posts** wake no model. The watch's server answers each
@@ -7194,8 +7199,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      to the owner (`CB_OWNER`, RT-6.8 step 1) counts as a preset; `CB_SETTINGS_URL` alone keeps the old
      rules.
    - **`CB_RESPONSIBLE_HUMAN` is optional** where the join file records the owner or `?owner=` may name
-     it; required in a cloud session, in Cursor, Codex and Vibe without a join file, for a `CB_JOIN_URL`
-     without `?owner=`, and on a host configured entirely by hand.
+     it; required in a cloud session, in Cursor and Codex without a join file, for a `CB_JOIN_URL`
+     without `?owner=`, and on a host configured entirely by hand. Under Vibe without a join file the plugin's installer asks the person at a terminal and writes it from the URL's `?owner=` on their yes (#1904); without a terminal it stops and names the variable, so the hand-set name is still needed there.
    - **By username** (Keycloak's `preferred_username`); moving to the `sub` or the channel directory's
      anchor waits on the directory's limit that an anchor can differ from the username (RT-6.39 step 2,
      RISK-19).
@@ -7267,7 +7272,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
    since 0.132.0 also a home of another person they are a member of, #1445; `?owner=` stays the person
    who joins; since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
    URL with that person's username as `?owner=` and the command to run it with (since #1370
-   `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
+   `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it; since #1904 the drawer's Vibe tab leaves that line out where the URL names an owner, the plugin's installer asking for it at a terminal and writing it on the person's yes). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
    name and the operator's step that publishes it. The operator gets the record's line from
    `console-settings-fingerprint`, run from a checkout of the release, after comparing the six values

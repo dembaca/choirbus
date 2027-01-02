@@ -1314,12 +1314,15 @@ async def _replayed_foreign(client: ChatPort, events: Sequence[Any],
 
 
 async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
-                 crown: set[str] | None = None, *, home: bool = True) -> list[dict[str, Any]]:
+                 crown: set[str] | None = None, *, home: bool = True,
+                 bots: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     """The task rows; with trusted humans configured, a TASK root by anyone
     but them and the peer agents is no task (RT-6.16, ADR-001). In doubt
     (the check fails): no root counts (ADR-016). `crown`: who may close any task, when not the home's
     roster (another channel's crown holder, RT-6.14 step 9). In the home a
-    root the home's mandate covers is marked `mandated` (RT-6.26 step 5)."""
+    root the home's mandate covers is marked `mandated` (RT-6.26 step 5). `bots`: the bridge's bot
+    records, when the caller has them at hand for the rows it keeps (`_live_tasks`); None reads them,
+    as every other caller leaves it."""
     untrusted: set[str] = set()
     roots = [p for p in posts if not p.root_id]
     try:
@@ -1342,7 +1345,8 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
+                       mandated=marks, followed=follows,
+                       bots=await lease.bot_agents(client, posts) if bots is None else bots)
 
 
 async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str],
@@ -1358,9 +1362,10 @@ async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str
     # as an approval would be - never by a post's time (#438).
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                if await gate.active(client) else {})
-    live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
-    rows = await _tasks(client, posts, names)
-    return {"tasks": rows, "asks": live + await _queued_rows(client), **gone,
+    roster = await lease.roster(client)
+    live, gone = await _live_asks(client, posts, names, trusted, set(foreign), roster)
+    rows, gone_tasks = await _live_tasks(client, posts, names, roster)
+    return {"tasks": rows, "asks": live + await _queued_rows(client), **gone, **gone_tasks,
             **_reach_note(reach)}  # #1861: how far this read reached, #1862: its window
 
 
@@ -1440,6 +1445,23 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
                             await lease.channel_over_nats(client, channel_id))
     gone = len(found) - len(live)
     return live, {"gone_asks": gone} if gone else {}
+
+
+async def _live_tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
+                      roster: Sequence[Any], *,
+                      home: bool = True) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """The task rows that still stand, and `{"gone_tasks": [ids]}` for those left out ({} for none,
+    RT-6.14 step 3): a task in `active` or `review` whose agent is off the roster once nobody has
+    written in its thread for three days (tasks.standing). An empty roster is unknown, not "nobody
+    live": every row stays listed, as with `gone_asks`. The ids are the rows' own, oldest first, so
+    a reader sent to this list opens each with `get_thread`: a task of the window read that is gone
+    this way is never hidden without a way to it; an older one is in neither list. Its crown is the roster's (tasks.coordinators), as `_tasks` reads it."""
+    bots = await lease.bot_agents(client, posts)
+    rows = await _tasks(client, posts, names, tasks.coordinators(roster), home=home, bots=bots)
+    if not roster:
+        return rows, {}
+    live, gone = tasks.standing(rows, posts, bots, tasks.reachable(roster), int(time.time() * 1000))
+    return live, {"gone_tasks": gone} if gone else {}
 
 
 def _guest_id(ch: Mapping[str, str]) -> str:
@@ -1555,9 +1577,9 @@ async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, kn
     # as an approval would be - never by a post's time (#438).
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                if await gate.active(client) else {})
-    row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents), home=ch["role"] == "home")
+    row["tasks"], gone_tasks = await _live_tasks(client, posts, names, agents, home=ch["role"] == "home")
     row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents, _guest_id(ch))
-    return row | gone | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
+    return row | gone | gone_tasks | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
 
 
 async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
@@ -1850,10 +1872,16 @@ def _leave_or_join() -> asyncio.Lock:
     return _leave_lock
 
 
+# How long a leave waits for the hand-overs under way, so the read mark of what it pushed is written (#1879):
+# short and fixed, as the bye's flush (natsbus.STOP_BYE_FLUSH_SEC); what is missing by then comes again.
+MARK_WAIT_SEC = 0.3
+
+
 async def _close_inbox() -> None:
     """RT-6.59 step 2: the read under way ends (WebSocketInbox.close). Before the bus stops, so that the port
     keeps a person's post that comes in meanwhile for the inbox of the join. Dropped after the close, whatever
-    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post again."""
+    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post
+    again (#1879) — a wait of a short, fixed time, no longer."""
     global _inbox
     if _inbox is None:
         return
@@ -1864,6 +1892,7 @@ async def _close_inbox() -> None:
     finally:
         _inbox = None
         _pusher.drop_bundle()  # not handed over yet: the inbox of the join reads it again
+    await _pusher.settled(MARK_WAIT_SEC)  # the read mark of what was pushed before the close (#1879)
 
 
 # A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
@@ -5896,6 +5925,28 @@ def _remark_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Ma
 
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
+    posts, trusted, agents, foreign_of = await _event_authors(client, events)
+    roots, marked, lean = await _event_thread_marks(client, events, posts, trusted, agents, foreign_of, raw)
+    uid, questions = await _event_own_id(client, events)
+    payload = []
+    for e in events:
+        if (apart := _apart_item(uid, e, trusted, questions, raw, lean)) is not None:
+            payload.append(apart)
+            continue
+        item, cls = await _event_item_class(client, e, trusted, foreign_of, roots, agents)
+        await _event_item_marks(client, uid, e, item, cls, trusted, questions, marked)
+        if raw:
+            item |= {"post": e.post.json(), "channel": e.channel.json() if e.channel else None}
+        else:
+            item["post"] = next(lean)
+        payload.append(item)
+    await _debug_items(events, payload)  # RT-6.31
+    return payload
+
+
+async def _event_authors(client: ChatPort, events: list[Any]) -> tuple[list[Any], dict[str, str], set[str], Callable[[Any], dict[str, str]]]:
+    """The posts to judge and who wrote them: own events filtered out, the trusted humans, the
+    agents (unreadable: nobody counts as one), each event's foreign map."""
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
     await owners.settle_posts(client, posts)  # RT-6.16 step 1, #1420
     trusted = await client.trusted_humans() if posts else {}
@@ -5906,6 +5957,14 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
     except Exception as exc:  # noqa: BLE001 — unknown: nobody counts as an agent
         log.info("could not tell agents from others: %s", exc)
     foreign_of = await _foreign_by_event(client, events, agents) if posts else (lambda _e: {})
+    return posts, trusted, agents, foreign_of
+
+
+async def _event_thread_marks(client: ChatPort, events: list[Any], posts: list[Any], trusted: dict[str, str],
+                              agents: set[str], foreign_of: Callable[[Any], dict[str, str]], raw: bool
+                              ) -> tuple[dict[str, str], dict[str, dict[str, str]], Iterator[Any]]:
+    """The thread roots a trusted human started, the task marks of the home's mandate and follow,
+    and the slim posts to hand out (empty when raw or without posts)."""
     roots = await _roots_from_trusted(
         client, {e.post.root_id for e in events
                  if e.kind not in OWN_EVENTS and e.post.user_id in foreign_of(e) and e.post.root_id},
@@ -5914,6 +5973,11 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
     # mandate as it arrives: a task without a confirmation ask, never approval.
     marked = await _task_marks(client, events, trusted, agents, foreign_of) if trusted else {}
     lean = iter([] if raw or not posts else await slim.posts(client, posts))
+    return roots, marked, lean
+
+
+async def _event_own_id(client: ChatPort, events: list[Any]) -> tuple[str, dict[str, str]]:
+    """This session's id (unreadable: empty, so no answer is marked expired) and the open questions."""
     uid = ""
     if any(e.post.root_id for e in events):
         try:
@@ -5921,63 +5985,67 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         except Exception as exc:  # noqa: BLE001 — unknown: no answer marked expired
             log.info("could not read the bot's id: %s", exc)
     questions = asks.questions(uid) if uid else {}
-    payload = []
-    for e in events:
-        if (apart := _apart_item(uid, e, trusted, questions, raw, lean)) is not None:
-            payload.append(apart)
-            continue
-        author = e.post.user_id
-        # Server-verified (RT-6.8, RT-6.16): Mattermost authenticates the author,
-        # so this, not anything a message says about itself, names a trusted
-        # human or an agent. A webhook post is neither, whose account it names.
-        foreign = foreign_of(e)
-        names = _names_now(client, e, trusted)
-        cls = _class_now(e, gate.author_class(e.post, names, agents, foreign))
-        item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
-                                "from_agent": cls in gate.AGENTS}
-        if cls == gate.TRUSTED:
-            item |= await _trusted_marks(client, author, names, trusted)
-            item |= _edited_marks(e)
-        if cls == gate.FOREIGN:
-            # ADR-001: another owner's agent, or one whose owner is not known now: a request,
-            # never a task, unless it routes a thread one of my trusted humans started.
-            item["foreign"] = True
-            item["owner"] = foreign[author] or "unknown"  # the name, else "unknown" (#429)
-            if not foreign[author]:
-                item["owner_reason"] = (await owners.no_owner_reason(client, author)
-                                        or "not readable now")
-            if e.post.root_id in roots:
-                item["root_from_trusted_human"] = roots[e.post.root_id]
-        # RT-6.26 step 4, RT-6.54 step 4: a task by the mandate or the follow; from_agent, never trusted.
-        item.update(marked.get(e.post.id, {}) | _foreign_marks(e))  # RT-6.63: request_ok, held_back
-        _task_only(e, item)  # RT-6.67 step 10: a person's direct message, before anything asks what it approves
-        item.update(_routing_marks(e, cls))
-        if getattr(e, "replayed", False):
-            item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
-        item.update(_stale_marks(e))  # RT-6.65 step 8: from while the session was off, not trusted
-        if e.kind == "reaction" and e.raw:
-            item |= _reaction_fields(uid, e.raw)
-        # RT-6.11: a trusted human's reaction on an ask or reply in its thread
-        # more than 24 h after it approves nothing; the agent asks again. Others
-        # approve nothing anyway: no flag on every late post in the thread.
-        root = e.post.root_id
-        # RT-6.25 step 4: an agent's answer to my question to the 👑 (a reply,
-        # a reaction): advice, never approval (from_agent, as any agent's).
-        if uid and root and cls in gate.AGENTS and root in questions:
-            item["advice"] = root
-            stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
-        await _reset_answer(client, uid, root, cls, item)
-        if uid and root and cls == gate.TRUSTED:
-            _mark_late(uid, root, e, item)
-        await _judge_unsigned(uid, root, cls, e, item)
-        await _note_judged(uid, e, item, trusted)
-        if raw:
-            item |= {"post": e.post.json(), "channel": e.channel.json() if e.channel else None}
-        else:
-            item["post"] = next(lean)
-        payload.append(item)
-    await _debug_items(events, payload)  # RT-6.31
-    return payload
+    return uid, questions
+
+
+async def _event_item_class(client: ChatPort, e: Any, trusted: dict[str, str],
+                            foreign_of: Callable[[Any], dict[str, str]], roots: dict[str, str],
+                            agents: set[str]) -> tuple[dict[str, Any], str]:
+    """The item's base and its author's class marks: the trusted human's and the foreign agent's."""
+    author = e.post.user_id
+    # Server-verified (RT-6.8, RT-6.16): Mattermost authenticates the author,
+    # so this, not anything a message says about itself, names a trusted
+    # human or an agent. A webhook post is neither, whose account it names.
+    foreign = foreign_of(e)
+    names = _names_now(client, e, trusted)
+    cls = _class_now(e, gate.author_class(e.post, names, agents, foreign))
+    item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
+                            "from_agent": cls in gate.AGENTS}
+    if cls == gate.TRUSTED:
+        item |= await _trusted_marks(client, author, names, trusted)
+        item |= _edited_marks(e)
+    if cls == gate.FOREIGN:
+        # ADR-001: another owner's agent, or one whose owner is not known now: a request,
+        # never a task, unless it routes a thread one of my trusted humans started.
+        item["foreign"] = True
+        item["owner"] = foreign[author] or "unknown"  # the name, else "unknown" (#429)
+        if not foreign[author]:
+            item["owner_reason"] = (await owners.no_owner_reason(client, author)
+                                    or "not readable now")
+        if e.post.root_id in roots:
+            item["root_from_trusted_human"] = roots[e.post.root_id]
+    return item, cls
+
+
+async def _event_item_marks(client: ChatPort, uid: str, e: Any, item: dict[str, Any], cls: str,
+                            trusted: dict[str, str], questions: dict[str, str],
+                            marked: dict[str, dict[str, str]]) -> None:
+    """The rest of the item's marks, in their order: the task and foreign-request marks, the DM
+    rule, the routing marks, replayed and stale, the reaction's fields, advice, the reset thread,
+    the late answer, the unsigned judgment and what the answer changes in the asks file."""
+    # RT-6.26 step 4, RT-6.54 step 4: a task by the mandate or the follow; from_agent, never trusted.
+    item.update(marked.get(e.post.id, {}) | _foreign_marks(e))  # RT-6.63: request_ok, held_back
+    _task_only(e, item)  # RT-6.67 step 10: a person's direct message, before anything asks what it approves
+    item.update(_routing_marks(e, cls))
+    if getattr(e, "replayed", False):
+        item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
+    item.update(_stale_marks(e))  # RT-6.65 step 8: from while the session was off, not trusted
+    if e.kind == "reaction" and e.raw:
+        item |= _reaction_fields(uid, e.raw)
+    # RT-6.11: a trusted human's reaction on an ask or reply in its thread
+    # more than 24 h after it approves nothing; the agent asks again. Others
+    # approve nothing anyway: no flag on every late post in the thread.
+    root = e.post.root_id
+    # RT-6.25 step 4: an agent's answer to my question to the 👑 (a reply,
+    # a reaction): advice, never approval (from_agent, as any agent's).
+    if uid and root and cls in gate.AGENTS and root in questions:
+        item["advice"] = root
+        stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
+    await _reset_answer(client, uid, root, cls, item)
+    if uid and root and cls == gate.TRUSTED:
+        _mark_late(uid, root, e, item)
+    await _judge_unsigned(uid, root, cls, e, item)
+    await _note_judged(uid, e, item, trusted)
 
 
 # Set while no wait_for_events call is running: a call supersedes the pusher's
@@ -6474,6 +6542,9 @@ class _PushItem(dict[str, Any]):
     """An item for the pusher with the inbox event it came from."""
 
     event: Any
+    # The inbox that took it (#1879): a leave may drop `_inbox` before the item is acknowledged, and the read
+    # mark belongs to that inbox, not to the one the join brings.
+    inbox: Any = None
 
 
 async def _push_wait(timeout: float) -> list[dict[str, Any]]:
@@ -6496,6 +6567,7 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     for e, plain in zip(events, items, strict=True):
         item = _PushItem(plain)
         item.event = e
+        item.inbox = inbox  # its read mark moves there, also once a leave closed it (#1879)
         # For the digest's "+N more" line (RT-6.12 step 3); never pushed.
         item[channel.CHANNEL_ID], item[channel.CREATE_AT] = e.post.channel_id, e.post.create_at
         item[statuspost.MARK], item[channel.QUEUED_AT] = e.status, e.queued_at
@@ -6506,15 +6578,27 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
 async def _push_delivered(*dealt: dict[str, Any]) -> None:
     """The pusher dealt with an item (pushed, held for the digest, dropped), or with those of a bundle
     it sent: they count as delivered now (RT-6.12 step 3, RT-6.2 step 2): handed over to the
-    read watermark first, all in one step, then the bookkeeping of each (_push_noted)."""
+    read watermark first, all in one step, then the bookkeeping of each (_push_noted). The inbox is
+    the one the item came from (#1879): a leave may have dropped `_inbox` by now, and this inbox still
+    moves its own read mark for what it pushed."""
     items = [i for i in dealt if isinstance(i, _PushItem)]
     if not items:
         return
-    inbox = _get_inbox()
-    await inbox.ack([i.event for i in items])
+    for inbox, events in _by_inbox(items):
+        await inbox.ack(events)
     with _reads_in_time():
         for item in items:
             await _push_noted(item)
+
+
+def _by_inbox(items: list[_PushItem]) -> list[tuple[Any, list[Any]]]:
+    """The items' events, grouped by the inbox that took them (#1879); those of an item without one by the
+    inbox of this session, as before."""
+    out: dict[int, tuple[Any, list[Any]]] = {}
+    for i in items:
+        inbox = i.inbox if i.inbox is not None else _get_inbox()
+        out.setdefault(id(inbox), (inbox, []))[1].append(i.event)
+    return list(out.values())
 
 
 async def _push_noted(item: _PushItem) -> None:
@@ -6550,10 +6634,18 @@ _pusher.stale = _push_stale
 def _push_give_back(items: list[dict[str, Any]]) -> None:
     """Items the pusher did not deal with before its connection ended or a push
     failed: back into the inbox, unhandled, for the next connection or
-    wait_for_events."""
-    events = [i.event for i in items if isinstance(i, _PushItem)]
-    if events:
-        _get_inbox().nack(events)
+    wait_for_events. A post or a reaction goes back into the inbox it came from
+    (#1879), unhandled; that inbox is dropped at the close and the event stays
+    unread, so the join reads it again — a push slower than the leave's short
+    wait may come twice; the server's own events — a stall, a crown moved, a
+    home that came or went — go to the inbox of this session as before, since
+    the join re-makes none of them."""
+    own = [i for i in items if isinstance(i, _PushItem) and i.event.kind in OWN_EVENTS]
+    posts = [i for i in items if isinstance(i, _PushItem) and i.event.kind not in OWN_EVENTS]
+    for inbox, events in _by_inbox(posts):
+        inbox.nack(events)
+    if own:
+        _get_inbox().nack([i.event for i in own])
 
 
 promptrelay.hand_over(lambda: _get_client(), _pusher, _in_background)

@@ -1320,12 +1320,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     uid = await _user_id(client)
     pres, coord = _file("presence", uid), _file("coord", uid)
     now, lease = int(time.time()), lease_sec()
-    if state == "renew":
-        saved = _read(pres)
-        state, label = saved.get("STATE") or "bus", saved.get("LABEL", "")
-        # A listen window that ran out without a Stop hook is over.
-        if state == "listening" and not (label.isdigit() and int(label) > now):
-            state, label = "idle", ""
+    state, label = _renewed(pres, state, label, now)
     if state not in STATES:
         raise ValueError(f"state must be one of {', '.join(STATES)} or renew")
     if not label and state != "listening":
@@ -1335,7 +1330,55 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     # would come out of a cleaning as the words).
     if _NO_TAKE_WORDS.search(label):
         label = ""
+    emoji, text, until, reachable, named = _display(state, label, uid, now, lease)
+    # ADR-007 amendment step 1: an agent that would be reachable but shows no
+    # sign is silent, shown with the 💤 every plugin reads as not reachable.
+    since = _silent(uid, state)
+    if since:
+        emoji, named, reachable = a2a.status_emoji(StatusMark.IDLE), "", False
+        text = f"{SILENT} · no sign since {time.strftime('%H:%MZ', time.gmtime(since))}"
+    _write_presence(state, pres, coord, uid, label)
+    crown = _coord(uid).get("CROWN_UNTIL", 0)
+    try:
+        home = await home_id(client)
+    except Exception as exc:  # noqa: BLE001 — the lease alone then
+        log.debug("status: home not resolved: %s", exc)
+        home = ""
+    crown = _drop_other_home(uid, home, crown, now)
+    nats = nats_state() if is_nats_home(client.work_channel_name) else None
+    crown = _drop_nats_holder(uid, nats, crown, now)
+    base_emoji, base_text = emoji, text  # the state without the crown (plan B piece 9)
+    grace, crown = _grace(uid, state, since, crown, now)
+    emoji, text, until, crown = _crowned(state, crown, grace, reachable, nats, uid, now,
+                                        emoji, text, until)
+    mirrored = status_mirrored(client.work_channel_name)
+    crowned = bool(emoji) and emoji == a2a.status_emoji(StatusMark.COORDINATOR)
+    text = _assemble(text, base_text, named, mirrored, crowned, client)
+    _stamp_coord(uid, coord, crown, home)
 
+    if not mirrored:
+        return  # nothing else shows a status: no Mattermost write exists any more (ADR-032, #831)
+    # Plan B piece 9: the bridge shows it under the agent's bridge bot, with the presence
+    # and the crown by the claims (RT-6.38); no Mattermost call here. Offline: the bye.
+    _show_by_bridge({"home": client.work_channel_name.lstrip("~").lower(), "emoji": base_emoji,
+                     "text": text[:STATUS_MAX], "until": until, "crown": crowned} if emoji else None)
+    life.shown(bool(since))
+
+
+def _renewed(pres: Path | None, state: str, label: str, now: int) -> tuple[str, str]:
+    """A renew reads the state last reported (default bus); a listen window that ran out
+    without a Stop hook is over."""
+    if state == "renew":
+        saved = _read(pres)
+        state, label = saved.get("STATE") or "bus", saved.get("LABEL", "")
+        # A listen window that ran out without a Stop hook is over.
+        if state == "listening" and not (label.isdigit() and int(label) > now):
+            state, label = "idle", ""
+    return state, label
+
+
+def _display(state: str, label: str, uid: str, now: int, lease: int) -> tuple[str, str, int, bool, str]:
+    """The state's own emoji, text, expiry, reachability and label."""
     until, reachable, named = now + lease, True, ""
     if state == "listening":
         if not label.isdigit():
@@ -1356,13 +1399,11 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         emoji, text, named = a2a.status_emoji(StatusMark.BUS), "on the bus", label
     else:
         emoji, text = "", ""
-    # ADR-007 amendment step 1: an agent that would be reachable but shows no
-    # sign is silent, shown with the 💤 every plugin reads as not reachable.
-    since = _silent(uid, state)
-    if since:
-        emoji, named, reachable = a2a.status_emoji(StatusMark.IDLE), "", False
-        text = f"{SILENT} · no sign since {time.strftime('%H:%MZ', time.gmtime(since))}"
+    return emoji, text, until, reachable, named
 
+
+def _write_presence(state: str, pres: Path | None, coord: Path | None, uid: str, label: str) -> None:
+    """Offline unlinks the files and drops the bot mirror; any other state writes the presence."""
     if state == "offline":
         for f in (pres, coord):
             if f is not None:
@@ -1372,28 +1413,31 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     else:
         _write(pres, f"STATE={state}\nLABEL={label}\n")
 
-    crown = _coord(uid).get("CROWN_UNTIL", 0)
-    try:
-        home = await home_id(client)
-    except Exception as exc:  # noqa: BLE001 — the lease alone then
-        log.debug("status: home not resolved: %s", exc)
-        home = ""
+
+def _drop_other_home(uid: str, home: str, crown: int, now: int) -> int:
+    """ADR-002, #258: a crown recorded for another channel is not this home's."""
     if crown > now and not _at_this_home(uid, home):
-        # ADR-002, #258: a crown recorded for another channel is not this home's.
         log.info("crown dropped: claimed in %s, this home is %s", crown_home(uid), home)
         crownlog.note("lost", "home")
         kept = _coord(uid)  # a pending take and a yield stay
         _save_coord(uid, 0, kept.get("PENDING", 0), kept.get("YIELD_UNTIL", 0), "")
         crown = 0
-    nats = nats_state() if is_nats_home(client.work_channel_name) else None
+    return crown
+
+
+def _drop_nats_holder(uid: str, nats: NatsState | None, crown: int, now: int) -> int:
+    """RT-6.38: the NATS view says another agent holds it: the mirror ends here."""
     if nats is not None and crown > now and nats.kind == "ok" and nats.view is not None and not nats.view.held:
-        # RT-6.38: the NATS view says another agent holds it: the mirror ends here.
         kept = _coord(uid)
         _save_coord(uid, 0, kept.get("PENDING", 0), kept.get("YIELD_UNTIL", 0), "")
         log.info("crown mirror dropped: another agent holds the crown over NATS")
         crownlog.note("lost", "nats")
         crown = 0
-    base_emoji, base_text = emoji, text  # the state without the crown (plan B piece 9)
+    return crown
+
+
+def _grace(uid: str, state: str, since: float, crown: int, now: int) -> tuple[int, int]:
+    """A silent holder keeps its crown one crown lease (#64), then drops it."""
     grace = 0
     if since and crown > now and now < (end := _silent_end(uid, state)):
         # #64 (decided 2026-11-24): silence alone changes the display; a silent holder
@@ -1409,6 +1453,12 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
                  _rfc3339(int(since)))
         crownlog.note("lost", "silent", since=since)
         crown = 0
+    return grace, crown
+
+
+def _crowned(state: str, crown: int, grace: int, reachable: bool, nats: NatsState | None, uid: str,
+             now: int, emoji: str, text: str, until: int) -> tuple[str, str, int, int]:
+    """The crown's display: the silent holder's last lease, the renewed holder, or none."""
     if state != "offline" and crown > now and grace:
         # The silent holder's last lease (#64): 👑 with the silence in the text, so the peers
         # see the crown held and elect nobody; no receipt marker, so none of them claims over
@@ -1431,8 +1481,13 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     else:
         crown = 0
         text = _waiting_marks(text, reachable, uid, now)
-    mirrored = status_mirrored(client.work_channel_name)
-    crowned = bool(emoji) and emoji == a2a.status_emoji(StatusMark.COORDINATOR)
+    return emoji, text, until, crown
+
+
+def _assemble(text: str, base_text: str, named: str, mirrored: bool, crowned: bool,
+              client: ChatPort) -> str:
+    """The text the bridge shows: the version last and cut first; the base text while
+    mirrored and crowned (plan B piece 9)."""
     if text:
         # The version (RT-6.30): last, and cut first, before the label; the
         # roster then reads it from the HELLO card. Shown by the bridge (plan B piece 9), the
@@ -1443,22 +1498,18 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
                            version=release.segment(),
                            link="")
         usage.shown()
+    return text
+
+
+def _stamp_coord(uid: str, coord: Path | None, crown: int, home: str) -> None:
+    """The beat records the home too (ADR-002, #258): a file from before has none."""
     if coord is not None and coord.is_file():
-        # The beat records the home too (ADR-002, #258): a file from before has none.
         lines = [ln for ln in _read_lines(coord) if not ln.startswith("CROWN_HOME=")]
         # A home not resolved this beat keeps the recorded one: never adopt a crown blindly.
         stamp = (f"CROWN_HOME={home or crown_home(uid)}\n"
                  if crown and _UID.fullmatch(home or crown_home(uid)) else "")
         _write_coord(uid, "".join(f"CROWN_UNTIL={crown}\n" if ln.startswith("CROWN_UNTIL=") else f"{ln}\n"
-                              for ln in lines) + stamp)
-
-    if not mirrored:
-        return  # nothing else shows a status: no Mattermost write exists any more (ADR-032, #831)
-    # Plan B piece 9: the bridge shows it under the agent's bridge bot, with the presence
-    # and the crown by the claims (RT-6.38); no Mattermost call here. Offline: the bye.
-    _show_by_bridge({"home": client.work_channel_name.lstrip("~").lower(), "emoji": base_emoji,
-                     "text": text[:STATUS_MAX], "until": until, "crown": crowned} if emoji else None)
-    life.shown(bool(since))
+                                  for ln in lines) + stamp)
 
 
 # Mattermost caps custom status text at 100 characters.

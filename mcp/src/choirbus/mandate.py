@@ -401,25 +401,66 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
     keys. A record set by a trusted human of this session (by id: authority from
     trust, ADR-001) is the mandate; none set (404, also after `off`) means none;
     one set by someone else, none. None keeps the last good read: a failed fetch,
-    a record that does not verify, one older than the kept."""
+    a record that does not verify, one older than the kept. The stages are
+    `_posted_record`, `_verified`, `_set_by_trusted`, `_home_name` and `_built`,
+    called in the old order — same conditions, order and texts."""
     origin = "bridge" if release.records_configured() else ""  # where this read goes (gate 6)
+    token, verdict = await _posted_record(client, home, now)
+    if token is None:
+        return verdict
+    record = _verified(token, home)
+    if record is None:
+        return None
+    refused = await _set_by_trusted(record, client, home, now)
+    if refused is not None:
+        return refused
+    if (old is not None and old.mandate is not None and old.mandate.source == SIGNED
+            and old.mandate.at_ms > record.set_at_ms):
+        return None  # older than the kept record: a replay (it does not renew the kept one)
+    end = until_ms(record.set_at_ms, record.until)
+    if end is None:  # the record's shape allows a date that is none, `2026-13-01`
+        _note(("until", home, record.until), "mandate record: until %r is no date", record.until)
+        return _Read(None, f"mandate record: until {record.until!r} is no date", at=now)
+    name = await _home_name(client, record, own, only)
+    return _built(record, name, end, origin, now)
+
+
+async def _posted_record(client: ChatPort, home: str, now: float) -> tuple[str | None, _Read | None]:
+    """Stage 1 of `_signed`: the fetch. (token, None) on a read, (None, None) where the last good
+    read holds (no endpoint, a failed fetch), (None, verdict) where none is set. Moved out of
+    `_signed` only — same conditions, order and texts."""
     try:
         token = await client.mandate_record(home)
     except NoMandateEndpoint:
         _note(("endpoint", home), "mandate: %s has no mandate endpoint (a 404 without `no mandate "
               "set`: older than 0.6.0?): the last record holds for a while", release.records_signer())
-        return None
+        return None, None
     except Exception as exc:  # noqa: BLE001 — the last good read holds, for a while
         log.info("mandate: %s's record not read: %s", release.records_signer(), exc)
-        return None
+        return None, None
     if token is None:
-        return _Read(None, "none set in the console (the registrar's keys are pinned: "
-                           "a pinned post mandates nothing)", at=now)
+        return None, _Read(None, "none set in the console (the registrar's keys are pinned: "
+                               "a pinned post mandates nothing)", at=now)
+    return token, None
+
+
+def _verified(token: str, home: str) -> attest.MandateRecord | None:
+    """Stage 2 of `_signed`: the record verified against the pinned keys, None where refused (the
+    note fired). Moved out of `_signed` only — same conditions, order and texts."""
     record, why = attest.verify_mandate(token, attest.pinned(), channel_id=home)
     if record is None:
         _note(("refused", home, why), "mandate: %s's record for %s refused: %s", release.records_signer(), home,
               why)
         return None
+    return record
+
+
+async def _set_by_trusted(record: attest.MandateRecord, client: ChatPort, home: str,
+                         now: float) -> _Read | None:
+    """Stage 3 of `_signed`: the trusted-humans gate — a verdict where the setter is no trusted
+    human of this session (or there are none), None where the record passes. It runs before the
+    replay guard, as in `_signed`. Moved out of `_signed` only — same conditions, order and
+    texts."""
     trusted = await client.trusted_humans()
     if not trusted:
         return _Read(None, "no trusted humans: no mandate counts", at=now)
@@ -428,24 +469,28 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
               "mandate by %s ignored: not a trusted human of this session", record.set_by)
         return _Read(None, f"set by {record.set_by}, not a trusted human of this session",
                      at=now)
-    if (old is not None and old.mandate is not None and old.mandate.source == SIGNED
-            and old.mandate.at_ms > record.set_at_ms):
-        return None  # older than the kept record: a replay (it does not renew the kept one)
-    end = until_ms(record.set_at_ms, record.until)
-    if end is None:  # the record's shape allows a date that is none, `2026-13-01`
-        _note(("until", home, record.until), "mandate record: until %r is no date", record.until)
-        return _Read(None, f"mandate record: until {record.until!r} is no date", at=now)
+    return None
+
+
+async def _home_name(client: ChatPort, record: attest.MandateRecord, own: str, only: bool) -> str:
+    """Stage 4 of `_signed`: the home's name for the mandate — step 10 reads no channel (this
+    session's own home by its name, another by its id), else the channel read, the id where it
+    fails. Moved out of `_signed` only — same conditions, order and texts."""
     if only:
         # Step 10: no channel read; this session's own home by its name, another by its id.
-        name = (client.work_channel_name.strip().lstrip("~").lower()
+        return (client.work_channel_name.strip().lstrip("~").lower()
                 if own and record.home == own else record.home_name or record.home)
-    else:
-        try:
-            name = (await client.get_channel(record.home)).name
-        except Exception as exc:  # noqa: BLE001 — not readable: the id names it
-            _note(("home", record.home), "mandate: the home %s not read: %s",
-                  record.home, exc)
-            name = record.home
+    try:
+        return (await client.get_channel(record.home)).name
+    except Exception as exc:  # noqa: BLE001 — not readable: the id names it
+        _note(("home", record.home), "mandate: the home %s not read: %s",
+              record.home, exc)
+        return record.home
+
+
+def _built(record: attest.MandateRecord, name: str, end: int, origin: str, now: float) -> _Read:
+    """Stage 5 of `_signed`: the dataclass build. Moved out of `_signed` only — same conditions,
+    order and texts."""
     return _Read(Mandate(post=f"registrar-{record.set_at_ms}", home=name,
                          home_id=record.home, by=record.set_by, by_id=record.set_by_id,
                          at_ms=record.set_at_ms, until_ms=end, source=SIGNED,
@@ -782,28 +827,60 @@ async def held(client: ChatPort, now: float | None = None) -> tuple[list[dict[st
     unsure: set[str] = set()
     only = switches(client)
     for cid in ids:
-        if cid == home_id:
-            continue
-        if only is None:  # step 10: the switches not known: no guest is judged, each is kept
+        got, kept = await _judged_guest(client, cid, home_id, mine, only, now)
+        if kept:
             unsure.add(cid)
-            continue
-        try:
-            fetched = _fetched.get(cid)
-            if fetched is None or now - fetched >= REFRESH_SEC:
-                await refresh(client, now, cid)
-            got = _reads.get(cid)
-            if got is None or (got.mandate is not None and got.mandate.source == SIGNED
-                               and now - got.at > STALE_PERIODS * REFRESH_SEC):
-                unsure.add(cid)  # never read, or the registrar's record gone stale
-                continue
-            m, _ = await current(client, now, cid)
-            if m is None or not (m.home_id == home_id or (not m.home_id and m.home.lower() == mine)):
-                continue
-            out.append({"id": cid, "name": (await client.get_channel(cid)).name or cid})
-        except Exception as exc:  # noqa: BLE001 — that guest is not judged this time
-            log.info("mandate: guest %s not judged: %s", cid, exc)
-            unsure.add(cid)
+        elif got is not None:
+            out.append(got)
     return out, unsure
+
+
+async def _judged_guest(client: ChatPort, cid: str, home_id: str, mine: str, only: bool | None,
+                        now: float) -> tuple[dict[str, str] | None, bool]:
+    """One guest of `held`: the dict to append ({id, name}) where its mandate names this
+    session's own home, (None, True) where the guest is not judged this time (the caller keeps
+    what it knows of it), (None, False) where it is judged and left out — the own channel, a
+    mandate of another home or none. Moved out of `held` only — same conditions, order and
+    texts; the refresh, the staleness test and the name check are `_refresh_due`, `_stale` and
+    `_names_own_home`, called at the same points."""
+    if cid == home_id:
+        return None, False
+    if only is None:  # step 10: the switches not known: no guest is judged, each is kept
+        return None, True
+    try:
+        await _refresh_due(client, cid, now)
+        got = _reads.get(cid)
+        if _stale(got, now):
+            return None, True  # never read, or the registrar's record gone stale
+        m, _ = await current(client, now, cid)
+        if not _names_own_home(m, home_id, mine):
+            return None, False
+        return {"id": cid, "name": (await client.get_channel(cid)).name or cid}, False
+    except Exception as exc:  # noqa: BLE001 — that guest is not judged this time
+        log.info("mandate: guest %s not judged: %s", cid, exc)
+        return None, True
+
+
+async def _refresh_due(client: ChatPort, cid: str, now: float) -> None:
+    """The guest's record read again where it is due (REFRESH_SEC apart), writing `_fetched` and
+    `_reads` — before the staleness test reads them, as in `held`. Moved out of `_judged_guest`
+    only — same conditions, order and texts."""
+    fetched = _fetched.get(cid)
+    if fetched is None or now - fetched >= REFRESH_SEC:
+        await refresh(client, now, cid)
+
+
+def _stale(got: _Read | None, now: float) -> bool:
+    """The guest's read never happened, or the registrar's record in it gone stale. Moved out of
+    `_judged_guest` only — same conditions, order and texts."""
+    return got is None or (got.mandate is not None and got.mandate.source == SIGNED
+                           and now - got.at > STALE_PERIODS * REFRESH_SEC)
+
+
+def _names_own_home(m: Mandate | None, home_id: str, mine: str) -> bool:
+    """The mandate names this session's own home — by its channel id, or, where it names no id,
+    by its name. Moved out of `_judged_guest` only — same conditions, order and texts."""
+    return m is not None and (m.home_id == home_id or (not m.home_id and m.home.lower() == mine))
 
 
 async def holder(client: ChatPort, m: Mandate, only: bool | None = None,
@@ -978,26 +1055,57 @@ async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[st
         return {}
     home = await client.work_channel_id()
     if only:
-        if not m.home_id:
-            return {}
-        name, _, owner = await _nats_holder(client, m, now)
-        if not name:
-            return {}
-        # Step 10: the holder is a NATS name; only its posts over NATS count. This session's own
-        # NATS posts carry its bot's id as author (nats_port._uid): while it holds its own home's
-        # crown itself, that id is its name too, and only then.
-        ids = {name}
-        view = lease.nats_state().view
-        bot = getattr(client, "bot_id", "") or ""
-        if (owner is None and view is not None and view.mine and view.holder == name
-                and _ID.fullmatch(bot)):
-            ids.add(bot)
-        mine = [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id in ids]
-        if mine and owner is not None and not await _nats_peer(client, name, owner):
-            _note(("foreign", m.post, name), "mandate %s: its holder %s is no peer of this "
-                  "session, or not the crown record's owner's: never mandated", m.role, name)
-            return {}
-        return await _marks(client, m, name, home, mine, peer=name)
+        return await _judge_over_nats(client, m, posts, home, now)
+    return await _judge_off_records(client, m, posts, home, only, now)
+
+
+async def _judge_over_nats(client: ChatPort, m: Mandate, posts: Sequence[Post], home: str,
+                           now: float) -> dict[str, tuple[str, str]]:
+    """The `only` arm of `_judge` (step 10): the holder is a NATS name, and only its posts over
+    NATS count. Moved out of `_judge` only — same conditions, order and texts; the bot-id rule
+    and the post filter are `_bot_also` and `_nats_posts`, called at the same points."""
+    if not m.home_id:
+        return {}
+    name, _, owner = await _nats_holder(client, m, now)
+    if not name:
+        return {}
+    # Step 10: the holder is a NATS name; only its posts over NATS count.
+    ids = {name}
+    bot = _bot_also(client, owner, name)
+    if bot:
+        ids.add(bot)
+    mine = _nats_posts(posts, ids)
+    if mine and owner is not None and not await _nats_peer(client, name, owner):
+        _note(("foreign", m.post, name), "mandate %s: its holder %s is no peer of this "
+              "session, or not the crown record's owner's: never mandated", m.role, name)
+        return {}
+    return await _marks(client, m, name, home, mine, peer=name)
+
+
+def _bot_also(client: ChatPort, owner: str | None, name: str) -> str:
+    """This session's own NATS posts carry its bot's id as author (nats_port._uid): while it
+    holds its own home's crown itself, that id is its name too, and only then — the bot id to
+    count beside the holder's name, "" where the rule does not hold. Moved out of
+    `_judge_over_nats` only — same conditions, order and texts."""
+    view = lease.nats_state().view
+    bot = getattr(client, "bot_id", "") or ""
+    if (owner is None and view is not None and view.mine and view.holder == name
+            and _ID.fullmatch(bot)):
+        return bot
+    return ""
+
+
+def _nats_posts(posts: Sequence[Post], ids: set[str]) -> list[Post]:
+    """Of `posts`, the ones over NATS whose author is one of `ids`. Moved out of
+    `_judge_over_nats` only — same conditions, order and texts."""
+    return [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id in ids]
+
+
+async def _judge_off_records(client: ChatPort, m: Mandate, posts: Sequence[Post], home: str,
+                             only: bool, now: float) -> dict[str, tuple[str, str]]:
+    """The off-records arm of `_judge`: nothing over NATS is mandated (RT-6.36 step 5), and the
+    holder is a Mattermost account name. Moved out of `_judge` only — same conditions, order and
+    texts. `only` is passed in, read once in `_judge`."""
     name, _ = await holder(client, m, only, now)
     if not name:
         return {}

@@ -59,7 +59,7 @@ your own or one you are a member of) shows these steps with your values filled i
    | OpenCode in its terminal, pi with its UI | `CB_JOIN_URL` |
    | OpenCode without its terminal (`opencode run`, the desktop app), pi in print or RPC mode | both |
    | Cursor, Codex | both, in the `env` of the MCP server's block |
-   | Mistral Vibe | both, in the `env` of the plugin's `mcp.json` |
+   | Mistral Vibe | `CB_JOIN_URL` in the `env` of the plugin's `mcp.json`; the installer asks at a terminal and writes `CB_RESPONSIBLE_HUMAN` itself |
    | A cloud session, on any harness | both, in its environment settings |
 
    With the URL alone where both are needed, the session stays off the bus

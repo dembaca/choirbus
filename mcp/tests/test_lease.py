@@ -8,7 +8,7 @@ import time
 import pytest
 from fakes import FakeChat
 
-from choirbus import crownlog, identity, lease, life, stats
+from choirbus import channel, crownlog, identity, lease, life, session_file, stats, usage
 from choirbus.model import ChannelUser, RosterEntry
 
 UID = "u" * 26
@@ -640,3 +640,57 @@ async def test_a_take_that_waits_is_checked_before_its_mark_runs_out(monkeypatch
 
     await _run_heartbeat(monkeypatch, calls, until, holding=[False])
     assert calls.count("tick") >= 3                           # not one tick per heartbeat_sec()
+
+
+# --- what no row pinned before #1892 ---------------------------------------------------
+
+async def test_an_idle_channel_session_says_the_bus_wakes_it(mm, client, tmp_path, monkeypatch):
+    """RT-6.12: idle in a confirmed channel stays reachable and says so in its words."""
+    f = channel.confirmed_file(UID)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("CODE=x\n")
+    await lease.set_status(client, "idle")
+    assert "the bus wakes me" in mm.custom_status()["text"]
+
+
+async def test_offline_drops_the_bot_coord_mirror(mm, client, tmp_path, monkeypatch):
+    """RT-6.2 step 9: offline removes the mirror a hook from before piece 14c-1 still reads."""
+    bot = _dir(tmp_path) / f"coord-{'b' * 26}.env"
+    bot.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(lease, "_bot_coord", lambda user_id: bot)
+    session_file.write_mirror(bot, "CROWN_UNTIL=1\n")
+    assert bot.is_file()
+    await lease.set_status(client, "offline")
+    assert not bot.exists()
+
+
+async def test_a_render_writes_nothing_to_the_bridge_when_not_mirrored(mm, client, monkeypatch):
+    """ADR-032, #831: _render calls _set_status past _beats; a home whose status is not
+    mirrored gets no bridge write."""
+    monkeypatch.setattr(lease, "status_mirrored", lambda name: False)
+    await lease._render(client)
+    assert lease._shown is None
+
+
+async def test_a_home_that_cannot_be_resolved_still_shows_the_status(mm, client, monkeypatch):
+    """ADR-002, #258: home_id raises as the client does; the lease alone then, nothing surfaces."""
+    async def boom(client):
+        raise RuntimeError("down")
+    monkeypatch.setattr(lease, "home_id", boom)
+    await lease.set_status(client, "working")
+    assert mm.custom_status()["text"].startswith("working")
+
+
+async def test_a_shown_status_writes_the_usage_bands(mm, client, monkeypatch):
+    """The status text carries the current numbers: showing it writes the bands (usage.shown)."""
+    calls: list[int] = []
+    monkeypatch.setattr(usage, "shown", lambda: calls.append(1))
+    await lease.set_status(client, "working")
+    assert calls == [1]
+
+
+async def test_a_waiting_take_marks_the_status_text(mm, client, tmp_path, monkeypatch):
+    """RT-6.6 step 4 (#64): a pending take shows in the status text, not only in the file."""
+    _coord_file(tmp_path, monkeypatch, PENDING=1)
+    await lease.set_status(client, "working")
+    assert "take pending until" in mm.custom_status()["text"]

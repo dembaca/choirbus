@@ -695,6 +695,8 @@ class Pusher:
         # RT-6.63, #1613: a held item that is out of date by now (a held_back event a release superseded,
         # server._push_stale): the digest leaves it out.
         self.stale: Callable[[dict[str, Any]], bool] = lambda _item: False
+        # The hand-overs under way (`_hand_over`): a leave waits for them a short, fixed time (#1879).
+        self._settling = 0
 
     def _lost(self) -> None:
         """The confirmation ends (a failed push, the connection gone, #539): the old code confirms
@@ -815,7 +817,7 @@ class Pusher:
             self.held = [h for h in self.held if h is not item]
             self._hold(item)
         if self._delivered is not None:
-            await self._delivered(item)
+            await self._hand_over(item)
         if wakes:
             await self._send_bundle()
 
@@ -909,8 +911,8 @@ class Pusher:
                 await self._deal(item, intercept, addressed)
                 batch.pop(0)  # dealt with: before anything can end the loop
                 woke = woke or bool(item.get(PUSHED))
-                if self._delivered is not None and not _unhandled(item):
-                    await self._delivered(item)
+                if not _unhandled(item):
+                    await self._hand_over(item)
         except asyncio.CancelledError:
             self._return(batch)
             raise
@@ -933,6 +935,24 @@ class Pusher:
             item[PUSHED] = True
         elif not (item.get("guest") or item.get("lobby")):  # RT-6.22: neither has a digest
             self._hold(item)
+
+    async def _hand_over(self, *items: dict[str, Any]) -> None:
+        """The push is out: `delivered` hands it over (the read mark), and a leave waits for this (`settled`)."""
+        if self._delivered is None:
+            return
+        self._settling += 1
+        try:
+            await self._delivered(*items)
+        finally:
+            self._settling -= 1
+
+    async def settled(self, timeout: float) -> None:
+        """Wait, at most `timeout`, for the hand-overs under way. A leave waits so, because the read mark of what
+        it pushed is written by the inbox the push came from, also after that inbox's close (#1879). Whatever is
+        missing by then stays unmarked and the join brings its post again: twice, never not at all."""
+        end = time.monotonic() + timeout
+        while self._settling and (left := end - time.monotonic()) > 0:
+            await asyncio.sleep(min(0.01, left))
 
     def _hold(self, item: dict[str, Any]) -> None:
         """Held for the digest, whose time runs from the first one held for it, or for the bundle, whose
@@ -968,7 +988,7 @@ class Pusher:
             if not await self._send_held(held, bundle(held, self.bundle_since)):
                 return False
             if self._delivered is not None:
-                await self._delivered(*held)  # at once: a run that ends in between leaves none of them behind
+                await self._hand_over(*held)  # at once: a run that ends in between leaves none of them behind
         return True
 
     async def _send_held(self, items: list[dict[str, Any]], tag: dict[str, Any]) -> bool:

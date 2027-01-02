@@ -171,6 +171,7 @@ def _forgets(exc: Exception) -> bool:
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
+CLOSE_CONNECT_SEC = 5.0  # how long a close waits for the connect it cancelled
 TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer, a withdrawal or a console remark whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
 PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
@@ -363,6 +364,10 @@ class WebSocketInbox:
         if self._source is None:
             self._source = compose.event_source(self.client)
         return self._source
+
+    # The inbox closed for good, by a leave (server._close_inbox): what it pushed before that moves its read
+    # mark still, else the join brings that post again (#1879).
+    _ended: bool = field(default=False, repr=False, init=False)
 
     def _live(self) -> bool:
         """Whether the event source is connected; one not built yet is not."""
@@ -713,6 +718,10 @@ class WebSocketInbox:
 
     async def close(self) -> None:
         self._closes += 1
+        # #1879: a push under way still moves the read mark of this inbox — but only one whose source was there
+        # when it closed: with the connection already gone, what came in the gap is the next backfill's to judge,
+        # and settling here could pass its mark over that post.
+        self._ended = self._live()
         self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()
@@ -728,6 +737,10 @@ class WebSocketInbox:
                 pass
             self._reader = None
         await self._foreign.rests()
+        if self._connect_task is not None:  # after rests(), so that no judging runs during this wait
+            _, pending = await asyncio.wait({self._connect_task}, timeout=CLOSE_CONNECT_SEC)
+            if pending:
+                log.warning("the connect did not end in %s s after its cancel, closing all the same", CLOSE_CONNECT_SEC)
         if self._source is not None:
             await self._source.close()
 
@@ -1647,7 +1660,7 @@ class WebSocketInbox:
             return
         if self._source is None:
             return  # never connected: the first backfill reads from the mark
-        if not self._live():
+        if not self._live() and not self._ended:
             self._down.setdefault(cid, {})[pid] = created
             return
         if self._unqueued:
@@ -1660,7 +1673,7 @@ class WebSocketInbox:
         post waits before (_first_waiting), up to the newest of them; only
         while connected and once the backfill read its snapshot."""
         behind = self._behind.get(cid)
-        if not behind or not self._live() or self._unqueued is None:
+        if not behind or not (self._live() or self._ended) or self._unqueued is None:
             return
         first = self._first_waiting(cid)
         ready = [(at, p) for p, at in behind.items() if first is None or at < first]

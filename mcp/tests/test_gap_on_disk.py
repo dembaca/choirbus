@@ -46,6 +46,15 @@ def test_a_line_per_range_beside_the_marks() -> None:
     assert watermark.missing(UID, "other") == () and len(watermark.read(UID)) == 7
 
 
+def test_a_settle_of_an_older_post_writes_no_mark() -> None:
+    """#1879: a settle can come after the join moved the mark on, from an inbox that was closed meanwhile. The mark
+    has one door and it refuses anything not newer, so that late one changes nothing and the newer post stays
+    read."""
+    assert watermark.advance(UID, MARK, "n1:home:12", 5000) is True
+    assert watermark.advance(UID, MARK, "n1:home:9", 4000) is False
+    assert watermark.at(UID, MARK) == 5000
+
+
 WRITERS: dict[str, Callable[[], Any]] = {
     "advance": lambda: watermark.advance(UID, MARK, "n1:home:12", 5000),
     "hold": lambda: watermark.hold(UID, MARK, 1500, "n1:home:4"),

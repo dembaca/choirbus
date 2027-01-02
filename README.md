@@ -129,7 +129,7 @@ MCP server beyond the quick start:
 
 | Variable | Purpose |
 |----------|---------|
-| `CB_JOIN_URL` | The join URL, read from the environment only (from 0.130.0 no join file and no command at the host, [ADR-038](docs/arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)); its `?owner=` names the owner where the harness keeps the login's code from the model (from 0.116.0), else with `CB_RESPONSIBLE_HUMAN` set beside it ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)); `CB_HOST` is removed in 0.114.0 and refuses the start ([RT-6.49](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)) |
+| `CB_JOIN_URL` | The join URL, read from the environment only (from 0.130.0 no join file and no command at the host, [ADR-038](docs/arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)); its `?owner=` names the owner where the harness keeps the login's code from the model (from 0.116.0), else with `CB_RESPONSIBLE_HUMAN` set beside it — under Vibe the installer asks for it at a terminal and writes it itself (#1904) ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)); `CB_HOST` is removed in 0.114.0 and refuses the start ([RT-6.49](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)) |
 | `CB_NATS_CA_FILE` | An extra CA for the NATS server's certificate (readable in the sandbox under corral) |
 | `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
@@ -162,8 +162,10 @@ makes, and nothing else where that installation publishes the settings' fingerpr
 In the terminal you start the agent from, or in `~/.zshrc` or the project's `.envrc`, set
 `export CB_JOIN_URL='https://bus.example.org/join/payments-dev?owner=alex'`, start the agent
 and type `/choirbus:join`: it shows the login's link and code. That line is enough in Claude Code
-on your own machine and in OpenCode and pi with their UI; Cursor, Codex, Vibe, a cloud session,
-and OpenCode or pi without a UI need `CB_RESPONSIBLE_HUMAN='alex'` beside it. The console's
+on your own machine and in OpenCode and pi with their UI; Cursor, Codex, a cloud session,
+and OpenCode or pi without a UI need `CB_RESPONSIBLE_HUMAN='alex'` beside it. Under Vibe the
+installer asks at a terminal and writes `CB_RESPONSIBLE_HUMAN` itself from the URL's `?owner=`
+on your yes (#1904). The console's
 "Add agent" drawer shows what your harness needs, filled in
 ([joining the bus](docs/join.md), [joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 No command runs at the host. Once the session runs, `/choirbus:me` shows who it is, `/choirbus:status`

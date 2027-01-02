@@ -579,4 +579,68 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     savePattern("hu-dion", "alpha", { pattern: "ad-hoc", iat: 3, until: 4 })
     expect(read).toHaveBeenCalledTimes(1)
   })
+
+  it("signs anew what ended with the passkey that signed it, above that key's mark (#1768)", async () => {
+    // `page()` never sets `by.lost`, so no test reached SignRemoved/endedWithKey/signAgain before.
+    for (const c of [
+      { saved: { pattern: "ad-hoc" as const }, word: "No coordinator: passkey removed",
+        signed: { pattern: "ad-hoc" }, reviewers: false },
+      { saved: { pattern: "coordinator" as const, reviewers: true }, word: "Designated Reviewers: passkey removed",
+        signed: { pattern: "coordinator", reviewers: "designated" }, reviewers: true },
+    ]) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      const mark = fresh - 10                       // the record the removed key signed, still within its term
+      savePattern("hu-dion", "alpha", { ...c.saved, iat: mark, until: mark + TERM_MAX })
+      const sent: TrustSend[] = []
+      const p = page([], sent)
+      p.by.lost = new Map([["alpha", mark]])
+      expect(p.shown()).toContain(c.word)
+      const sign = p.all().find((e) => e.type === "button" && String(e.props["aria-label"] ?? "").startsWith("Sign: "))
+      expect(sign).toBeDefined()
+      ;(sign?.props.onClick as () => void)()
+      await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+      const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+      const obj = parse(unb64u(env.object))[1] as Record<string, unknown>
+      expect(obj).toMatchObject({ home: "alpha", ...c.signed })   // the ended record's own values, signed anew
+      if (!c.reviewers) expect(obj).not.toHaveProperty("reviewers")
+      expect(Number(obj.iat)).toBeGreaterThan(mark)                 // above the removed key's mark, or it counts nowhere
+      expect(Number(obj.until) - Number(obj.iat)).toBe(TERM_MAX)
+      await vi.waitFor(() => { expect(p.shown()).not.toContain("passkey removed") })
+      expect(loadPattern("hu-dion", "alpha")?.iat).toBeGreaterThan(mark)
+    }
+  })
+
+  it("clears the \"Not sent\" note when a switch is picked anew", async () => {
+    const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 })
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => undefined)   // the second read cannot tell
+    p.pick("Reviewers", "Yes")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(p.shown()).toContain("Not sent: could not read the current setting.") })
+    expect(sent).toEqual([])
+    p.pick("Coordinator", "No")                                     // picking clears the note
+    expect(p.shown()).not.toContain("Not sent")
+    p.click("Save with passkey")                                    // the next failed save brings it back
+    await vi.waitFor(() => { expect(p.shown()).toContain("Not sent: could not read the current setting.") })
+    p.pick("Reviewers", "No")
+    expect(p.shown()).not.toContain("Not sent")
+  })
+
+  it("offers no Sign line where the record is past its term or the copy is older than the mark (#1768)", () => {
+    // endedWithKey's two negative branches, unpinned until now (tmzu's residual silences).
+    const cases: { saved: SavedPattern; mark: number }[] = [
+      { saved: { pattern: "ad-hoc", iat: fresh - 10, until: fresh - 1 }, mark: fresh - 10 },      // past its term
+      { saved: { pattern: "ad-hoc", iat: fresh - 20, until: fresh + TERM_MAX }, mark: fresh - 10 }, // copy older than the mark
+    ]
+    for (const c of cases) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      savePattern("hu-dion", "alpha", c.saved)
+      const p = page([], [])
+      p.by.lost = new Map([["alpha", c.mark]])
+      expect(p.shown()).not.toContain("passkey removed")
+      expect(p.all().find((e) => e.type === "button" && String(e.props["aria-label"] ?? "").startsWith("Sign: "))).toBeUndefined()
+    }
+  })
 })

@@ -101,13 +101,25 @@ def floored(posts: Sequence[Any], floor_ms: int | None) -> list[Any]:
     HELLO: the roster's role and skills); nothing is read for them. None: all."""
     if floor_ms is None:
         return list(posts)
-    live = {p.root_id or p.id for p in posts if p.create_at >= floor_ms}
+    live = _live_roots(posts, floor_ms)
+    cards = _newest_cards(posts, floor_ms)
+    keep = {p.id for p in cards.values()}
+    return [p for p in posts if p.create_at >= floor_ms or (p.root_id or p.id) in live or p.id in keep]
+
+
+def _live_roots(posts: Sequence[Any], floor_ms: int) -> set[str]:
+    """The threads the window holds: a post from the floor on keeps its root below it."""
+    return {p.root_id or p.id for p in posts if p.create_at >= floor_ms}
+
+
+def _newest_cards(posts: Sequence[Any], floor_ms: int) -> dict[str, Any]:
+    """Each author's newest card below the floor (a HELLO: the roster's role and skills); the
+    read holds them, nothing is read for them."""
     cards: dict[str, Any] = {}
     for p in posts:
         if p.create_at < floor_ms and _card(p) and p.create_at >= getattr(cards.get(p.user_id), "create_at", -1):
             cards[p.user_id] = p
-    keep = {p.id for p in cards.values()}
-    return [p for p in posts if p.create_at >= floor_ms or (p.root_id or p.id) in live or p.id in keep]
+    return cards
 
 
 def _card(p: Any) -> bool:
@@ -122,19 +134,30 @@ async def roots_back(client: Any, posts: Sequence[Any], since_ms: int,
     (#1862); with how many roots are still missing (a failed read, past the limit or the deadline,
     or a root older than the 14-day window, which no read of the window holds)."""
     have = {p.id for p in posts}
-    want = list(dict.fromkeys(p.root_id for p in sorted(posts, key=lambda p: p.create_at, reverse=True)
-                              if p.root_id and p.root_id not in have))
+    want = _missing_roots(posts, have)
     out = list(posts)
     for root in want[:ROOTS_MAX]:
         if _out_of_time(deadline):
             break
-        for p in await _thread_of(client, root, deadline):
-            if p.id not in have and p.create_at >= since_ms:
-                have.add(p.id)
-                out.append(p)
+        await _take_root_replies(client, root, deadline, since_ms, have, out)
     if len(out) > len(posts):
         out.sort(key=lambda p: p.create_at)
     return out, sum(1 for r in want if r not in have)
+
+
+def _missing_roots(posts: Sequence[Any], have: set[Any]) -> list[Any]:
+    """The root ids of `posts` not among them, newest post first, each id once."""
+    return list(dict.fromkeys(p.root_id for p in sorted(posts, key=lambda p: p.create_at, reverse=True)
+                              if p.root_id and p.root_id not in have))
+
+
+async def _take_root_replies(client: Any, root: Any, deadline: float | None, since_ms: int,
+                             have: set[Any], out: list[Any]) -> None:
+    """The replies of `root`'s thread that are new and not older than `since_ms`, added to `out`."""
+    for p in await _thread_of(client, root, deadline):
+        if p.id not in have and p.create_at >= since_ms:
+            have.add(p.id)
+            out.append(p)
 
 
 async def _thread_of(client: Any, root: str, deadline: float | None) -> Sequence[Any]:
@@ -410,7 +433,9 @@ async def _pages(read: ReadPage, before: str, budget: int, stop: set[str], seen:
     after each page the walk goes on from."""
     out = _Pages([])
     nxt: str | None = before
-    try:
+
+    async def loop() -> _Pages:
+        nonlocal before, nxt
         while nxt is not None:
             before = nxt
             if out.used >= budget:
@@ -419,17 +444,16 @@ async def _pages(read: ReadPage, before: str, budget: int, stop: set[str], seen:
             if (left := _left(deadline)) is not None and left <= 0:
                 out.ended, out.reason, out.cursor = ERROR, TIME, before
                 return out
-            last, page = await (read(before) if left is None else read(before, timeout=left))
-            out.used += 1
-            had = len(out.raws)
-            nxt = _step(out, last, page, before, stop, seen)
-            out.span += len(out.raws) > had
+            nxt, page = await _take_page(out, read, before, left, stop, seen)
             if nxt is not None and floor(page):
                 out.ended, out.cursor = CAP, nxt  # below the reading window: a deeper call goes on here
                 return out
             if nxt is not None:
                 on_page(out, nxt)
         return out
+
+    try:
+        return await loop()
     except NoNewest:
         raise
     except asyncio.CancelledError:
@@ -440,25 +464,52 @@ async def _pages(read: ReadPage, before: str, budget: int, stop: set[str], seen:
         return out
 
 
+async def _take_page(out: _Pages, read: ReadPage, before: str, left: float | None,
+                     stop: set[str], seen: set[str]) -> tuple[str | None, list[Any]]:
+    """One page read and taken into `out` (_step, with the span it added); returns the next
+    cursor and the page, for the floor check."""
+    last, page = await (read(before) if left is None else read(before, timeout=left))
+    out.used += 1
+    had = len(out.raws)
+    nxt = _step(out, last, page, before, stop, seen)
+    out.span += len(out.raws) > had
+    return nxt, page
+
+
 def _step(out: _Pages, last: Mapping[str, Any] | None, page: list[Any], before: str,
           stop: set[str], seen: set[str]) -> str | None:
-    """One page taken into `out`: the next page's cursor, None where the walk ends here."""
+    """One page taken into `out`: the next page's cursor, None where the walk ends here. No page
+    at all — None where the page's result should be — and a page that says `more` while naming no
+    cursor to go on from are errors, each with a reason of its own, not a quiet end that would say
+    the window was read; the cursor of both is the page that was asked for, so that what is kept of
+    the error is a range a later call can go on from."""
     if last is None:
+        out.ended, out.reason, out.cursor = ERROR, "the bridge said no page", before
         return None
-    for raw in page:
-        if (pid := _rid(raw)) and pid not in seen:
-            seen.add(pid)
-            out.raws.append(raw)
-    if stop and any(_rid(raw) in stop for raw in page):
+    _take_raws(out, page, seen)
+    if _joined(page, stop):
         out.joined = True
         return None
     if last.get("more") is not True:
         return None
     nxt = last.get("before")
     if not isinstance(nxt, str) or not _ID.fullmatch(nxt) or nxt == before:
-        out.ended, out.reason = ERROR, "the bridge said more but named no cursor"
+        out.ended, out.reason, out.cursor = ERROR, "the bridge said more but named no cursor", before
         return None
     return nxt
+
+
+def _take_raws(out: _Pages, page: list[Any], seen: set[str]) -> None:
+    """The page's unseen posts appended to `out` and marked seen."""
+    for raw in page:
+        if (pid := _rid(raw)) and pid not in seen:
+            seen.add(pid)
+            out.raws.append(raw)
+
+
+def _joined(page: list[Any], stop: set[str]) -> bool:
+    """Whether the page holds a post of `stop`: the walk reached a thread it was reading."""
+    return bool(stop) and any(_rid(raw) in stop for raw in page)
 
 
 class _Cancelled(Exception):
@@ -483,21 +534,36 @@ async def _refresh(raws: list[Raw], touched: set[str], read_thread: ReadThread,
         pid = left.pop()
         if (rest := _left(deadline)) is not None and rest <= 0:
             return out, {pid, *left}
-        try:
-            _last, got = await (read_thread(pid) if rest is None else read_thread(pid, timeout=rest))
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — the range and the marks stay, partial
-            log.info("history: a touched post's thread was not read (%s): read again next time", _why(exc))
+        fresh = await _thread_fresh(read_thread, pid, rest)
+        if fresh is None:
             return out, {pid, *left}
-        fresh = {i: r for r in got if (i := _rid(r))}
         if pid not in fresh:
             return None, set()
-        for i, raw in fresh.items():
-            if i in by_id:
-                out[by_id[i]] = raw
-                left.discard(i)
+        _apply_fresh(out, by_id, fresh, left)
     return out, set()
+
+
+def _apply_fresh(out: list[Raw], by_id: dict[str, int], fresh: dict[str, Raw],
+                 left: set[str]) -> None:
+    """The thread's raws into the range: each held post replaced in place, its mark forgotten."""
+    for i, raw in fresh.items():
+        if i in by_id:
+            out[by_id[i]] = raw
+            left.discard(i)
+
+
+async def _thread_fresh(read_thread: ReadThread, pid: str,
+                        rest: float | None) -> dict[str, Raw] | None:
+    """One marked post's thread read again within the time left; None where the read fails
+    (the range and its marks stay, the next call reads it again). Cancellation passes on."""
+    try:
+        _last, got = await (read_thread(pid) if rest is None else read_thread(pid, timeout=rest))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the range and the marks stay, partial
+        log.info("history: a touched post's thread was not read (%s): read again next time", _why(exc))
+        return None
+    return {i: r for r in got if (i := _rid(r))}
 
 
 def _merge(top: Sequence[Raw], below: Sequence[Raw], time_of: Callable[[Raw], int]) -> list[Raw]:
@@ -545,27 +611,14 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
     range, stop at the cap once a page reaches below it, a range already below it is not read on.
     The answer is returned. `time_of` is a raw's time, read by the port. Raises NoNewest."""
     now = _clock()
-    seen: set[str] = set()
     old = old if old is not None and old.raws else None  # an empty range is no range
     progress(_unread(old, time_of))
-    try:
-        top = await _pages(read, "", max(0, pages), old.ids if old is not None else set(), seen, deadline,
-                           _top_page(old, since, now, touched, commit, progress, time_of),
-                           _under(None if old is not None else floor, time_of))
-    except _Cancelled as c:
-        if old is None:
-            _put(commit, _bounded(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span,
-                                        first=now, time_of=time_of)), touched)
-        raise asyncio.CancelledError from None
-    if old is not None and not top.joined and top.ended == ERROR:
-        # The newest pages failed before they met the range: the range stays as it was (its marks
-        # too), the answer is both and partial, reaching back only as far as the fresh pages do.
-        return _gap(top, old, time_of)
+    top = await _top_pages(read, old, since, pages, now, touched, commit, progress, time_of, deadline, floor)
+    gap = _gap_answer(old, top, time_of)
+    if gap is not None:
+        return gap
     if old is None or not top.joined:
-        known = _bounded(Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span,
-                               first=now, time_of=time_of))
-        _put(commit, known, touched)  # all read fresh: no mark is owed
-        return known
+        return _cold_answer(top, now, since, touched, commit, time_of)
     below, unread = await _touched_again(old, top, touched, read_thread, deadline)
     if below is None:
         return await walk(read, None, since, pages, touched=touched, commit=commit, time_of=time_of,
@@ -581,6 +634,47 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
                                   lambda k: progress(_stale(k, unread)), lambda k: commit(k, _NONE), floor))
     commit(known, applied)
     return _stale(known, unread)
+
+
+async def _top_pages(read: ReadPage, old: Known | None, since: int, pages: int, now: float,
+                     touched: Mapping[str, int], commit: Commit, progress: Progress,
+                     time_of: Callable[[Raw], int], deadline: float | None,
+                     floor: int | None) -> _Pages:
+    """The newest pages fresh, back until the range `old`; a cancellation commits the cold pages
+    read so far and passes the cancellation on."""
+    seen: set[str] = set()
+    try:
+        return await _pages(read, "", max(0, pages), old.ids if old is not None else set(), seen, deadline,
+                            _top_page(old, since, now, touched, commit, progress, time_of),
+                            _under(None if old is not None else floor, time_of))
+    except _Cancelled as c:
+        if old is None:
+            _put(commit, _bounded(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span,
+                                        first=now, time_of=time_of)), touched)
+        raise asyncio.CancelledError from None
+
+
+def _gap_answer(old: Known | None, top: _Pages, time_of: Callable[[Raw], int]) -> Known | None:
+    """The answer when the fresh pages `top` did not meet the range `old`: both, partial, never
+    kept; None where they met it or no range exists."""
+    if old is not None and not top.joined and top.ended == ERROR:
+        # The newest pages failed before they met the range: the range stays as it was (its marks
+        # too), the answer is both and partial, reaching back only as far as the fresh pages do.
+        return _gap(top, old, time_of)
+    return None
+
+
+def _cold_answer(top: _Pages, now: float, since: int, touched: Mapping[str, int],
+                 commit: Commit, time_of: Callable[[Raw], int]) -> Known:
+    """The answer of a walk that met no range: the fresh pages are the range, kept at once with
+    the cursor below them — never one that ended as an error without a cursor: its cursor is ''
+    (the newest page was the one asked for), `_below_done` calls a kept range with that cursor
+    done, and no later call would ever read below it; the next call reads from the top instead."""
+    known = _bounded(Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span,
+                           first=now, time_of=time_of))
+    if top.ended != ERROR or top.cursor:
+        _put(commit, known, touched)  # all read fresh: no mark is owed
+    return known
 
 
 def _under(floor: int | None, time_of: Callable[[Raw], int]) -> Callable[[list[Any]], bool]:
@@ -668,7 +762,7 @@ async def _below(read: ReadPage, known: Known, since: int, budget: int,
     """Go on below the range where its walk ended early, within the page budget left and down to
     `floor` (#1862, ADR-047); each page joins the range as soon as it is read (#1862, `keep`, which
     forgets no mark; `commit`, on a cancellation, does)."""
-    if known.ended == DONE or not known.cursor or known.low_ms(since) <= since:
+    if _below_done(known, since):
         return known
     if budget <= 0 or len(known.raws) >= CACHE_POSTS or (floor is not None and known.low_ms(since) < floor):
         # The page cap, the size bound or the reading window's floor: nothing more is read below, so
@@ -689,6 +783,12 @@ async def _below(read: ReadPage, known: Known, since: int, budget: int,
         commit(_older(known, c.got, ERROR, c.got.reason, c.got.cursor))
         raise asyncio.CancelledError from None
     return _older(known, more, more.ended, more.reason, more.cursor)
+
+
+def _below_done(known: Known, since: int) -> bool:
+    """Whether nothing below the range can change it: the walk is done, there is no cursor to
+    go on from, or the range already reaches back to `since`."""
+    return known.ended == DONE or not known.cursor or known.low_ms(since) <= since
 
 
 def _bounded(known: Known) -> Known:
@@ -745,24 +845,29 @@ class Flights:
         answer so far of a walk begun before this caller came, keeping nothing (#1862)."""
         came = self._seq
         while True:
-            flight = self._by.get(ch)
-            if flight is None or flight.task.done():
-                # A walk that ended before its done callback ran is never joined: awaiting a done task
-                # does not yield, so the callback would never run and this loop would spin.
-                flight = self._start(ch, start, deadline, floor)
+            flight = self._flight_or_start(ch, start, deadline, floor)
             got, left = await self._join(flight, deadline, _early(floor, flight.seq > came, over))
             if left == WINDOW and got is not None:
-                return got if flight.seq > came or over is None else await over(got)
+                return await _window_answer(got, flight, came, over)
             if left:
                 return flight.last or Known([], ERROR, TIME)
             if got is None or _cut_for_another(got, flight, deadline, floor):
                 continue  # ended for another reason, or by another caller's deadline: read again
-            if flight.seq > came:
-                return got
-            if _out_of_time(deadline):
-                return _unsure(got)
+            older = _older_answer(got, flight, came, deadline)
+            if older is not None:
+                return older
             # A walk begun before this caller came: the newest page is read once more (start or
             # join the next).
+
+    def _flight_or_start(self, ch: str, start: Callable[[], Coroutine[Any, Any, Known]],
+                         deadline: float | None, floor: int | None) -> _Flight:
+        """The running walk of `ch`, or a new one: a walk that ended before its done callback ran
+        is never joined (awaiting a done task does not yield, so the callback would never run and
+        this loop would spin)."""
+        flight = self._by.get(ch)
+        if flight is None or flight.task.done():
+            flight = self._start(ch, start, deadline, floor)
+        return flight
 
     def _start(self, ch: str, start: Callable[[], Coroutine[Any, Any, Known]],
                deadline: float | None = None, floor: int | None = None) -> _Flight:
@@ -798,6 +903,22 @@ class Flights:
             raise
         finally:
             flight.waiters -= 1
+
+
+async def _window_answer(got: Known, flight: _Flight, came: int, over: Over | None) -> Known:
+    """The windowed answer of a waiter that left with WINDOW: the walk's own where it began after
+    this caller came, else the newest page read over it (`over`, keeping nothing)."""
+    return got if flight.seq > came or over is None else await over(got)
+
+
+def _older_answer(got: Known, flight: _Flight, came: int, deadline: float | None) -> Known | None:
+    """The answer of a walk begun before this caller came: the walk's own once it is fresh for
+    this caller, partial (`_unsure`) at the caller's own deadline, else None — read again."""
+    if flight.seq > came:
+        return got
+    if _out_of_time(deadline):
+        return _unsure(got)
+    return None
 
 
 def _early(floor: int | None, fresh: bool, over: Over | None) -> int | None:

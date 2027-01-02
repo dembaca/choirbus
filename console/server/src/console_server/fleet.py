@@ -425,20 +425,26 @@ class Fleet:
         """One agent's presence (RT-6.37): its status, its bot, the card's data and its
         stated name, and the owner as the login service pinned it. False when an older
         message never overrides a newer one — ordered by the server's time, then the
-        sequence (a PRESENCE stream made anew starts at 1)."""
+        sequence (a PRESENCE stream made anew starts at 1). A record that does not decode
+        is dropped before its number is noted, so it blocks no later one, as a bot record
+        does (RT-6.44 step 3)."""
         seq, at = self._presence_seq.get(agent, (0, 0.0))
         if (ack.time, ack.stream_seq) <= (at, seq):
             return False
-        self._presence_seq[agent] = (ack.stream_seq, ack.time)
-        self._presence[agent] = (ack.time, decode_presence(data))
+        presence = decode_presence(data)
         bot = decode_presence_bot(data)
+        card = decode_presence_card(data)
+        iat = foreign.stated_iat(data)  # never raises: 0 for anything it cannot read
+        label = decode_presence_name(data)
+        self._presence_seq[agent] = (ack.stream_seq, ack.time)
+        self._presence[agent] = (ack.time, presence)
         if bot:
             self._bots[agent] = bot
         else:
             self._bots.pop(agent, None)
-        self._take_card(agent, data)
+        self._cards[agent] = card
+        self._foreign_iat[agent] = iat
         self._roles.on_presence(agent, data, ack.time)
-        label = decode_presence_name(data)
         if label:
             self._names[agent] = label
         else:
@@ -1347,10 +1353,6 @@ class Fleet:
     def _too_late(self, ask: natsbus.OpenAsk) -> bool:
         """Whether `ask` is past its 24 h, answered or not: no answer to it approves anything."""
         return self.server_now - ask.asked >= ASK_EXPIRED_SEC
-
-    def _take_card(self, agent: str, data: bytes) -> None:
-        self._cards[agent] = decode_presence_card(data)
-        self._foreign_iat[agent] = foreign.stated_iat(data)
 
     def _foreign(self, agent: str, ask: natsbus.OpenAsk, row: dict[str, Any], me: str | None) -> None:
         """The server's ask about a foreign request (ADR-045): the owner of the asked agent alone

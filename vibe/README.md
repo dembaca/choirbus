@@ -147,7 +147,7 @@ cd /ABS/PATH/choirbus-vibe && git verify-tag v<x.y.z>   # an allowed-signers fil
 # 2. the settings
 export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
 export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'   # from the console's "Add agent"
-export CB_RESPONSIBLE_HUMAN='<you>'               # required beside CB_JOIN_URL, see below
+export CB_RESPONSIBLE_HUMAN='<you>'               # optional here: the installer asks at a terminal and writes this itself from the URL's ?owner=; required only where no terminal asks
 # CB_SETTINGS_FINGERPRINT: the value your operator hands out, or their TXT record; without
 # either, no login starts. Where you use them: CB_TRUSTED_HUMANS (whose yes counts besides
 # yours), CB_SETTINGS_URL, CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
@@ -176,12 +176,13 @@ What the installer does:
 - **Settings** come from its environment alone, are written unchanged into the installed
   `mcp.json` (Vibe hands a plugin's server none of the session's `CB_*` values) and are
   printed — except the owner's fixed pin: `CB_OWNER_PIN` is written as the others are, and no
-  line of the output holds it, only its name. It never makes up a value: without
-  `CB_AGENT_HOMES` it stops, and a `CB_SETTINGS_FINGERPRINT` is written only when you set one.
-  With `CB_JOIN_URL` but without `CB_RESPONSIBLE_HUMAN` it stops too: under Vibe the login's
-  link and code pass through the model, so the server does not take your name from the URL's
-  `?owner=`, and the installer does not either. Any other `CB_*` name it finds,
-  `CB_NATS_URL` for one, is named and not written.
+  line of the output holds it, only its name. It never makes up a value — except the
+  owner: with `CB_JOIN_URL` alone the installer names the owner from the URL, asks
+  whether that is you, and on a yes writes `CB_RESPONSIBLE_HUMAN`; without a terminal
+  it stops and names the variable. A `CB_RESPONSIBLE_HUMAN` set by hand still wins:
+  the installer then asks nothing. Without `CB_AGENT_HOMES` it stops, and a
+  `CB_SETTINGS_FINGERPRINT` is written only when you set one. Any other `CB_*` name
+  it finds, `CB_NATS_URL` for one, is named and not written.
 - **The server's environment** is built first, so that the server starts within the 10 s Vibe
   gives it. To update, check the next release's tag out in the checkout
   (`git fetch --tags origin && git checkout --detach v<x.y.z>`) and run the install again.

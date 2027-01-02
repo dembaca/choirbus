@@ -478,7 +478,24 @@ PROVEN = {
         # record changed: the tags pass again
         # A person's post waits for no read made for other posts: the walk reaches what that changed; no reader
         # of a bridge record changed: the tags pass again
-        "bf78e5bfdafd81a40e028046d1f1c70a87ce06b99c89a798d587ecbfe2fcaeed",
+        # 0.135.0 (#1908's neighbour, presence decode order): `_take_presence` decodes the body before it
+        # notes the number, which this walk reaches through natsbus; no reader of a bridge record changed:
+        # the tags pass, only the digest moves (from 8cde9b18…)
+        # #1892 (the mandate splits A1-A3): `_judge`, `_signed` and `held`, which this walk reaches, moved into
+        # their stage helpers; no reader of a bridge record changed: the tags pass again, only the digest moves
+        # the `_check` split (moves only, the same guards in the same order): this walk reaches
+        # `_check` through `requests.request`, `NatsBus` and `encode`, whose callees moved into
+        # helpers, so only the digest moves; no reader of a bridge record changed: the tags pass again
+        # #1892 (0.135.0): the history cache split into its helpers and the cold range that ended
+        # as an error without a cursor is not kept, both in the modules this walk reaches through
+        # history_cache; no reader of a bridge record changed: the tags pass again
+        # #1892 (0.135.0): _set_status split into its helpers, which this walk reaches through
+        # lease.py; no reader of a bridge record changed: the tags pass again
+        # the 0.135.0 splits above together with those of _event_items and departed: recomputed with
+        # the release tags fetched: the tags pass
+        # the bus loops' waits with asyncio.timeout, which this walk reaches; no reader of a bridge
+        # record changed: the tags pass again
+        "dbc9c38a9f0e669040976772808fa2984f99b41db5e5505a0f12f888271674a1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
