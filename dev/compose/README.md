@@ -22,10 +22,14 @@ rows; what fails or does not run, and why, is at the end of this file.
 **On Linux** nothing else is needed: `seed.sh` writes `DEV_RUN_AS` with your own uid and gid
 into `.env`, and the login service, the bridge and the console run as that user instead of
 their image's own (uid 65532), so they can read `secrets/`, which is 0600 of yours — a
-mounted file keeps its owner and mode on Linux, while Docker Desktop hides that. Without the
-line, an `.env` from before or a stack between two seeds, they run as the image's user, as
-on a Mac. Every key and seed stays 0600: opening them for others is no way, since the bridge
-refuses a signing key that others can read or own.
+mounted file keeps its owner and mode on Linux, while Docker Desktop hides that. `docker
+compose` reads the line whenever it makes the containers anew, so a checkout seeded before it
+takes one `./seed.sh --up`; the next seed rewrites it with the ids of whoever seeds there.
+Without the line — an `.env` from before, a stack between two seeds, or a Mac, which writes
+none — they run as the image's user. Seeded as root it is not written either, and `seed.sh`
+says so in one line: root's files are root's, and a stack is seeded by the person who uses it.
+Every key and seed stays 0600: opening them for others is no way, since the bridge refuses a
+signing key that others can read or own.
 
 ## Start
 
@@ -74,7 +78,8 @@ DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up     # project choirbus-dev-b, eve
   `http://127.0.0.1:8181/realms/bus`, NATS on `4322`, the console on `8847`. Pick a multiple
   of 100 that no other stack uses.
 - **Where they live:** `seed.sh` keeps both in `.env` as `DEV_STACK`, `COMPOSE_PROJECT_NAME`,
-  `DEV_PORT_OFFSET` and one `DEV_PORT_*` line per port. `docker compose`, `dir.sh`,
+  `DEV_PORT_OFFSET`, one `DEV_PORT_*` line per port and — on Linux, as this file's opening
+  paragraph says — `DEV_RUN_AS` with the ids of whoever seeds. `docker compose`, `dir.sh`,
   `smoke.py` and `opencode-469.sh` read them there, and the loopback proxy listens on the
   same ports in its namespace (`{$DEV_PORT_KC}` in the Caddyfiles). A port line edited by
   hand stays until the offset changes.

@@ -91,9 +91,18 @@ export COMPOSE_PROJECT_NAME
 
 # The three services this checkout builds run as the person who seeds: on Linux a mounted file
 # keeps its owner and mode, and secrets/ is 0600 of this user, so the images' own user (uid
-# 65532) could not read it (Docker Desktop hides that). Rewritten each run: a stack moved to
-# another machine belongs to whoever seeds it there. compose.yml keeps 65532 when it is absent.
-env_set DEV_RUN_AS "$(id -u):$(id -g)"
+# 65532) could not read it (Docker Desktop hides that, so a Mac writes no line and stays as it
+# was). Rewritten each run: a stack moved to another machine belongs to whoever seeds it there.
+# compose.yml keeps 65532 when it is absent, and docker compose reads the line whenever it makes
+# the containers anew. Root gets none: root's files are root's, and a stack is seeded by the
+# person who uses it.
+if [ "$(uname -s)" = Linux ]; then
+    if [ "$(id -u)" = 0 ]; then
+        say "seeded as root: no DEV_RUN_AS, run ./seed.sh as the person who will use the stack"
+    else
+        env_set DEV_RUN_AS "$(id -u):$(id -g)"
+    fi
+fi
 
 # The quick start profile is one line in .env, which docker compose reads wherever it runs
 # here (smoke.py, dir.sh): COMPOSE_FILE with compose.quickstart.yml laid over compose.yml.
