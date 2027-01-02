@@ -231,7 +231,7 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         # the asks compare the anchor of the login's own record (RT-6.43 step 6)
         with mock.patch.object(view.fleet, "asks", return_value=[]) as asks:
             assert view.asks() == []
-        asks.assert_called_once_with("ann~k")
+        asks.assert_called_once_with("ann~k", operator=False)
         # another consumer's presence is dropped too: the first name is pinned
         await cb(online("agent-b", ack("another-consumer", 4)))
         assert [c["name"] for c in view.fleet.cards()] == ["agent-a"]

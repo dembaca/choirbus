@@ -1,5 +1,5 @@
 import { ExternalLink } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { AgentCard, ConsoleApi, Operator, Post, ThreadPage } from "../api/types"
 import { HttpError, Unavailable, homeClosed, notMemberLock } from "../api/http"
 import { clock } from "../clock"
@@ -240,7 +240,7 @@ function threadNotes(pages: ThreadPage[], posts: Post[],
  * marked read over every page, also from a Try again behind pages that came,
  * and only when the reader's name changes is the thread read anew — never at
  * every read of `/v1/me`. */
-export function ThreadView({ api, threadId, cards = [], askId = null, operator = null, onRead, onFail }: {
+export function ThreadView({ api, threadId, cards = [], askId = null, operator = null, onRead, onFail, chatLine }: {
   api: ConsoleApi
   threadId: string
   /** The flock: the posts' authors show their cards' names (#796). */
@@ -253,6 +253,8 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
   /** The replies by others now in the thread, which the operator has seen. */
   onRead?: (ask: string, others: number) => void
   onFail: Fail
+  /** A line in place of the chat's link below the box, given that link or null while none is known. */
+  chatLine?: (link: string | null) => ReactNode
 }) {
   const { pages, failed, held, busy, chatLink, next, more, retry } =
     useThreadRead(api, threadId, askId, operator, onRead, onFail)
@@ -275,7 +277,7 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
           && <button type="button" className="thread__more" disabled={busy || held} onClick={retry}>Try again</button>}
       </section>
       {/* the chat's link stands below the box, its symbol for other sites after its words */}
-      {chatLink && <a className="thread__chat-btn" href={chatLink} target="_blank" rel="noreferrer">
+      {chatLine ? chatLine(chatLink) : chatLink && <a className="thread__chat-btn" href={chatLink} target="_blank" rel="noreferrer">
         Open in chat <ExternalLink size={13} aria-hidden="true" />
       </a>}
     </>

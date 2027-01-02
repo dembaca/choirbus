@@ -224,7 +224,10 @@
 .approvals-class { font-weight: 500; }
 .approvals-example { color: var(--muted); }
 .approvals-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.approvals-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--ask-text); }
+.approvals-missing, .approvals-answer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); }
+.approvals-missing { color: var(--ask-text); }
+/* what came of "Send again", right beside the button */
+:is(.approvals-missing, .approvals-answer) .homes-note { margin-left: auto; }
 .approvals-home select { font: inherit; }
 /* under its label in another's home too, where the section spans the row */
 .approvals-home .approvals-buttons { justify-content: flex-start; }

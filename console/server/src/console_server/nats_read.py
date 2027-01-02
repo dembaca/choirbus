@@ -405,11 +405,12 @@ class View:
             return self.reader.anchor or self.sender_anchor
         return self.reader.anchor
 
-    def asks(self) -> list[dict[str, Any]]:
+    def asks(self, *, operator: bool = False) -> list[dict[str, Any]]:
         """The open asks this session's consumers delivered (RT-6.43 step 6): "for me" and
         "may answer" compare the operator's anchor from the login's own record, never the
-        login name; n/a until that record came."""
-        rows = self.fleet.asks(self.anchor())
+        login name; n/a until that record came. `operator`: the session's person is in the
+        operators group, which a remark needs (`remarks.may_write`)."""
+        rows = self.fleet.asks(self.anchor(), operator=operator)
         if self.fleet.synced:
             shown = {row["id"] for row in rows}
             self.fleet.sent_answers = {k: v for k, v in self.fleet.sent_answers.items() if k in shown}

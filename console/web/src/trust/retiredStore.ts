@@ -1,4 +1,4 @@
-/** The homes this browser has seen as retired (RT-6.52 step 1b, #1797), kept per anchor. From 0.135.0 `GET /v1/homes`
+/** The homes this browser has seen as retired (RT-6.52 step 1b, #1797), kept per anchor. From 0.134.0 `GET /v1/homes`
  * names them in `retired_names` (#1859); an older login service lists an
  * own retired home only until its term ends, and a home gone from the list may as well be one the person was
  * removed from. A browser that refuses storage keeps none. */
