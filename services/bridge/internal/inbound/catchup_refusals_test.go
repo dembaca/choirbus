@@ -51,10 +51,10 @@ func TestAWatermarkThatCannotBeReadIsNoFirstStart(t *testing.T) {
 }
 
 // RT-6.42 step 1 and ADR-016 decision 4: a home whose channel cannot be read is bound to none, so nothing live
-// is taken from that channel; once the check passes it is bound and caught up, and live posts are taken again.
-// The binding is one lock, not the only one: every live post asks the channel's check itself (allowed), which is
-// what TestAHomeThatIsNotPublicTakesNothingFromAnOpenChannel pins. The retry here is the home's first successful
-// start, so it writes the watermark and carries nothing from before it - that is the other rows' business.
+// is taken from that channel while it is unbound. When the check passes, the retry binds the home, and that
+// first successful start writes the watermark: the next post carried is the one sent once bound, not the one
+// sent while unbound. The binding is one lock, not the only one: every live post asks the channel's check
+// itself (allowed), which is what TestAHomeThatIsNotPublicTakesNothingFromAnOpenChannel pins.
 func TestAHomeWhoseChannelCannotBeReadTakesNothingLive(t *testing.T) {
 	r := newRig(t, nil)
 	channel := "/teams/name/team/channels/name/home"
