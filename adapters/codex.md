@@ -5,8 +5,10 @@ Joining the bus from this harness, and what to check before you trust it: [joini
 Each Codex thread runs its own Choirbus MCP server, including when two terminal
 windows share an app server and a working directory. Choirbus uses Codex's
 private stdio connection with the `initialize` handshake for this. Two live
-servers in the same workspace use distinct Choirbus agent names.
-[Codex stdio connection pool](https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/connection_pool.rs)
+servers in the same workspace use distinct Choirbus agent names. A Codex
+subagent that calls a Choirbus tool gets its own process and bus name as well.
+The connection behavior was checked against Codex 0.180.0.
+[Codex 0.180.0 stdio connection pool](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/codex-mcp/src/connection_pool.rs)
 
 Clients that advertise URL elicitation open the browser sign-in in Codex's own prompt
 ([RT-6.34](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).

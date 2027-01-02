@@ -25,8 +25,8 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from mcp.server import runner as mcp_runner
 from mcp.server.mcpserver import Context, Image, MCPServer
-from mcp.server.runner import _replay_from_opening_request
 from mcp.shared.exceptions import MCPError
 from mcp_types import (CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, INVALID_REQUEST, PROTOCOL_VERSION_META_KEY,
                        BlobResourceContents, EmbeddedResource, InputRequiredResult)
@@ -1519,14 +1519,19 @@ def _envelope(params: Mapping[str, Any]) -> Mapping[str, Any] | None:
 
 def _check_codex_thread(params: Mapping[str, Any]) -> None:
     """Bind on the first tagged Codex tool call, even before a lifecycle hook runs."""
-    if stats.harness(_client_kind) != "codex" or params.get("name") == "codex_turn":
+    if params.get("name") == "codex_turn":
         return  # the hook checks both its thread argument and the metadata
     meta = params.get("_meta")
     session_id = meta.get("threadId") if isinstance(meta, Mapping) else None
-    if isinstance(session_id, str):
-        thread = codexwake.thread_id(session_id, meta)
-        if thread and not _codex_listener.bind(thread):
-            raise MCPError(code=INVALID_REQUEST, message=_CODEX_SHARED)
+    thread = codexwake.thread_id(session_id, meta) if isinstance(session_id, str) else ""
+    if _codex_thread_conflict(thread):
+        raise MCPError(code=INVALID_REQUEST, message=_CODEX_SHARED)
+
+
+def _codex_thread_conflict(thread: str) -> bool:
+    if not thread or not (_codex_listener.thread or stats.harness(_client_kind) == "codex"):
+        return False
+    return not _codex_listener.bind(thread)
 
 
 async def _note_client(ctx: Any, call_next: Any) -> Any:
@@ -2322,15 +2327,11 @@ async def bus_info() -> str:
 async def codex_turn(ctx: Context, event: codexwake.Turn, session_id: str) -> str:
     """Only for the Codex plugin's lifecycle hooks (RT-6.2)."""
     api = _hook_api
-    if stats.harness(_client_kind) != "codex":
-        return "{}"
     params = ctx.request_context.params or {}
     thread = codexwake.thread_id(session_id, params.get("_meta"))
-    if not thread:
-        return "{}"
-    if not _codex_listener.bind(thread):
+    if _codex_thread_conflict(thread):
         raise ToolError(_CODEX_SHARED)
-    if api is not None and not lease.has_left():
+    if thread and _codex_listener.thread == thread and api is not None and not lease.has_left():
         since = int(time.time() * 1000)
         _codex_listener.turn(event, lambda: api.codex_wake(since, _codex_waiting))
     return "{}"
@@ -6258,17 +6259,34 @@ def _leave_channel_mode(client: str) -> None:
 async def _serve_plain_stdio(low: Any, read_stream: Any, write_stream: Any) -> None:
     """Decline a Codex modern probe before the SDK commits the pipe to that era (#1909)."""
     opts = low.create_initialization_options()
-    async with _replay_from_opening_request(read_stream) as (first, replayed):
-        meta = _envelope(first.params or {}) if first is not None and first.method != "initialize" else None
-        name = _client_name(meta.get(CLIENT_INFO_META_KEY)) if meta is not None else None
-        if name is None or stats.harness(name) != "codex":
-            await low.run(replayed, write_stream, opts)
+    replay_opening = getattr(mcp_runner, "_replay_from_opening_request", None)
+    if replay_opening is None:
+        log.warning("stdio client unknown: private initialize handshake (SDK opening replay unavailable)")
+        await _serve_private_stdio(low, read_stream, write_stream, opts)
+        return
+    async with replay_opening(read_stream) as (first, replayed):
+        if first is None:
+            await write_stream.aclose()
             return
-        async with low.lifespan(low) as state:
-            await channel.serve_handshake_only(
-                low, replayed, write_stream, lifespan_state=state, init_options=opts,
-                modern_refusal="Choirbus needs the initialize handshake for a private Codex stdio connection",
-            )
+        params = first.params or {}
+        meta = _envelope(params) if first.method != "initialize" else None
+        info = params.get("clientInfo") if meta is None else meta.get(CLIENT_INFO_META_KEY)
+        name = (_client_name(info) or "").strip()
+        if meta is not None and (not name or stats.harness(name) == "codex"):
+            log.info("stdio client %r: private initialize handshake", (name or "unknown")[:64])
+            await _serve_private_stdio(low, replayed, write_stream, opts)
+        else:
+            log.info("stdio client %r: %s", (name or "unknown")[:64],
+                     "modern SDK discovery" if meta is not None else "SDK initialize handshake")
+            await low.run(replayed, write_stream, opts)
+
+
+async def _serve_private_stdio(low: Any, read_stream: Any, write_stream: Any, opts: Any) -> None:
+    async with low.lifespan(low) as state:
+        await channel.serve_handshake_only(
+            low, read_stream, write_stream, lifespan_state=state, init_options=opts,
+            modern_refusal="Choirbus needs the initialize handshake for a private stdio connection",
+        )
 
 
 async def _run_stdio() -> None:
