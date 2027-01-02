@@ -299,8 +299,12 @@ export interface BuildInfo {
  * page show of it. */
 export type RoleName = "crown" | "reviewer"
 /** A role symbol's state (RT-6.70 step 11), `why` a word for the tooltip, `note` the coordinator's reason for a
- * decline; `until`, `at` in ms: the end, and for `lapsed` when the home's switch was first seen off after the wish. */
-export interface RoleMark { state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string; at?: number }
+ * decline; `until`, `at` in ms: the end, and for `lapsed` when the home's switch was first seen off after the wish.
+ * With `holder_old`: `holder`, the shown name of the home's coordinator, and `needs`, the release it must run first. */
+export interface RoleMark {
+  state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string; at?: number
+  holder?: string; needs?: string
+}
 /** `mine`: the reader may click the symbols (their own agent in a home they own). */
 export interface CardRoles { mine: boolean; crown: RoleMark | null; reviewer: RoleMark | null }
 /** `POST /v1/fleet/wish`: the owner's wish for one of their own agents. */
