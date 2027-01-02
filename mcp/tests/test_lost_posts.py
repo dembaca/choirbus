@@ -475,7 +475,12 @@ async def test_a_renewal_whose_drain_ran_out_of_time_is_not_lost(rig: Rig, monke
     _renew(bob)
     await until(lambda: bob._nc not in (None, old) and bob.connected, timeout=5, what="the renewal")
     await asyncio.sleep(2.5)
-    assert [h.get("lost", False) for h in hellos] == [False]
+    lost = [h.get("lost", False) for h in hellos]
+    # The renewal's own hello says not lost; a presence delivery in flight on the old connection
+    # when the drain ran out of time is gone (ack none, natsbus.py DRAIN_SEC comment) and its gap
+    # adds the safe reconnect as lost (_presence_gap), so a second hello may say lost.
+    assert lost[0] is False
+    assert lost in ([False], [False, True])
 
 
 async def test_a_first_connect_that_failed_sends_no_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
