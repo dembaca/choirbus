@@ -232,6 +232,27 @@ def test_the_urls_owner_is_the_expected_owner_on_the_environment_path(tmp_path):
     assert hostjoin.info(env)["owner"] == "alice" and hostjoin.info(env)["owner_from"] == "url"
 
 
+@pytest.mark.parametrize(("client", "noted"), [("opencode", True), ("claude-code", False), ("pi", False), ("", False)])
+def test_bus_info_says_one_opencode_service_serves_one_installation(tmp_path, monkeypatch, client, noted):
+    """#1335: under OpenCode every project's MCP server gets the service's CB_JOIN_URL."""
+    monkeypatch.setattr(stats, "_client_name", client)
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    note = hostjoin.info({"CB_JOIN_URL": URL}).get("note")
+    assert (note == hostjoin.ONE_SERVICE.format(name="CB_JOIN_URL")) is noted
+
+
+@pytest.mark.parametrize(("client", "noted"), [("opencode", True), ("claude-code", False)])
+def test_bus_info_says_it_for_a_settings_url_alone_too(tmp_path, monkeypatch, client, noted):
+    """#1335: CB_SETTINGS_URL is the service's environment just as much; nothing is set for it."""
+    monkeypatch.setattr(stats, "_client_name", client)
+    env = {"CB_SETTINGS_URL": "https://console.example.org"}
+    boot(env, tmp_path)
+    note = hostjoin.info(env)["note"]
+    assert note.startswith("no join URL is set")
+    assert note.endswith(hostjoin.ONE_SERVICE.format(name="CB_SETTINGS_URL")) is noted
+    assert "CB_JOIN_URL" not in env
+
+
 def test_the_urls_owner_goes_first_among_the_trusted_humans(tmp_path):
     env = {"CB_JOIN_URL": URL, "CB_TRUSTED_HUMANS": "bob"}
     assert boot(env, tmp_path).reason == ""

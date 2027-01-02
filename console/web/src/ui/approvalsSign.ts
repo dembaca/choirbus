@@ -38,14 +38,14 @@ function statesOf(data: HomesAnswer | null): { retired: Set<string>; live: Set<s
     ...(data.member ?? []).map((h) => ({ name: h.name, retired: h.state === "retired" })),
   ]
   const names = (retired: boolean) => new Set(rows.filter((h) => h.retired === retired).map((h) => h.name))
-  return { retired: names(true), live: names(false) }
+  return { retired: new Set([...names(true), ...(data?.retired_names ?? [])]), live: names(false) }
 }
 
 /** The answers already written down, each with the anchor. Once per answer: two tabs that read at different times
  * would else undo each other's mark at every render. */
 const noted = new WeakMap<HomesAnswer, string>()
 
-/** Gone: a home the answer lists as retired, and one this browser has seen listed so (`retiredStore.ts`) that the
+/** Gone: a home the answer lists as retired or names in `retired_names`, and one this browser has seen listed so (`retiredStore.ts`) that the
  * answer does not list as active again. A home that is merely in no list is not gone. */
 export function goneHomes(data: HomesAnswer | null, anchor: string): Gone {
   const { retired, live } = statesOf(data)

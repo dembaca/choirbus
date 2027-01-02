@@ -270,9 +270,8 @@ def test_under_tls_only_no_cache_is_written_or_read(store):
     run({"CB_SETTINGS_URL": URL}, store, zone(f"v=cb1 fp={FP}"))  # a cache from a checked start
     assert store.load(ANSWER) is not None
     store.delete(ANSWER)
-    store.delete(hostsettings.ANSWER_ENTRY)  # the single one too, which a start copies (RT-6.57)
     run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"))
-    assert store.load(ANSWER) is None and store.load(hostsettings.ANSWER_ENTRY) is None  # none written under tls-only
+    assert store.load(ANSWER) is None  # none written under tls-only
     run({"CB_SETTINGS_URL": URL}, store, zone(f"v=cb1 fp={FP}"))
     state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"), silent())
     assert state.source == "none" and hostsettings.gate()

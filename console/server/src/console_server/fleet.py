@@ -216,6 +216,10 @@ class Fleet:
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
     # RT-6.70: the owners' wishes, the holders' role records and the reviewers' `review`
     _roles: roles_view.RoleBook = field(default_factory=roles_view.RoleBook)
+    # the open notices of before the view was last cleared, until each comes again
+    _rebuilding: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
+    # notice keys a confirmed record or a delete was delivered for, the newest NOTICE_MAX
+    _confirmed: dict[str, None] = field(default_factory=dict)
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     wishes: bool = True   # the wish route can answer (CB_CONSOLE_DIRECTORY_API set): else no card is `mine`
     # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
@@ -258,33 +262,9 @@ class Fleet:
         at, mono = self.last_server_now_wall
         return max(self._server_now, at + (time.monotonic() - mono))
 
-    def on_delivery(self, subject: str, data: bytes, reply: str | None,
-                    stream: str, consumer: str, anew: bool = False) -> bool:
-        """One delivery of the presence consumer: ``True`` when something in
-        the fleet changed. Anything without this consumer's JetStream
-        metadata is dropped, as NatsBus drops it."""
-        ack = parse_ack(reply, stream, consumer)
-        if ack is None:
-            return False
-        self.last_delivery_at = time.monotonic()
-        self._see(ack.time)
-        if anew:   # the caller's Dedupe says so; a step back in the sequence alone does not (#1767)
-            self._reset_anew()
-        if ack.pending == 0:
-            self.synced = True
-            self.last_sync_at = time.monotonic()
-        try:
-            return self._route(subject.split("."), data, ack)
-        except Exception:
-            # One unreadable message never ends the view (as NatsBus logs it);
-            # a record outside the rules is dropped whole, counted, not shown.
-            if self.count is not None:
-                self.count()
-            return False
-
-    def _reset_anew(self) -> None:
-        """The consumer was made anew (here: the console reconnected):
-        remembered claims may not be in the replay. Forget them; the asks
+    def _forget_claims_and_asks(self) -> None:
+        """The consumer was made anew (here: the console reconnected) or a new login is in
+        use (#1491): remembered claims may not be in the replay. Forget them; the asks
         too: the new consumer may no longer cover a channel the person
         lost, and its record would linger until it ran out (RT-6.43 step 6).
         The machine records stand (#1623): the replay re-delivers every one, and an
@@ -297,6 +277,42 @@ class Fleet:
         self._refused.clear()
         self._roles.clear()
         self.synced = False
+
+    def forget(self) -> None:
+        """A new login is in use (#1491): what its consumers rebuild from the last records goes."""
+        self._forget_claims_and_asks()
+        self._forget_notices()
+
+    def _forget_notices(self) -> None:
+        """The notices are read anew: what was open stays confirmable until it comes again."""
+        self._rebuilding.update(self._notices)
+        self._notices.clear()
+        while len(self._rebuilding) > NOTICE_MAX:
+            del self._rebuilding[next(iter(self._rebuilding))]
+
+    def on_delivery(self, subject: str, data: bytes, reply: str | None,
+                    stream: str, consumer: str, anew: bool = False) -> bool:
+        """One delivery of the presence consumer: ``True`` when something in
+        the fleet changed. Anything without this consumer's JetStream
+        metadata is dropped, as NatsBus drops it."""
+        ack = parse_ack(reply, stream, consumer)
+        if ack is None:
+            return False
+        self.last_delivery_at = time.monotonic()
+        self._see(ack.time)
+        if anew:   # the caller's Dedupe says so; a step back in the sequence alone does not (#1767)
+            self._forget_claims_and_asks()
+        if ack.pending == 0:
+            self.synced = True
+            self.last_sync_at = time.monotonic()
+        try:
+            return self._route(subject.split("."), data, ack)
+        except Exception:
+            # One unreadable message never ends the view (as NatsBus logs it);
+            # a record outside the rules is dropped whole, counted, not shown.
+            if self.count is not None:
+                self.count()
+            return False
 
     def _route(self, t: list[str], data: bytes, ack: Any) -> bool:
         """One accepted delivery, routed by its subject: ``False`` where no route takes it."""
@@ -1233,14 +1249,14 @@ class Fleet:
         self._see(ack.time)
         if anew:
             # the consumer made anew (a reconnect): it delivers every record again
-            self._notices.clear()
+            self._forget_notices()
         t = subject.split(".")
         op = (headers or {}).get("KV-Operation", "")
         try:
             _notice_subject(t)
             owner, key = t[2], t[3]
             if op in ("DEL", "PURGE"):
-                return self._notices.pop(key, None) is not None
+                return self._drop_notice(key, confirmed=True)
             if op:
                 raise ValueError("an unknown operation")
             record = notices.decode_record(data, key)
@@ -1259,11 +1275,26 @@ class Fleet:
         """An open record kept until its exp or its owner's word; over the cap the oldest
         ``iat`` goes (RT-6.34). ``True`` when the open notices changed."""
         if record.state != "open" or record.exp <= self.server_now:
-            return self._notices.pop(key, None) is not None
+            return self._drop_notice(key, confirmed=record.state != "open")
+        self._confirmed.pop(key, None)
+        self._rebuilding.pop(key, None)
         self._notices[key] = (owner, record)
         while len(self._notices) > NOTICE_MAX:
             del self._notices[min(self._notices, key=lambda k: self._notices[k][1].iat)]
         return True
+
+    def _drop_notice(self, key: str, confirmed: bool) -> bool:
+        """Remove a notice; `confirmed` when the server said so. True when an open one went."""
+        if confirmed:
+            self._confirmed[key] = None
+            while len(self._confirmed) > NOTICE_MAX:
+                del self._confirmed[next(iter(self._confirmed))]
+        self._rebuilding.pop(key, None)
+        return self._notices.pop(key, None) is not None
+
+    def notice_confirmed(self, key: str) -> bool:
+        """Whether a confirmed record or a delete for key was delivered."""
+        return key in self._confirmed
 
     def _own_notices(self, anchor: str | None) -> dict[str, notices.NoticeRecord]:
         """The open notices of the operator's anchor (subject form); one of another anchor is
@@ -1288,6 +1319,20 @@ class Fleet:
         """The keys of the operator's open notices, oldest first (what "Seen all" confirms)."""
         own = self._own_notices(anchor)
         return [k for k, _r in sorted(own.items(), key=lambda kv: kv[1].iat)]
+
+    def _rebuilding_keys(self, anchor: str | None) -> list[str]:
+        want = notices.anchor_key(anchor) if anchor else None
+        now = self.server_now
+        return [k for k, (owner, r) in self._rebuilding.items() if owner == want and r.exp > now]
+
+    def notice_confirmable(self, anchor: str | None, key: str) -> bool:
+        """Whether key is an open notice of the operator's own anchor, or was one when the view
+        was cleared and has not come again yet."""
+        return self.notice_open(anchor, key) or key in self._rebuilding_keys(anchor)
+
+    def confirmable_notice_keys(self, anchor: str | None) -> list[str]:
+        """What "Seen all" confirms: those not read again yet, then the open ones."""
+        return self._rebuilding_keys(anchor) + self.open_notice_keys(anchor)
 
     def notices(self, anchor: str | None) -> list[dict[str, Any]]:
         """The theft notices for the operator (RT-6.34, the ADR-015 addition of 2026-11-29),

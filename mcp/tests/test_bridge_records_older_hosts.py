@@ -501,7 +501,9 @@ PROVEN = {
         # #1881: `approvals.signer_of` (an approval's own signer, read without a check), which the walk reaches
         # from here; no reader of a bridge record changed: the tags pass again
         # merged chain/0135-answers into trial/0135-all: both sides above, recomputed: the tags pass
-        "b1746c6dc1b476828519fc5def2c965be32678d8522e3a35377c4fea75ae6680",
+        # #1841 and #1335 on dev: host code the walk reaches changed; no reader of a bridge record did: the tags pass
+        # merged chain/0135-jm53 into trial/0135-all: both sides above, recomputed: the tags pass
+        "0f7afd9ffdd4e0b125323502a93cfca358299a016ed6b6ad3c1caf55ce4fd6ae",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -528,6 +530,10 @@ PROVEN = {
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
         "ed89d29e46945e2887eecb521a3b86cb94e7de8241ebaa574a7858be656a7b78",
+    # #1841: a history answer with `agent_reactions`; its older readers' rows are
+    # test_history_agent_reactions_older_hosts.py
+    "bridge_records/history_agent_reactions.json":
+        "a28e52506205ea8efa27ea4a13c16e8722a6a46e7338fd60f1134697e3f1c437",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
     # ADR-046: the history answer's result with `copies` and `notes`; its rows are test_history_answer_older_hosts.py's

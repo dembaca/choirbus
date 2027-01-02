@@ -116,6 +116,8 @@ steps 8 to 14). What the build decided where the text above left it open:
   with the gate closed and asserts that none makes a client, a NATS bus or a
   login, so a tool added later is covered.
 - **The cache and the confirmed set.** `served_answer` and `served_confirmed`
+  (one pair per console since 0.130.0, ADR-038 point 5; the single entries are no longer
+  written from 0.135.0)
   in the login's file store (`keystore.HostFile`); the cache is written only
   after an answer that matched, read only when the console does not answer,
   only for the same URL, and checked against the given fingerprints like a

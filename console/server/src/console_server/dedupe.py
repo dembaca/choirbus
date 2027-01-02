@@ -9,6 +9,18 @@ from choirbus.natsbus import parse_ack
 SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
 
 
+def _add(ranges: list[tuple[int, int]], first: int, last: int) -> None:
+    """Put `first` to `last` into sorted ranges of whole numbers, joining what touches."""
+    at = len(ranges)
+    while at and ranges[at - 1][0] > last + 1:
+        at -= 1
+    end = at
+    while at and ranges[at - 1][1] >= first - 1:
+        at -= 1
+        first, last = min(first, ranges[at][0]), max(last, ranges[at][1])
+    ranges[at:end] = [(first, last)]
+
+
 def consumer_of(reply: str | None) -> str:
     """The consumer named in a JetStream delivery's reply subject, or ''."""
     t = (reply or "").split(".")
@@ -36,7 +48,12 @@ class Dedupe:
     back onto what another connection already read is no consumer made anew.
 
     ``anew`` says whether the delivery just taken is the first of a consumer made
-    anew: the readers forget on that word alone."""
+    anew: the readers forget on that word alone.
+
+    ``gap`` says whether the current run misses a consumer sequence (#1491): the server counts
+    every delivery of a consumer from 1, so a number up to the highest read that came on no
+    connection went missing, at the start of the run as in its middle. A late delivery fills its
+    hole, and a new run forgets the holes of the one before."""
 
     def __init__(self) -> None:
         self.consumer = ""
@@ -47,10 +64,15 @@ class Dedupe:
         self._last_cseq = 0
         self._run = 0
         self._on: dict[int, tuple[int, int]] = {}   # per connection: its run and last consumer sequence
+        self._got: list[tuple[int, int]] = []       # the run's consumer sequences, as sorted ranges
+        # a moved connection's, apart until they prove to be the current consumer's
+        self._apart: dict[int, list[tuple[int, int]]] = {}
 
     def join(self, conn: int) -> None:
         """A connection is about to subscribe: what it gets follows what was read."""
         self._on.pop(conn, None)
+        for moved in list(self._apart):
+            self._settle(moved)
         self._moved.clear()                         # a renewal later, no late delivery is left
         self._on[conn] = (self._run, self._last_cseq)
         if len(self._on) > 8:                       # the oldest connections are long closed
@@ -62,6 +84,8 @@ class Dedupe:
         cseq = key[0]
         run, last = self._on.get(conn, (self._run, 0))
         repeat = conn in self._moved and key in self._seen_set   # a moved one catching up
+        if conn in self._moved and cseq <= last:
+            self._apart.pop(conn, None)             # what it read before was the old consumer's
         if cseq <= last and not repeat:
             run += 1
         self._on[conn] = (run, cseq)
@@ -84,8 +108,11 @@ class Dedupe:
             return ""                               # the tail of an older consumer
         if run > self._run:
             self._start(run, conn)
+        into = self._apart.setdefault(conn, []) if conn in self._moved else self._got
+        _add(into, key[0], key[0])
         if key in self._seen_set:
             self._moved.discard(conn)               # it reads what another did: the same consumer
+            self._settle(conn)
             return ""                               # the other connection's copy
         self._remember(key, conn)
         return consumer
@@ -120,6 +147,23 @@ class Dedupe:
             self._moved.add(newer)
         self._seen.clear()
         self._seen_set.clear()
+        self._got.clear()
+        self._apart.clear()
+
+    def _settle(self, conn: int) -> None:
+        """What a connection read apart counts with the rest."""
+        for first, last in self._apart.pop(conn, []):
+            _add(self._got, first, last)
+
+    @property
+    def gap(self) -> bool:
+        ranges = self._got
+        if self._apart:
+            ranges = list(ranges)
+            for more in self._apart.values():
+                for first, last in more:
+                    _add(ranges, first, last)
+        return len(ranges) > 1 or bool(ranges) and ranges[0][0] > 1
 
     def _remember(self, key: tuple[int, int], conn: int) -> None:
         if len(self._seen) == self._seen.maxlen:

@@ -124,6 +124,8 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		// a thread by its bus id, through the mirror's id map (#1629); never a nil
 		// *store.KV in the interface
 		hist.Copies, hist.PropsPrefix = kv, cfg.Prefix
+		// the agents behind a bot's 👀 (#1841)
+		hist.Reactions = kv
 		out.threadByBusID = true
 		wireNoteLines(ctx, d, hist)
 	}

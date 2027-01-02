@@ -36,7 +36,7 @@ this table is only the way in.
 |---|---|
 | `/login`, `/callback`, the login's key pair and its credential | RT-6.43 steps 1 and 2 |
 | `GET /v1/fleet` (server-sent events), and what a card carries | steps 3, 6, 16 and 17 |
-| the renewal, the end, and `/v1/me`'s `bus` | step 4 |
+| the renewal, a new login key after missing deliveries, the end, and `/v1/me`'s `bus` | step 4 |
 | `GET /v1/asks`, the ask cards, `/v1/threads/<id>` | steps 5 and 6 |
 | `GET /v1/stats?range=`, `GET /v1/agent-stats` | steps 7 and 8 |
 | `POST /logout` | step 9 |

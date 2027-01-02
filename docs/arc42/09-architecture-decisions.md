@@ -2888,6 +2888,13 @@ body still arriving could reset the connection and the client lost the answer. I
 first: the declared length, at most 256 KiB and at most 1 s in all. A refused request therefore keeps its place among
 the 64 connections for up to 1 s longer. A body past 256 KiB, or one still arriving after 1 s, is cut off as before.
 
+**Note 2026-12-29: a new login key after missing deliveries** (#1491). The console also notices a connection that was
+dead before a renewal, by a missing delivery number, and signs in once more with a new key; a notice counts as seen
+only when the server has confirmed it
+([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). The login service and the rights
+matrix stay unchanged. Chosen over a new login after every lost connection, which would replay where nothing was
+missing.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
@@ -5911,7 +5918,8 @@ the host tells them apart.
    level a captured console could also have a looser record signed while showing another (ADR-022's limits).
 10. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
    per home of their agents (one joined later signs until the record is sent there too; a home the console has seen as retired gets none
-   and is not named as lacking it, #1797, RT-6.52 step 1b). That home's agents, other members'
+   and is not named as lacking it, #1797, RT-6.52 step 1b; from 0.135.0 the login service names a person's retired homes in
+   `retired_names`, so a browser that missed the retirement knows it too, #1859, RT-6.50 step 4). That home's agents, other members'
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
@@ -9969,6 +9977,9 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    (named by the sha256 of the console's address, 16 characters spelled a–p as `keystore.refresh_entry` spells its hash), and `served_confirmed` names its
    console. For one release the old single entries are written as well and read only for their
    own console; an old `served_confirmed` without a console is compared with nothing.
+   *Addendum 2026-12-28 (#1335):* from 0.135.0 the single entries are no longer written; one
+   that is there is still copied to its console's entry. A host older than 0.130.0 sharing the
+   store gets no newer settings through them.
 6. **One device key per store.** The host's NATS user key (`nkey_seed`) stays one per store: each
    installation sees only its public part, which can link the device across installations;
    with one console per organisation that is accepted.
