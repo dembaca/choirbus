@@ -12,8 +12,9 @@ import { failureText, sender } from "./TrustParts"
 /** Where one record goes (point 10: once per home). `required`: an agent of theirs runs there, by the login
  * service's list, or the login may write the home without one (`waits`, #1902: the record waits there for an
  * agent), or nothing says that it may not (`useMyAgents.mayTake`); `other`: the further homes they own or belong to, where the login service refuses the publish (a
- * halted home, one beyond its bound, any home without an agent with a login service before 0.134.0). */
-export interface Targets { required: string[]; other: string[]; gone?: Gone }
+ * halted home, one beyond its bound, any home without an agent with a login service before 0.134.0). `unchecked`:
+ * no list of their agents says where one runs. */
+export interface Targets { required: string[]; other: string[]; gone?: Gone; unchecked?: boolean }
 
 export function targetsOf(homes: string[], mine: readonly MyAgent[] | null, waits: readonly string[] = []): Targets {
   const required = [...new Set([...(mine ?? []).map((a) => a.home), ...waits])].filter((h) => homes.includes(h))
@@ -75,10 +76,9 @@ export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone
 
 export type SignResult = Sent<SavedApprovals>
 
-/** What "Send again" says beside its button (RT-6.52 step 1b). None names a home: the line's list does. */
+/** What "Send again" says beside its button (RT-6.52 step 1b). */
 export const SENT = "Sent."
 export const ALREADY = "Already there."
-export const PASSED = "Refused: no agent of yours runs there."
 export const STOPPED = "Changed meanwhile: sending stopped."
 export const TOO_OLD = "Too old to send again. Renew it."
 export const NONE_KEPT = "Nothing was sent: this browser keeps no current setting."
@@ -100,13 +100,21 @@ export interface Delivery { envelope: string; iat: number; until: number; exp: n
  * says where nothing failed. */
 export interface Sent<R> { saved: R | null; problem: string | null; login: string | null; passed?: string[]; said?: string }
 
+/** A refusal that is no failure. It names the `refused` homes, which the line listed until now, once one of them leaves
+ * the list (`listed`), and says why only where a list of their agents tells (`unchecked`). */
+function refusal(refused: readonly string[], listed: readonly string[], unchecked = false): string {
+  const who = refused.every((home) => listed.includes(home)) ? "Refused" : `${refused.join(", ")} refused`
+  return unchecked ? `${who}.` : `${who}: no agent of yours runs there.`
+}
+
 /** A round of "Send again" with what it says: every click gets a word, also where nothing failed. `homes`: those that
  * lacked the record when the sending began. */
-export function answered<R>(got: Sent<R>, homes: readonly string[]): Sent<R> {
+export function answered<R extends Delivery>(got: Sent<R>, homes: readonly string[], now: number, unchecked?: boolean): Sent<R> {
   if (got.problem !== null) return got
   if (got.saved === null) return { ...got, said: STOPPED }
   if (homes.length === 0) return { ...got, said: ALREADY }
-  return { ...got, said: got.passed?.some((home) => homes.includes(home)) ? PASSED : SENT }
+  const refused = (got.passed ?? []).filter((home) => homes.includes(home))
+  return { ...got, said: refused.length === 0 ? SENT : refusal(refused, lacking(got.saved, now), unchecked) }
 }
 
 /** One home's send, waiting at the console's own limit (429 `rate`) and only there. `left`: the round ends with
@@ -282,5 +290,5 @@ export async function sendAgain(i: {
   return answered(await sendRecord({
     api: i.api, record: last, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
-  }), homes)
+  }), homes, i.now, i.targets.unchecked)
 }

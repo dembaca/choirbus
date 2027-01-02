@@ -44,9 +44,11 @@ export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
  * list is not read, the login service has no such route (an older one), or the list is older than 15
  * minutes (`listOld`). */
 export function agentIn(mine: Mine, home: string, now = Date.now()): boolean | undefined {
-  if (mine.agents == null || listOld(mine, now)) return undefined
-  return mine.agents.some((a) => a.home === home)
+  return agentsKnown(mine, now) ? mine.agents?.some((a) => a.home === home) : undefined
 }
+
+/** Whether the list says where her agents run: it was read and is not too old. */
+export const agentsKnown = (mine: Mine, now = Date.now()): boolean => mine.agents != null && !listOld(mine, now)
 
 /** How long a list of her agents says anything once it came: an agent's credential holds that long, so past
  * it every row may be gone and others may have come. */

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
 import { loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import type { ApprovalLevel } from "../trust/signedobj"
-import { answered, goneHomes, NONE_KEPT, sendAgain, signApprovals, stillLacking, targetsFor, TOO_OLD, type Gone, type SignResult } from "./approvalsSign"
+import { answered, goneHomes, NONE_KEPT, sendAgain, signApprovals, stillLacking, targetsFor, TOO_OLD, type Gone, type SignResult, type Targets } from "./approvalsSign"
 import { boxState, approvalNumbers, endedOf, NO_PICKS, pairHome, settingOf, statedNumber, turnsOff, type Picks, type Setting } from "./approvalsState"
 import { KeysChanged } from "../trust/unsigned"
 import { approvalsSignerOf } from "./TrustFollow"
@@ -20,6 +20,8 @@ export interface ApprovalsIn {
   mine?: readonly MyAgent[] | null
   /** The homes without an agent of theirs where the login service gives the login the right (#1902, `waitsIn`): the record waits there. */
   waits?: readonly string[]
+  /** `mine` is too old to say where an agent of theirs runs (`agentsKnown`). */
+  unchecked?: boolean
   /** What was read back from the bus (RT-6.52 step 1f). */
   own: Own
   now?: number
@@ -74,20 +76,21 @@ export function signerNow(me: Operator, view: KeysView | null): { key: string; r
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
-const targets = ({ data, mine, me, waits }: Signing) => targetsFor(data, mine, me.anchor ?? "", waits)
+const targets = ({ data, mine, me, waits, unchecked }: Signing): Targets =>
+  ({ ...targetsFor(data, mine, me.anchor ?? "", waits), unchecked: unchecked || mine == null })
 
 /** The number the next record goes above. */
 const toPass = ({ mine, own: { side } }: Signing): number =>
   Math.max(statedNumber(mine, nowSec(), side.above, side.refused ?? 0), side.ended ?? 0)
 
 /** A record of `setting`, signed now. */
-function signNew(props: Signing, setting: Setting, last: SavedApprovals | null): Promise<SignResult> | Note {
+function signNew(props: Signing, setting: Setting, last: SavedApprovals | null, to = targets(props)): Promise<SignResult> | Note {
   const signer = signerNow(props.me, props.view)
   if (!("key" in signer)) return signer
   return signApprovals({
     api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
     level: setting.def, homes: Object.entries(setting.homes).map(([home, level]) => ({ home, level })),
-    targets: targets(props), stated: toPass(props), waiting: props.waiting,
+    targets: to, stated: toPass(props), waiting: props.waiting,
     check: () => { if (sameNow(props) === null) throw new Error(CHANGED_TEXT) },
   })
 }
@@ -113,7 +116,8 @@ function mustBeSame(props: Signing): void {
   if (sameNow(props) === null) throw new Error(CHANGED_TEXT)
 }
 
-/** "Send again": the record itself while it may be sent, after that the same setting signed anew. */
+/** "Send again": the record itself while it may be sent, after that the same setting signed anew, for every listed home
+ * too, also one that is no target otherwise. */
 function startAgain(props: Signing, last: SavedApprovals): Promise<SignResult> | Note {
   const to = targets(props)
   if (resendable(last)) {
@@ -123,8 +127,9 @@ function startAgain(props: Signing, last: SavedApprovals): Promise<SignResult> |
     })
   }
   if (nowSec() >= last.until) return { text: TOO_OLD, login: null } // an ended setting goes out by "Renew" only
-  const lacked = stillLacking(last, nowSec(), to.gone), job = signNew(props, settingOf(last), last)
-  return job instanceof Promise ? job.then((got) => answered(got, lacked)) : job
+  const now = nowSec(), lacked = stillLacking(last, now, to.gone)
+  const job = signNew(props, settingOf(last), last, { ...to, other: [...to.other, ...lacked] })
+  return job instanceof Promise ? job.then((got) => answered(got, lacked, now, to.unchecked)) : job
 }
 
 function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Promise<SignResult> | Note {

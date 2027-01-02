@@ -53,9 +53,9 @@ function api(says: Record<string, string[]> = {}, holds: string[] = []) {
 }
 
 /** The Manage page: `again` clicks the setting's button, `line` is what stands in its line, `rest` all the others. */
-function open(which: Setting, a: ReturnType<typeof api>, waits: string[] = []) {
+function open(which: Setting, a: ReturnType<typeof api>, waits: string[] = [], more: { mine?: null; unchecked?: boolean } = {}) {
   const page = () => render(() => {
-    const at = { own: ownFound, api: a as never, me, data, mine: [], waits }
+    const at = { own: ownFound, api: a as never, me, data, mine: [], waits, ...more }
     const approvals = useApprovals(at), foreign = useForeign({ ...at, view: null })
     return { approvals, foreign, settings: useSettingsSigning(approvals, foreign) }
   })
@@ -64,13 +64,16 @@ function open(which: Setting, a: ReturnType<typeof api>, waits: string[] = []) {
     return scoped("box", () => renderToStaticMarkup(
       <SignedApprovals a={p.approvals} f={p.foreign} s={p.settings} api={a as never} me={me} data={data} notesInRow />)).replace(/<!-- -->/g, "")
   }
-  const LINE = /<div class="approvals-missing".*?<\/div>/g
+  const LINE = /<div class="approvals-(?:missing|answer)".*?<\/div>/g
   return {
     /** The button as the page drew it: the click may come later. */
     button: () => page()[which].again,
     again: () => { page()[which].again() },
     line: () => (html().match(LINE) ?? []).join("").replace(/<[^>]*>/g, "|").replace(/\|\s*(?=\|)/g, ""),
     links: () => html().match(/<a href="\/login\?fresh=1">/g) ?? [],
+    /** The line is drawn as a warning. */
+    warns: () => html().includes("approvals-missing"),
+    foreign: () => page().foreign,
     rest: () => html().replace(LINE, ""),
   }
 }
@@ -106,8 +109,31 @@ describe.each([["approvals", "Not updated"], ["foreign", "Accept foreign request
       const p = open(which, api({ acme: ["refused"] }))
       p.again()
       await settle()
-      expect(p.line()).toBe(`|${REFUSED}|`)
+      expect(p.line()).toBe(`|acme refused: no agent of yours runs there.|`)
     })
+
+    it("a refusal names every refusing home where one of them leaves the list", async () => {
+      keep(which, { failed: ["acme"], old: ["left"] })
+      const p = open(which, api({ acme: ["refused"], left: ["refused"] }))
+      p.again()
+      await settle()
+      expect(p.line()).toBe(`|${what}: left|acme, left refused: no agent of yours runs there.|Send again|`)
+    })
+
+    it.each([["no list of their agents came", { mine: null }], ["the list is too old to say anything", { unchecked: true }]] as const)(
+      "a refusal claims nothing about their agents where %s", async (_why, more) => {
+        keep(which, { old: ["acme"] })
+        const p = open(which, api({ acme: ["refused", "refused"] }), [], more)
+        p.again()
+        await settle()
+        expect(p.line()).toBe(`|${what}: acme|Refused.|Send again|`)
+        keep(which, { failed: ["acme"] }, { iat: NOW + 1 })
+        forget()
+        const q = open(which, api({ acme: ["refused"] }), [], more)
+        q.again()
+        await settle()
+        expect(q.line()).toBe("|acme refused.|")
+      })
 
     it("one home takes it and another refuses: the refusal is said", async () => {
       keep(which, { old: ["acme", "left"] })
@@ -123,6 +149,7 @@ describe.each([["approvals", "Not updated"], ["foreign", "Accept foreign request
       p.again()
       await settle()
       expect(p.line()).toBe("|Sent.|")
+      expect(p.warns()).toBe(false)
     })
 
     it("a home that holds the record already is skipped, and the line says so", async () => {
@@ -176,6 +203,49 @@ describe.each([["approvals", "Not updated"], ["foreign", "Accept foreign request
     })
   })
 
+describe("RT-6.52 step 1b the line of \"Send again\" and a signature from \"Sign all\"", () => {
+  const start = (says: Record<string, string[]>) => {
+    localStorage.setItem("cb.trust.key.ann", JSON.stringify({ cred: "a2V5", pub: "cHVi", alg: "ES256", label: "phone" }))
+    keep("foreign", { old: ["acme"] })
+    return open("foreign", api(says), ["acme"])
+  }
+  const WHAT = "Accept foreign requests from, not updated"
+
+  it("the signature's wait at the limit is not the line's, and the word of an earlier click goes", async () => {
+    const p = start({ acme: ["refused", "rate"] })
+    p.again()
+    await settle()
+    expect(p.line()).toContain("The bus refused it")
+    const signed = p.foreign().signLast()
+    await settle()
+    expect(p.foreign().note?.text).toBe("Waiting to send…")
+    expect(p.line()).not.toContain("Waiting")
+    await vi.advanceTimersByTimeAsync(RATE_WAIT_MS)
+    expect((await signed).problem).toBeNull()
+    expect(p.line()).toBe("")
+  })
+
+  it("a home the signature did not reach is listed without the word of an earlier click", async () => {
+    const p = start({ acme: ["refused", "login_stale"] })
+    p.again()
+    await settle()
+    const signed = p.foreign().signLast()
+    await settle()
+    expect((await signed).login).toBe("/login?fresh=1")
+    expect(p.line()).toBe(`|${WHAT}: acme, shop|Send again|`)
+  })
+
+  it("a signature that finds a click's round still going leaves the line to it", async () => {
+    const p = start({ acme: ["rate"] })
+    p.again()
+    await settle()
+    expect((await p.foreign().signLast()).saved).toBeNull()
+    expect(p.line()).toContain("Waiting to send…")
+    await vi.advanceTimersByTimeAsync(RATE_WAIT_MS)
+    expect(p.line()).toBe("|Sent.|")
+  })
+})
+
 describe("RT-6.52 step 1b \"Send again\" of signed approvals older than 7 days", () => {
   it.each([["takes", {}, "|Sent.|"], ["refuses", { acme: ["refused"] }, `|Not updated: acme|${REFUSED}|Send again|`]])(
     "signs the same setting anew, and the line says what came of it: the home %s it", async (_how, says: Record<string, string[]>, line) => {
@@ -186,6 +256,17 @@ describe("RT-6.52 step 1b \"Send again\" of signed approvals older than 7 days",
       await settle()
       expect(sign).toHaveBeenCalled()
       expect(a.trustSend.mock.calls.map(([to]) => to.home)).toEqual(["shop", "acme"])
+      expect(p.line()).toBe(line)
+    })
+
+  it.each([["takes", {}, "|Sent.|"], ["refuses", { left: ["refused"] }, "|left refused: no agent of yours runs there.|"]])(
+    "goes to a listed home that is no target otherwise too: the home %s it", async (_how, says: Record<string, string[]>, line) => {
+      localStorage.setItem("cb.trust.key.ann", JSON.stringify({ cred: "a2V5", pub: "cHVi", alg: "ES256", label: "phone" }))
+      keep("approvals", { failed: ["left"] }, { exp: NOW - 1 })
+      const a = api(says), p = open("approvals", a)
+      p.again()
+      await settle()
+      expect(a.trustSend.mock.calls.map(([to]) => to.home)).toEqual(["shop", "acme", "left"])
       expect(p.line()).toBe(line)
     })
 })

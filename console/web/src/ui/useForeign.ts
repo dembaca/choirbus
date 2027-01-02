@@ -28,6 +28,8 @@ export interface ForeignIn {
   mine?: readonly MyAgent[] | null
   /** The homes without an agent of theirs where the login service gives the login the right (#1902, `waitsIn`): the record waits there. */
   waits?: readonly string[]
+  /** `mine` is too old to say where an agent of theirs runs (`agentsKnown`). */
+  unchecked?: boolean
   view: KeysView | null
   /** What was read back from the bus (RT-6.52 step 1f). */
   own: Own
@@ -99,7 +101,8 @@ async function sendForeign(i: Parameters<typeof signForeign>[0], { raw, iat, unt
   })
 }
 
-const targets = ({ data, mine, me, waits }: ForeignIn): Targets => targetsFor(data, mine, me.anchor ?? "", waits)
+const targets = ({ data, mine, me, waits, unchecked }: ForeignIn): Targets =>
+  ({ ...targetsFor(data, mine, me.anchor ?? "", waits), unchecked: unchecked || mine == null })
 
 const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? null
 
@@ -219,6 +222,8 @@ function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise
 /** One gesture over the setting this browser sent last without a signature, whole and as it is (RT-6.64 step 8).
  * What is picked and not signed yet stays picked. */
 async function signLast(at: Acting, asked?: Asked): Promise<Sent<SavedForeign>> {
+  // the word of an earlier click goes, and this round's wait is none of "Send again"; a click's own round keeps both
+  if (!at.signing.busy) { at.signing.setAgain(false); at.signing.setNote(null) }
   const last = keptNow(at)
   // the dialog itself compares the record with the row's, so the one kept now is the one it showed
   const job = last && nextRecord({ ...at, over: null, basis: basisOf(at.latest().me, "known", last), restores: false }, NO_FOREIGN_PICKS, asked)
@@ -256,12 +261,12 @@ function sendMissing(at: Acting): void {
     const record = settled(last, await holdersOf(input.api, last.envelope))
     await still()
     asked.check()
-    const { required, gone } = targets(input)
-    const homes = stillLacking(record, nowSec(), gone)
+    const { required, gone, unchecked } = targets(input)
+    const now = nowSec(), homes = stillLacking(record, now, gone)
     return answered(await sendRecord({
       api: input.api, record, homes, required, keep: keep(anchor),
       patient: patient(anchor, signing.waiting(input.me), still),
-    }), homes)
+    }), homes, now, unchecked)
   }
   void signing.run(send(), () => {})
 }

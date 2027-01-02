@@ -137,11 +137,11 @@ function Classes({ level }: { level: ApprovalLevel }) {
 }
 
 /** The homes that lack a record, with "Send again" and beside it what came of the last click, which stays once no
- * home lacks the record any more (RT-6.52 step 1b). */
+ * home lacks the record any more, and then is no warning (RT-6.52 step 1b). */
 function Missing({ what, homes, busy, again, note }: { what: string; homes: string[]; busy: boolean; again: () => void; note: Note | null }) {
   if (homes.length === 0 && note === null) return null
   return (
-    <div className="approvals-missing" role="status">
+    <div className={homes.length > 0 ? "approvals-missing" : "approvals-answer"} role="status">
       {homes.length > 0 && <span>{what}: {homes.join(", ")}</span>}
       {note && <span className="homes-note"><NoteText note={note} /></span>}
       {homes.length > 0 && <button type="button" disabled={busy} onClick={again}>Send again</button>}
