@@ -695,6 +695,7 @@ describe("the list's density: Condensed and Detailed", () => {
 // The detailed row of a card with everything on it, as the list drew it before the density
 // switch: pinned byte for byte, so that "Detailed" cannot drift while "Condensed" grows. The card
 // carries no role, so that a role's wording — its own tests' matter — leaves this pin alone.
+// The repository's span is the one of #201 (owner and name apart), which this chain brings.
 const DETAILED_ROW =
   '<li class="agents__row" data-agent="agent-full"><div class="agents__who"><span class="agen' +
   'ts__name"><span class="led" aria-hidden="true"></span><button type="button" class="linkish' +
@@ -707,8 +708,8 @@ const DETAILED_ROW =
   'subagents, 1 background job · waits on you"><span class="pill pill--waiting">waiting</span' +
   '><span class="muted small">2 subagents, 1 background job</span><span class="muted small">L' +
   'ast post 2 min</span></div><div class="agents__work"><span class="agents__where mono small' +
-  ' muted" title="acme/bus · fix/0134-list-density · #1930"><span class="agents__clip">acme/b' +
-  'us</span><span class="agents__clip">fix/0134-list-density</span><span class="chip chip--pr' +
+  ' muted" title="acme/bus · fix/0134-list-density · #1930"><span class="agents__clip agents__repo"><span class="agents__repo-owner">acme/</span>' +
+  '<span class="agents__repo-name">bus</span></span><span class="agents__clip">fix/0134-list-density</span><span class="chip chip--pr' +
   '">#1930</span></span><span class="agents__task-text" title="write the condensed row and it' +
   's test">write the condensed row and its test</span></div><div class="agents__today small m' +
   'uted"><span class="count" title="posts today · last hour"><svg class="spark" width="62" he' +
