@@ -4,7 +4,7 @@ import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { CLASS_WAIT_MS } from "./askMemory"
 import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, expiredOpen, inState, shownAsks,
-  canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, WaivedNote, whyNotHere } from "./Asks"
+  canAnswer, choiceOf, refusedText, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, WaivedNote, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
@@ -1168,6 +1168,69 @@ describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
     expect(unsignedMark("+1")).toBe("👍")
     expect(unsignedMark("-1")).toBe("👎")
     expect(unsignedMark("")).toBe("A reply")
+  })
+})
+
+describe("The host refused the signature (#1881, RT-6.56 step 5b)", () => {
+  const refused = (rule: string): Ask => ({ ...base, refused: rule, refusedAt: 1_767_000_000 })
+  const unfolded = (ask: Ask) =>
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
+
+  it("says under the answer buttons, in one sentence by rule, what the person can do next", () => {
+    const card = (rule: string) => unfolded(refused(rule))
+    expect(card("card")).toContain("The question changed. It will be asked again.")
+    for (const rule of ["not-pinned", "signer"]) {
+      expect(card(rule)).toContain("This agent&#x27;s host does not count your passkey for approvals.")
+    }
+    expect(card("certificate")).toContain("Sign in to the console again, then answer once more.")
+    expect(card("iat-future")).toContain("The clocks differ. Try again in a minute.")
+  })
+
+  it("stands after the answer box and before the chat button, drawn as a note", () => {
+    const html = unfolded(refused("card"))
+    expect(html).toContain('class="asks__refused" role="note"')
+    expect(html.indexOf("asks__refused")).toBeGreaterThan(html.indexOf("asks__answers"))
+    expect(html.indexOf("asks__refused")).toBeLessThan(html.indexOf("Chat with agent"))
+  })
+
+  it("says nothing for a rule this console does not know, an ask without a note, or one no longer open", () => {
+    expect(refusedText("mood")).toBeNull()
+    expect(refusedText(undefined)).toBeNull()
+    expect(unfolded(refused("mood"))).not.toContain("asks__refused")
+    expect(unfolded(base)).not.toContain("asks__refused")
+    expect(unfolded({ ...refused("card"), end: "answered" as const })).not.toContain("The question changed.")
+  })
+
+  it("gives the buttons back after an answer this box sent: the host refused it, so the person answers again", () => {
+    const sent = answerStep(answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" }),
+      { type: "done", outcome: { kind: "sent" }, choice: "go" })
+    expect(answerStep(sent, { type: "pick", at: 0 })).toBe(sent)   // locked, as after every answer
+    const told = answerStep(sent, { type: "refused" })
+    expect(told).toEqual(ANSWER_START)
+    expect(answerStep(told, { type: "pick", at: 0 })).toMatchObject({ picked: 0 })
+    const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
+    expect(answerStep(busy, { type: "refused" })).toMatchObject({ busy: true, picked: 0 })   // a send under way keeps its lock
+    const served = answerStep(sent, { type: "server", sent: true, answer: "go" })
+    expect(answerStep(served, { type: "refused" })).toBe(served)   // an ended agent's ask: the server's word stays
+  })
+
+  it("remembers a refusal read while the send still runs, and gives the buttons back once the send ends", () => {
+    const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
+    const told = answerStep(busy, { type: "refused" })
+    expect(told).toMatchObject({ busy: true, picked: 0 })          // the send under way keeps its lock
+    const ended = answerStep(told, { type: "done", outcome: { kind: "sent" }, choice: "go" })
+    expect(ended).toEqual(ANSWER_START)
+    expect(answerStep(ended, { type: "pick", at: 0 })).toMatchObject({ picked: 0 })
+    const failed = answerStep(told, { type: "done", outcome: { kind: "refused", login: null, text: "Not sent." } })
+    expect(failed).toMatchObject({ busy: false, outcome: { kind: "refused" } })   // a send that failed says so
+    const later = answerStep(answerStep(answerStep(failed, { type: "pick", at: 0 }), { type: "sending" }),
+      { type: "done", outcome: { kind: "sent" }, choice: "go" })
+    expect(later).toMatchObject({ outcome: { kind: "sent" } })     // the old refusal frees no later answer
+  })
+
+  it("is a note and never an answer: what can be answered stays as the server said", () => {
+    const answerable = { ...base, consoleAnswer: true, cardSha256: "a".repeat(64) }
+    expect(canAnswer({ ...refused("signer"), ...answerable })).toBe(canAnswer(answerable))
   })
 })
 

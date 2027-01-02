@@ -1881,7 +1881,7 @@ that front end: it is the operators' view of the bus itself.
      cross or a second click closes it; arrow up and down move to the next agent. It shows the item's data and,
      where the bus has one, its thread. A short-answer dialog on an ask's badge is optional, never the only way.
    - **An ask's link** (a panel entry, an ask in the drawer) opens the Asks page with that ask unfolded and
-     scrolled to, `?view=asks&agent=<asker>&ask=<id>`, with a note when it is not in view (#669, RT-6.43 step 11).
+     scrolled to, `?view=asks&agent=<asker>&ask=<id>`, with a note when it is not in view (#669, RT-6.43 step 11). An ask's card says under the answer buttons what the host refused of a person's signature (#1881, RT-6.56 step 5b): one sentence by rule, from the host's own `askrefused` record, drawn as a note and never as a state of the ask.
    - **A channel header's link** (#541, RT-6.6 step 7) opens Agents with `?group=home&open=<home>` for that page
      load only, **never stored:** anyone who may edit a header can write such a link, so the remembered choices
      stay the operator's own (a later pick of the operator's is stored without the link's).
@@ -2019,6 +2019,8 @@ that front end: it is the operators' view of the bus itself.
      Since 0.134.0 (#201) there are no task rows (the card never carried one), and the PR is a link to
      `https://github.com/<owner>/<repo>/pull/<n>`, which the console server builds from the presence's two checked
      fields, the number as text where it states no repository; no URL from an agent is ever followed.
+     The repo stands beside a branch and is cut at its owner first (the owner with an ellipsis, the repository's
+     name whole), so a long branch never takes the name away; the full text stays in the row's title.
    - **Not shown until the bus carries it:** effort, sub-agents' own work, a running turn's length, the time in the
      current state (the presence stream keeps one message per subject, so no history; point 9).
 
@@ -2032,7 +2034,8 @@ that front end: it is the operators' view of the bus itself.
      people between them. The browser's fullscreen takes the whole document, so the detail drawer is drawn there
      too; where it is missing or refused, the graph fills the window
      ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 12). The same data, no new read,
-     nothing stored.
+     nothing stored. The page's notices stay over the graph, but in a narrow window they stand under the head, so
+     the open asks and today's posts beside it stay visible.
    - **The server filters by the scope:** `GET /v1/graph?scope=…` takes the scope by the same function as
      `/v1/groups`, from the login's own record's anchor, and answers only the agents of that scope, their owners and
      their channels, so the graph names no more of another owner's agents than the list does.
@@ -2832,6 +2835,36 @@ by. Unsaved input keeps the home open with no confirmation dialog.
 and `crownDespiteAdHoc` as the presences and the login records show them
 ([RT-6.62 step 10](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)); an own home's
 row on the Manage page shows a "No coordinator" chip and, beside the 👑, the owner's older host that still wears it.
+
+**Addition (2026-12-30): the login service's wait reaches the Manage page (#1883).** The admin API's two 429s name
+their wait in `Retry-After`, in whole seconds rounded up and at least one, and the limiter that refuses takes no
+token, so a refusal never pushes its own next wait back (the address limiter still spent one on the way in).
+Those two are the limit per address and the limit per person; the third 429, of the console's post read
+(`internal/admin/read.go`), names no wait, and its limiter takes no token at a refusal either.
+The console passes that one header of the login service's answer on
+and no other, so that the page can wait as named instead of guessing (RT-6.50 step 10). Two reads of one session and one
+route that are under way at the same time share one request of the login service (`app._UnderWay`); a caller that goes
+away, or an error, does not take the other callers with it, and any act on the console server ends the sharing: a read
+begun before it is never joined after it, nor one begun while it runs. Nothing is kept beyond the call: no answer
+outlives the request that made it.
+
+**Addition (2026-12-31, the second half):** the page waits as named. A read of the Manage page that a 429
+refuses tries once more after the wait that answer names, at most 5 s, with a random part of up to about 2 s on top
+so refused reads do not all come back together, and shows the placeholder it already has meanwhile; an unsigned act
+(a save, a removal) is sent once more after the wait, the same body, without the random part. Signed
+records are not resent by this change: the page's own waiting at the console's limit (rateWait) covers them, with its
+checks a plain resend lacks. A retry after the page was left does no harm. Without the digit the refusal stands as it
+is, and the second answer stands: never a loop. The retry goes through the console server's shared request for
+homes and keys — the two routes `app._UnderWay`
+sits on — not beside it, so two such reads under way of one session still spend one request of the person's
+limit; my-agents is not shared.
+Display only: no function or route is added or gated.
+
+**Addition (2027-01-01): a run of signatures ends where a send got no answer (#1910).** "Sign N settings" went on
+to the next gesture although nobody knew whether the last record had arrived. Now no answer in time, another tab
+that still sends and the console's limit end the run at that row, as in the dialog that removes a passkey: the row
+keeps its own words, no further passkey is asked, and the next click asks that row first
+([RT-6.64 step 8](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), RT-6.55 step 5).
 Display only: no function or route is added or gated.
 
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign

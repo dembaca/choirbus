@@ -17,7 +17,7 @@ import { keyState, type KeyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents, agentIn, gated, maySave, NO_RIGHT_TIP, type Mine } from "./useMyAgents"
-import { freshFirst, popsUp } from "./freshLogin"
+import { loginWindow } from "./freshLogin"
 import { gestureText } from "./signRun"
 import { useLeft } from "./useLeft"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
@@ -198,6 +198,12 @@ function mandateTyped(a: HomeAgents | undefined, d: AgentsDraft) {
   return { mHome: d.mHome ?? a?.mandate?.home ?? "", until: d.until ?? a?.mandate?.until ?? "", note: d.note ?? a?.mandate?.note ?? "" }
 }
 
+/** Whether a picked end is something to save (`null`) or there is nothing to save (`undefined`): where a mandate
+ * stands, where one was picked with a passkey ready, or where this browser noted an end still to sign. */
+function mandateEndToSave(a: HomeAgents | undefined, d: AgentsDraft, ready: boolean, signedEnd: boolean): null | undefined {
+  return a?.mandate || (d.mHome !== undefined && ready) || signedEnd ? null : undefined
+}
+
 /** What "Save" sends: the mandate of the home picked; null, which ends the one that stands, for the home's own
  * coordinator; undefined where there is nothing to save. With a passkey the end is always something to save
  * once it is picked (#1383): a signed mandate ends without the bridge's record too; the buttons without a
@@ -207,7 +213,7 @@ function mandateTyped(a: HomeAgents | undefined, d: AgentsDraft) {
  * So does an end this browser noted as still to sign (`mandateEndPending`): its record did not arrive. */
 function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft, ready = false, signedEnd = false) {
   const typed = mandateTyped(a, d), home = typed.mHome.trim(), note = typed.note.trim()
-  if (home === "") return a?.mandate || (d.mHome !== undefined && ready) || signedEnd ? null : undefined
+  if (home === "") return mandateEndToSave(a, d, ready, signedEnd)
   if (!HOME_NAME.test(home) || typed.note.length > 200) return undefined
   return { home, ...(typed.until ? { until: typed.until } : {}), ...(note ? { note } : {}) }
 }
@@ -234,6 +240,44 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
   )
 }
 
+/** The line after both steps of a save, with the refusal's own login link where it has one. `signed` is the
+ * record's failure as `gestureText` names it, null where the record went; `second` is the login service's
+ * answer, null where it went through. */
+function mandateAnswer(signed: string | null, refused: unknown, second: string | null | void, end: boolean,
+  setLine: (line: { text: string; login: string | null } | null) => void): void {
+  if (signed !== null && typeof second === "string") {
+    // both steps failed (#1383): the entry was not ended either, whatever its step alone would say
+    setLine({ text: mandateBothFailedText(signed, second), login: refused instanceof TrustRefused ? refused.login : null })
+  } else if (signed !== null) {
+    setLine({ text: mandateEndFailedText(signed), login: refused instanceof TrustRefused ? refused.login : null })
+  } else if (typeof second === "string") setLine({ text: mandateHalfText(end, second), login: null })
+  else setLine({ text: mandateSentText(end), login: null })
+}
+
+/** The line after a save: what each step did, with the refusal's own login link where it has one. */
+function MandateLine({ line }: { line: { text: string; login: string | null } | null }) {
+  if (line === null) return null
+  return (
+    <p className="homes-note homes-follow__line" role="status">
+      {line.text}{line.login !== null && <> <a href={line.login}>Sign in again</a></>}
+    </p>
+  )
+}
+
+/** "Save with passkey": off where there is nothing to save, the record's rules refuse the choice, a save runs,
+ * or the home may not be saved now. */
+function MandateSaveButton({ h, mandate, problem, busy, off, onClick }: {
+  h: string; mandate: { home: string; until?: string; note?: string } | null | undefined
+  problem: string | null; busy: boolean; off: boolean; onClick: () => void
+}) {
+  return (
+    <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || off}
+      title={off ? NO_RIGHT_TIP : undefined}
+      aria-label={`Save the mandate of ${h} with the passkey`}
+      onClick={onClick}>Save with passkey</button>
+  )
+}
+
 /** "Save with passkey" and what follows it (#1383): the confirm dialog, then the two steps — the signed
  * record to the home's trust subject first, then the same choice over the login service, as hosts without the
  * key, older hosts and the mandate holder's side read that entry. Both steps are awaited and the line says
@@ -242,7 +286,7 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
  * where both steps fail the entry was not ended either (#1383); a second that fails leaves the signature
  * counting, with the page's notice saying so — another click tries both again. A cancelled gesture changes
  * nothing (#1383): neither step goes on. A login too old to send gets its fresh one in the pop-up before the
- * passkey is asked for (#1812, `freshFirst`); where none comes, the line says why, and a page left meanwhile
+ * passkey is asked for (#1812, `loginWindow`); where none comes, the line says why, and a page left meanwhile
  * sends nothing. `noRight` keeps a mandate from being set; its end is not disabled — without an agent of hers
  * in the home the bus refuses the signed record, the line names that, and the entry is ended over the login
  * service all the same. An end whose record did not arrive is noted in this browser (`noteEnd`), whatever
@@ -273,11 +317,9 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields 
   const save = async (): Promise<void> => {
     if (busy || mandate === undefined) return
     setAsk(false)
-    // before the passkey: the login would refuse the send anyway
-    const byClick = !popsUp(by.fresh)
-    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote: setLine }) || left()) return
-    setBusy(true) // one gesture at a time: a second click starts no second passkey request
-    const began = Date.now()
+    const win = await loginWindow(by.api, by.fresh, left, { setBusy, setNote: setLine })
+    if (win === null) return
+    const { byClick, began } = win
     setLine({ text: "Waiting for your passkey…", login: null })
     let signed: string | null = null
     let refused: unknown = null
@@ -293,28 +335,16 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields 
       noteEnd(by.anchor, h, nowSec()) // the end is still to sign, after a reload too
     }
     const second = await onAct({ act: "agents", home: h, mandate }) // the login service, as today
-    if (signed !== null && typeof second === "string") {
-      // both steps failed (#1383): the entry was not ended either, whatever its step alone would say
-      setLine({ text: mandateBothFailedText(signed, second), login: refused instanceof TrustRefused ? refused.login : null })
-    } else if (signed !== null) {
-      setLine({ text: mandateEndFailedText(signed), login: refused instanceof TrustRefused ? refused.login : null })
-    } else if (typeof second === "string") setLine({ text: mandateHalfText(end, second), login: null })
-    else setLine({ text: mandateSentText(end), login: null })
+    mandateAnswer(signed, refused, second, end, setLine)
     setBusy(false)
   }
   return (
     <>
       {fields(busy)}
-      <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || off}
-        title={off ? NO_RIGHT_TIP : undefined}
-        aria-label={`Save the mandate of ${h} with the passkey`}
-        onClick={() => { setLine(null); setAsk(true) }}>Save with passkey</button>
+      <MandateSaveButton h={h} mandate={mandate} problem={problem} busy={busy} off={off}
+        onClick={() => { setLine(null); setAsk(true) }} />
       {!quiet && problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
-      {line !== null && (
-        <p className="homes-note homes-follow__line" role="status">
-          {line.text}{line.login !== null && <> <a href={line.login}>Sign in again</a></>}
-        </p>
-      )}
+      <MandateLine line={line} />
       {ask && <MandateAsk h={h} {...mandateSay(choice, nowSec())} busy={busy} onSign={() => { void save() }} onCancel={() => { setAsk(false) }} />}
     </>
   )
@@ -364,11 +394,16 @@ function MandateFields({ h, typed, homes, set, locked }: {
   )
 }
 
+/** Whether a passkey of the person's can sign a mandate here: an anchor, a signer with its key, nothing unsigned. */
+function mandateReady(by: MandateBy | undefined, signer: ReturnType<typeof followSignerOf> | null): boolean {
+  return (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
+}
+
 /** Whether a passkey of the person's can sign a mandate here (`ready`), what the key list says (`keys`), and
  * whether the old buttons without a signature show (`unsigned`): only where no key ever was. */
 function mandateKeys(by: MandateBy | undefined) {
   const signer = by !== undefined ? followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname) : null
-  const ready = (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
+  const ready = mandateReady(by, signer)
   const keys = by !== undefined ? keyState(by.view, loadKey(by.anchor)?.cred ?? null) : null
   const unsigned = !ready && (keys === null || keys === "never") // the old buttons only where no key ever was
   return { ready, keys, unsigned }
@@ -1199,6 +1234,35 @@ function usePersonTurn(me: Operator | null): number {
 /** The homes whose follow or pattern went with its passkey (#1768), none while they are not read. */
 const lostIn = (lost: OwnRead["lost"]): Partial<NonNullable<OwnRead["lost"]>> => lost ?? {}
 
+/** The page's head: the title, the tabs where the person is an operator, and Add agent where the page takes it. */
+function PageHead({ on, operator, tab, onTab, onAddAgent }: {
+  on: boolean; operator: boolean; tab: Tab; onTab: (tab: Tab) => void; onAddAgent?: (home: string) => void
+}) {
+  return (
+    <div className="page-head">
+      <div className="page-head__title">
+        <h1>Manage</h1>
+      </div>
+      {on && operator && <Tabs tab={tab} onTab={onTab} />}
+      {on && onAddAgent && (
+        <button type="button" className="homes-primary" aria-label="Add agent" onClick={() => { onAddAgent("") }}>Add agent</button>
+      )}
+    </div>
+  )
+}
+
+/** The page's error, where one stands. */
+function ErrorNote({ error }: { error: string | null }) {
+  if (!error) return null
+  return <div className="notice" role="alert"><span>{error}</span></div>
+}
+
+/** The offered homes' inbox, where the answer offers any. */
+function OfferedInbox({ data, onAct }: { data: HomesAnswer | null; onAct: Act }) {
+  if (data === null || data.offered.length === 0) return null
+  return <Inbox offered={data.offered} names={data.names} onAct={onAct} />
+}
+
 /** `other`: another person was signed in on this page before. */
 function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   other: boolean; api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
@@ -1256,19 +1320,11 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   const count = agentCounts(cards)
   return (
     <>
-      <div className="page-head">
-        <div className="page-head__title">
-          <h1>Manage</h1>
-        </div>
-        {on && operator && <Tabs tab={tab} onTab={setTab} />}
-        {on && onAddAgent && (
-          <button type="button" className="homes-primary" aria-label="Add agent" onClick={() => { onAddAgent("") }}>Add agent</button>
-        )}
-      </div>
+      <PageHead on={on} operator={operator} tab={tab} onTab={setTab} onAddAgent={onAddAgent} />
       {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" && operator ? <div className="homes"><AdminLater /></div> : (
         <div className="homes">
-          {error && <div className="notice" role="alert"><span>{error}</span></div>}
-          {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
+          <ErrorNote error={error} />
+          <OfferedInbox data={data} onAct={act} />
           <TrustSection a={approvals} f={foreign} s={settings} all={signAll} api={api} me={me} cards={cards} data={data} inRow={inRow}
             notesInRow={notesInRow} onMe={onMe} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}

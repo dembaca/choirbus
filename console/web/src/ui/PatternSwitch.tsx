@@ -13,7 +13,7 @@ import { gated } from "./useMyAgents"
 import { loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
-import { freshFirst, popsUp, type Fresh } from "./freshLogin"
+import { loginWindow, type Fresh } from "./freshLogin"
 import { gestureText } from "./signRun"
 import { listedIn, listNow } from "./stillListed"
 import { useLeft } from "./useLeft"
@@ -38,6 +38,12 @@ export const olderHosts = (cards: AgentCard[] | undefined, home: string): AgentC
  * read it and state it. */
 const SETTLE_SEC = 300
 
+/** This browser's own copy counts before the read: newer than what was read back, still in term, and within the
+ * settle. */
+function ownCopyCounts(saved: SavedPattern | null, own: OwnPatterns, home: string, now: number): boolean {
+  return saved !== null && saved.iat > readNumber(own, home) && now < saved.until && now - saved.iat < SETTLE_SEC
+}
+
 /** What the person's own record read back from the bus says (RT-6.52 step 10a): the record that counts, this
  * browser's own for SETTLE_SEC where that is newer than what was read; null where there is none or it ran out
  * (Coordinator Yes, Reviewers No); undefined where the read cannot tell (not yet, unreadable, in doubt). */
@@ -47,7 +53,7 @@ export function readPattern(saved: SavedPattern | null, own: OwnPatterns | undef
   const found = patternOf(own, bare(home))
   if (found.state === "doubt" || found.state === "unknown") return undefined
   const read = found.state === "in-force" && found.record.until > now ? found.record : null
-  if (saved && saved.iat > readNumber(own, home) && now < saved.until && now - saved.iat < SETTLE_SEC) return saved
+  if (ownCopyCounts(saved, own, home, now)) return saved
   if (!read) return null
   return { pattern: read.pattern, iat: read.iat, until: read.until, ...(read.reviewers ? { reviewers: true } : {}) }
 }
@@ -66,6 +72,19 @@ function readNumber(own: OwnPatterns | undefined, home: string): number {
 export const patternNow = (saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number,
   own?: OwnPatterns): Pattern => patternStated(saved, cards, home, now, own) ?? "coordinator"
 
+/** The home's live agents on hosts that know patterns, whose statement counts (`patternCounts`): the home
+ * owner's own; another owner's never states `ad-hoc`. */
+function tellingHosts(cards: AgentCard[] | undefined, home: string): AgentCard[] {
+  return (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
+    && c.patternCounts)
+}
+
+/** What the counting hosts say, with the signed record while its term runs where none of them runs. */
+function hostsWord(telling: AgentCard[], kept: SavedPattern | null): Pattern | null {
+  if (telling.length === 0) return kept?.pattern ?? null
+  return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
+}
+
 /** `patternNow` without its default: null where neither this browser nor a counting host says. */
 export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string,
   now: number, own?: OwnPatterns): Pattern | null {
@@ -73,10 +92,19 @@ export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | u
   if (read !== undefined) return read?.pattern ?? "coordinator"
   const kept = saved && now < saved.until ? saved : null
   if (kept && now - kept.iat < SETTLE_SEC) return kept.pattern
-  const telling = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
-    && c.patternCounts)
-  if (telling.length === 0) return kept?.pattern ?? null
-  return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
+  return hostsWord(tellingHosts(cards, home), kept)
+}
+
+/** The home's live agents on hosts that know patterns whose statement counts and states the reviewers switch at
+ * all: unlike `tellingHosts`, a host that says nothing of reviewers states nothing here. */
+function statingReviewers(cards: AgentCard[] | undefined, home: string): AgentCard[] {
+  return (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
+    && c.patternCounts && typeof c.reviewers === "boolean")
+}
+
+/** This browser's own copy within the settle says the reviewers switch; null where it does not count. */
+function ownReviewersNow(saved: SavedPattern | null, now: number): boolean | null {
+  return saved !== null && now < saved.until && now - saved.iat < SETTLE_SEC ? saved.reviewers === true : null
 }
 
 /** What stands for "Designated Reviewers", by the rule of `patternNow`: this browser's own record for
@@ -86,9 +114,9 @@ export function reviewersNow(saved: SavedPattern | null, cards: AgentCard[] | un
   now: number, own?: OwnPatterns): boolean | null {
   const read = readPattern(saved, own, home, now)
   if (read !== undefined) return read?.reviewers === true
-  if (saved && now < saved.until && now - saved.iat < SETTLE_SEC) return saved.reviewers === true
-  const stated = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
-    && c.patternCounts && typeof c.reviewers === "boolean")
+  const copied = ownReviewersNow(saved, now)
+  if (copied !== null) return copied
+  const stated = statingReviewers(cards, home)
   return stated.length === 0 ? null : stated.some((c) => c.reviewers === true)
 }
 
@@ -178,6 +206,13 @@ function unreadAgain(own: OwnPatterns | undefined, now: SavedPattern | null | un
   return own === undefined || (now === undefined && cosigned) || readNumber(own, home) < iat
 }
 
+/** What the page co-signed must still stand in the second read: the pattern against the read's own default, the
+ * reviewers against its own. */
+function coSignedMoved(now: SavedPattern | null | undefined, was: Unpicked): boolean {
+  return (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern)
+    || (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers)
+}
+
 /** Reads the own record again, after the gesture, with the key list read then (`afterGesture`): what the page
  * co-signed must still stand, and the number, also where both switches were picked (RT-6.70 step 8).
  * The number in force at the click is compared only with what the second read brings from the bus, never with
@@ -190,8 +225,7 @@ async function stillStands(by: PatternBy, home: string, was: Unpicked, keys: Key
   const now = own && readPattern(null, own, home, nowSec())
   if (was.iat === null || unreadAgain(own, now, home, was, was.iat)) throw new PatternUnread()
   if (readNumber(own, home) > was.iat) throw new PatternMoved()
-  if (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern) throw new PatternMoved()
-  if (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers) throw new PatternMoved()
+  if (coSignedMoved(now, was)) throw new PatternMoved()
 }
 
 /** Between the gesture and the send the key list is read once, a 429 waited out (`listNow`): the passkey that
@@ -302,6 +336,14 @@ function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: 
 /** `hint`: a switch shows what was last seen, not read back (YesNo). */
 interface Signs { pattern: Pattern | null; reviewers: boolean | null; unpicked: Unpicked; hint: { pattern: boolean; reviewers: boolean } }
 
+/** What of the save the person did not pick, checked again after the gesture: each unpicked switch with the
+ * value read back, and the number in force at the click. */
+function unpickedOf(picked: Pattern | null, pickedReviewers: boolean | null, pattern: Pattern | null,
+  reviewers: boolean | null, iat: number | null): Unpicked {
+  return { iat, ...(picked === null && pattern !== null ? { pattern } : {}),
+    ...(pickedReviewers === null && reviewers !== null ? { reviewers } : {}) }
+}
+
 /** What a save signs: the person's pick, else the value read back (`readPattern`); null where it must be picked.
  * `unpicked`: what of it the person did not pick, checked again after the gesture. */
 function toSign(picked: Pattern | null, pickedReviewers: boolean | null, stands: SavedPattern | null | undefined,
@@ -309,8 +351,7 @@ function toSign(picked: Pattern | null, pickedReviewers: boolean | null, stands:
   const known = stands !== undefined
   const pattern = picked ?? (known ? stands?.pattern ?? "coordinator" : null)
   const reviewers = pickedReviewers ?? (known ? stands?.reviewers === true : null)
-  const unpicked: Unpicked = { iat, ...(picked === null && pattern !== null ? { pattern } : {}),
-    ...(pickedReviewers === null && reviewers !== null ? { reviewers } : {}) }
+  const unpicked = unpickedOf(picked, pickedReviewers, pattern, reviewers, iat)
   return { pattern, reviewers, unpicked, hint: { pattern: picked === null && !known, reviewers: pickedReviewers === null && !known } }
 }
 
@@ -359,6 +400,39 @@ function switchState(by: PatternBy, home: string, picked: Pattern | null, picked
   }
 }
 
+/** The coordinator line: the switch, its renew and sign-again beside it, and the tasks. */
+function CoordinatorLine({ home, shown, none, hint, busy, off, saved, stands, switched, chosen, term, tasks, by, setPicked, setNote, save }: {
+  home: string; shown: Pattern | null; none: boolean; hint: { pattern: boolean; reviewers: boolean }
+  busy: boolean; off: boolean; saved: SavedPattern | null; stands: SavedPattern | null | undefined
+  switched: boolean; chosen: boolean; term: boolean; tasks: ReactNode; by: PatternBy
+  setPicked: (p: Pattern | null) => void; setNote: (n: Note | null) => void
+  save: (again?: SavedPattern) => Promise<void>
+}) {
+  return (
+    <div className="homes-pattern__line">
+      <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={shown === null ? null : !none}
+        hint={hint.pattern} busy={busy} onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
+      {!switched && chosen && term && <Renew saved={saved} read={stands} busy={busy} off={off} onRenew={() => { void save() }} />}
+      <SignRemoved home={home} ended={endedWithKey(by, home)} picked={switched} off={off} busy={busy} sign={(ended) => { void save(ended) }} />
+      {!none && tasks}
+    </div>
+  )
+}
+
+/** The reviewers line: the switch and, where Yes stands, the names of the home's reviewers. */
+function ReviewersLine({ home, reviewers, hint, busy, by, setPickedReviewers, setNote }: {
+  home: string; reviewers: boolean | null; hint: { pattern: boolean; reviewers: boolean }; busy: boolean
+  by: PatternBy; setPickedReviewers: (r: boolean | null) => void; setNote: (n: Note | null) => void
+}) {
+  return (
+    <div className="homes-pattern__line">
+      <YesNo label="Designated Reviewers" group={`Reviewers of ${home}`} yes={reviewers}
+        hint={hint.reviewers} busy={busy} onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
+      {reviewers === true && <ReviewerNames cards={by.cards} home={home} />}
+    </div>
+  )
+}
+
 /** "Designated Coordinator" and "Designated Reviewers" of an own home, one signed record (RT-6.70 step 8);
  * `tasks` ("Accept tasks from") stands on the first line only with a coordinator. "Save with passkey" appears
  * once a switch differs from what stands and signs only once both have a value: a switch nobody picked is signed
@@ -382,10 +456,9 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
     const what = again ? signAgain(again) : { pattern: signs, reviewers: signsReviewers, unpicked }
     if (busy || what.pattern === null || what.reviewers === null) return
     setNote(null)
-    const byClick = !popsUp(by.fresh)
-    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote }) || left()) return
-    setBusy(true)
-    const began = Date.now()
+    const win = await loginWindow(by.api, by.fresh, left, { setBusy, setNote })
+    if (win === null) return
+    const { byClick, began } = win
     try {
       await signPattern(by, home, what.pattern, nowSec(), what.reviewers, what.unpicked)
       setPicked(null)
@@ -397,18 +470,11 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
   }
   return (
     <div className="homes-setting homes-pattern">
-      <div className="homes-pattern__line">
-        <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={shown === null ? null : !none}
-          hint={hint.pattern} busy={busy} onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
-        {!switched && chosen && term && <Renew saved={saved} read={stands} busy={busy} off={off} onRenew={() => { void save() }} />}
-        <SignRemoved home={home} ended={endedWithKey(by, home)} picked={switched} off={off} busy={busy} sign={(ended) => { void save(ended) }} />
-        {!none && tasks}
-      </div>
-      <div className="homes-pattern__line">
-        <YesNo label="Designated Reviewers" group={`Reviewers of ${home}`} yes={reviewers}
-          hint={hint.reviewers} busy={busy} onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
-        {reviewers === true && <ReviewerNames cards={by.cards} home={home} />}
-      </div>
+      <CoordinatorLine home={home} shown={shown} none={none} hint={hint} busy={busy} off={off} saved={saved}
+        stands={stands} switched={switched} chosen={chosen} term={term} tasks={tasks} by={by}
+        setPicked={setPicked} setNote={setNote} save={save} />
+      <ReviewersLine home={home} reviewers={reviewers} hint={hint} busy={busy} by={by}
+        setPickedReviewers={setPickedReviewers} setNote={setNote} />
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}
       {switched && <SaveRow term={term} off={term && off} disabled={busy || !chosen} onSave={() => { void save() }} />}
       <NoteLine note={note} />

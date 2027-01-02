@@ -47,9 +47,9 @@ def _breaks(h: Heard, point: str, times: int) -> None:
     if point == "for_model":
         gate, real = fails(lambda: None, times), h.w.inbox._foreign.for_model
 
-        async def for_model(*a: Any) -> bool:
+        async def for_model(*a: Any, **kw: Any) -> bool:
             gate()
-            return await real(*a)
+            return await real(*a, **kw)
         h.w.inbox._foreign.for_model = for_model  # type: ignore[method-assign]
     else:
         h.breaks(point, times)
@@ -174,7 +174,7 @@ async def test_an_answer_taken_anew_by_the_gate_is_tried_again_too(heard: Heard)
     kept: list[backlog.Retry] = []
     real = heard.w.inbox._foreign.for_model
 
-    async def busy(ask: str, user: str, emoji: str, again: backlog.Retry) -> bool:
+    async def busy(ask: str, user: str, emoji: str, again: backlog.Retry, *, notice: bool = False) -> bool:
         kept.append(again)
         again.wait()
         return False

@@ -187,7 +187,9 @@ def key_id(spki: bytes) -> str:
 def _check_ask(obj: Mapping[str, Any], ask: AskFacts) -> None:
     if not ask.open or not ask.own:
         raise _refuse("ask", "the ask is not open or not this session's own")
-    same = (obj["ask"] == ask.id and obj["agent"] == ask.agent and obj["class"] == ask.cls
+    if obj["ask"] != ask.id or obj["agent"] != ask.agent:
+        raise _refuse("other-ask", "the approval is for another ask")  # #1881: told to nobody, as before
+    same = (obj["class"] == ask.cls
             and obj["action"] == ask.action and obj["object"] == ask.object and obj["scope"] == ask.scope
             and hmac.compare_digest(obj["card"], ask.card))
     if not same:
@@ -313,6 +315,31 @@ def verify(raw: bytes, ask: AskFacts, state: trust.State, now: int, *,
 def nonce_of(raw: bytes) -> str:
     """The nonce of the signed approval in `raw`, parsed strictly; nothing is checked here."""
     return str(parse_envelope(raw, "signed-approval").obj["nonce"])
+
+
+def names(raw: bytes, ask: str, card: str, answer: str) -> bool:
+    """Whether `raw` parses as a signed approval for the ask `ask`, the card `card` and the `answer` — its own
+    fields read, no signature checked (#1881). This is as far as a notice for the `card` rule can rest: verify
+    checks the ask and the card before any signature (`_check_ask`), so a proof that does not parse, or that names
+    another ask, card or answer, is no evidence that the person's signature failed on the card, and stays a log
+    line."""
+    try:
+        obj = parse_envelope(raw, "signed-approval").obj
+        return (obj["ask"] == ask and obj["answer"] == answer and isinstance(obj["card"], str)
+                and hmac.compare_digest(obj["card"], card))
+    except (SignedObjectError, ValueError, UnicodeError, KeyError, TypeError):
+        return False
+
+
+def signer_of(raw: bytes) -> str:
+    """The person `raw` names as its signer, "" where it does not parse as a signed approval — its own field read,
+    no signature checked (#1881). A refusal is a person's own only where this is the person who answers: an approval
+    that names someone else says nothing about the answering person's signature, whatever rule refuses it."""
+    try:
+        signer = parse_envelope(raw, "signed-approval").obj["signer"]
+    except (SignedObjectError, ValueError, UnicodeError, KeyError, TypeError):
+        return ""
+    return signer if isinstance(signer, str) else ""
 
 
 # --- one approval approves one ask once --------------------------------------------------------

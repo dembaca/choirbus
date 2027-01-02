@@ -218,13 +218,23 @@ async def test_a_number_or_an_answer_that_is_no_yes_does_not_count(host: Host) -
 
 
 @pytest.mark.parametrize("level", ["most", "none"])
-async def test_a_proof_is_checked_at_every_level_and_a_failed_one_is_dropped(host: Host, level: str) -> None:
+async def test_a_proof_is_checked_at_every_level_and_a_failed_one_approves_nothing(host: Host, level: str) -> None:
+    """A signed approval for another card fails the `card` rule (RT-6.56 step 5b, #1881): told once as a notice,
+    `refused: card`. At no level, `none` included, does it turn into an answer that counts without a signature: it
+    is never `signed`, never `signature_waived` and no answer to the ask, which stays open for the valid one."""
     host.setting(level)
     ident = await host.ask(**ROUTINE)
-    assert await host.console(proof=True, spoilt=True) is None
+    event, notice = await host.console_told(proof=True, spoilt=True) or (None, {})
+    assert notice["refused"] == "card" and notice["refused_hint"] == server.REFUSED_HINTS["card"], notice
+    assert not {"signed", "signature_waived", "unsigned", "unsigned_hint", "expired"} & set(notice) and not counts(notice)
+    assert not server._ask_answer(event, notice) and not server._may_approve(ME, ident, gate.TRUSTED, notice)
+    (record,) = server._open_asks()
+    assert not record.answered and asks.is_open(ME, ident)
     assert [a[0] for a in asks.waiting(ME)] == [ident] and askhint.BOOK.items() == []
-    item = await host.console(proof=True)
-    assert item and item["signed"] is True and "signature_waived" not in item
+    assert await host.console_told(proof=True, spoilt=True) is None  # the same once more: a repeat, not told again
+    event, item = await host.console_told(proof=True) or (None, {})
+    assert item["signed"] is True and not {"signature_waived", "refused"} & set(item)
+    assert counts(item) and server._ask_answer(event, item)
 
 
 async def test_an_answer_after_a_day_approves_nothing(host: Host) -> None:

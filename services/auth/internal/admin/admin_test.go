@@ -285,6 +285,24 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
+// #1883: a refused request names the wait until a token is free, in whole seconds
+// rounded up; and a refused try takes no token, so the next refusal names the same
+// wait and never one further back.
+func TestARefusalNamesTheWaitAndTakesNoToken(t *testing.T) {
+	e := setup(t, Config{Burst: 1, RatePerSec: 0.5}) // one token, then one every two seconds
+	code, body, _ := e.do(t, "GET", "/v1/directory/channels", e.bob, "")
+	want(t, "the burst", code, 200, body)
+	var waits []string
+	for range 2 {
+		code, body, h := e.do(t, "GET", "/v1/directory/channels", e.bob, "")
+		want(t, "refused", code, 429, body)
+		waits = append(waits, h.Get("Retry-After"))
+	}
+	if waits[0] != "2" || waits[1] != "2" {
+		t.Fatalf("the refusals name %v, want [2 2]: not named, or a refused try pushed the wait back", waits)
+	}
+}
+
 // RT-6.40 step 3, ADR-016 point 4: nobody reads the member list of a private channel they are
 // not in; an admin reads every channel. A private channel looks missing.
 func TestReadingShowsOnlyWhatOneMaySee(t *testing.T) {
@@ -360,6 +378,18 @@ func TestThePreAuthLimitAnswersAFloodWithoutTokens(t *testing.T) {
 	}
 	if codes[2] != 401 || codes[3] != 429 || codes[4] != 429 {
 		t.Fatalf("codes %v", codes)
+	}
+}
+
+// #1883: the flood refusal, before the token is even checked, names its wait too.
+func TestAFloodBeforeTheTokenIsCheckedNamesItsWait(t *testing.T) {
+	e := setup(t, Config{PreAuthBurst: 1, PreAuthRatePerSec: 0.5})
+	code, body, _ := e.do(t, "GET", "/v1/directory/channels", "", "")
+	want(t, "no token", code, 401, body)
+	code, body, h := e.do(t, "GET", "/v1/directory/channels", "", "")
+	want(t, "refused", code, 429, body)
+	if got := h.Get("Retry-After"); got != "2" {
+		t.Fatalf("the flood refusal names %q, want \"2\"", got)
 	}
 }
 

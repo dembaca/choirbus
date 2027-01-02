@@ -431,10 +431,9 @@ async def test_the_bus_reads_the_crashed_signed_go_back_and_the_next_process_tel
             assert [(i.get("via"), i.get("signed"), i.get("replayed"), i.get("from_trusted_human")) for _e, i in got] == (
                 [("console", True, True, True)] if told else []), dies
             if dies == "before the marks file":
-                monkeypatch.setattr(backlog, "save_marks", lambda p, m: None)
-                await w.inbox.ack([e for e, _i in got])
-                monkeypatch.undo()
-                _pin_again(monkeypatch)
+                with monkeypatch.context() as dying:  # only this one goes back: the state folder stays the test's
+                    dying.setattr(backlog, "save_marks", lambda p, m: None)
+                    await w.inbox.ack([e for e, _i in got])
         finally:
             await w.inbox.close()
 
@@ -510,9 +509,3 @@ async def test_a_signed_go_waiting_when_a_no_was_handed_over_does_not_come_at_th
         assert bus._last_seq["hu.home"] == 61 and backlog.load_marks(path).seq == {"home": 61}
     finally:
         await w.inbox.close()
-
-
-def _pin_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    """monkeypatch.undo took the pin with it: the host pins the owner's key as before."""
-    from test_signed_approval_answer import _pin
-    _pin(monkeypatch)

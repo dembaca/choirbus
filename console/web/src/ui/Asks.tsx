@@ -691,6 +691,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
         })}
         {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
           login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} refs={refs} />}
+        <RefusedNote ask={ask} />
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <Answered ask={ask} remark={remark} />}
         <ReaderNote mine={mine} member={memberAnswers} ask={ask} />
@@ -898,6 +899,30 @@ function UnsignedNote({ ask }: { ask: Ask }) {
 /** What an unsigned answer in Mattermost is on a host that pins keys (RT-6.52): a note, no answer. */
 export const UNSIGNED_NOTE = "The asking host pins keys, so an answer in Mattermost counts only signed: answer here with your passkey."
 
+/** What the person reads when the asking host refused their signed answer (#1881, RT-6.56 step 5b): one
+ * sentence by the rule of the host's `approvals.verify` that refused it, the drafts of 7dw7 verbatim. A
+ * rule this console does not know says nothing: the note is a help, never a word about the answer. */
+const REFUSED_NOTE: Readonly<Record<string, string>> = {
+  card: "The question changed. It will be asked again.",
+  "not-pinned": "This agent's host does not count your passkey for approvals.",
+  signer: "This agent's host does not count your passkey for approvals.",
+  certificate: "Sign in to the console again, then answer once more.",
+  "iat-future": "The clocks differ. Try again in a minute.",
+}
+
+/** The sentence of a refusing rule, null for an ask without a note or a rule this console does not know. */
+export function refusedText(rule: string | undefined): string | null {
+  return rule === undefined ? null : REFUSED_NOTE[rule] ?? null
+}
+
+/** The note under the answer buttons of an open ask whose host refused the signature (#1881): what the
+ * person can do next, in the style of UnsignedNote. Never an answer: it changes nothing of the ask. */
+function RefusedNote({ ask }: { ask: Ask }) {
+  const text = ask.end === "open" ? refusedText(ask.refused) : null
+  if (text === null) return null
+  return <p className="asks__refused" role="note">{text}</p>
+}
+
 /** The mark of an unsigned answer: 👍 or 👎 for those two, a plain word for any other emoji or a reply. */
 export function unsignedMark(emoji: string): string {
   return emoji === "+1" || emoji === "thumbsup" ? "👍" : emoji === "-1" || emoji === "thumbsdown" ? "👎" : "A reply"
@@ -962,10 +987,13 @@ export interface AnswerState {
   /** The answer that last went out from this box: it wins over the server's `sent` until the server names
    * the same one, so a "no" just sent after a yes is not shown as not sent meanwhile. */
   justSent?: AnswerChoice
+  /** The host's refusal was read while the send still ran (hostRefused): the send's end frees the buttons. */
+  refusedMeanwhile?: boolean
 }
 export type AnswerAction =
   | { type: "pick"; at: number; card?: string; again?: boolean } | { type: "cancel" } | { type: "sending" }
   | { type: "card"; card: string } | { type: "server"; sent: boolean; answer?: AnswerChoice }
+  | { type: "refused" }
   | { type: "done"; outcome: Outcome; choice?: AnswerChoice }
 export const ANSWER_START: AnswerState = { picked: null, card: null, busy: false, outcome: null }
 
@@ -994,20 +1022,35 @@ function serverSays(s: AnswerState, sent: boolean, answer?: AnswerChoice): Answe
   return { ...s, serverSent: true, justSent: caughtUp ? undefined : s.justSent }
 }
 
-/** A send's end: the pick is cleared, and an answer that went out is remembered. */
+/** The asking host refused the answer this box sent (#1881, RT-6.56 step 5b): the box forgets it, so the
+ * buttons answer again as the note below them says. The server's own `sent` stays; a send under way keeps its
+ * lock and the refusal is remembered for its end (sendEnded), since the page reads it only once. */
+function hostRefused(s: AnswerState): AnswerState {
+  if (s.serverSent) return s
+  return s.busy ? { ...s, refusedMeanwhile: true } : ANSWER_START
+}
+
+/** A send's end: the pick is cleared, and an answer that went out is remembered, unless the host refused it
+ * meanwhile (`refusedMeanwhile`): then the box forgets it as hostRefused does. A send that failed says so. */
 function sendEnded(s: AnswerState, outcome: Outcome, choice?: AnswerChoice): AnswerState {
   const next: AnswerState = { ...ANSWER_START, outcome, serverSent: s.serverSent, justSent: s.justSent }
-  return sentAlready(next) ? { ...next, justSent: choice } : next
+  if (!sentAlready(next)) return next
+  return s.refusedMeanwhile ? hostRefused(next) : { ...next, justSent: choice }
 }
+
+/** A new card clears a pick made on the old one; not while a send runs. */
+const newCard = (s: AnswerState, card: string): AnswerState =>
+  s.picked === null || s.busy || s.card === card ? s : { ...s, picked: null, card: null }
 
 export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
   switch (a.type) {
     case "pick": return noPick(s, a.again) ? s : { ...s, picked: a.at, card: a.card ?? null, outcome: null }
     case "cancel": return s.busy ? s : { ...s, picked: null, card: null }
-    case "card": return s.picked === null || s.busy || s.card === a.card ? s : { ...s, picked: null, card: null }
+    case "card": return newCard(s, a.card)
     case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
     case "done": return sendEnded(s, a.outcome, a.choice)
     case "server": return serverSays(s, a.sent, a.answer)
+    case "refused": return hostRefused(s)
   }
 }
 
@@ -1110,6 +1153,8 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
     if (ask.sent === undefined) last.current = null   // buttons that come back take no focus
     dispatch({ type: "server", sent: ask.sent !== undefined, answer: ask.sent })
   }, [ask.sent])
+  const refusedAt = refusedText(ask.refused) === null ? undefined : ask.refusedAt
+  useEffect(() => { if (refusedAt !== undefined) dispatch({ type: "refused" }) }, [refusedAt])
   useAnswerFocus(state, { buttons, sendButton, status, last })
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })

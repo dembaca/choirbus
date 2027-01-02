@@ -73,6 +73,7 @@ keeps it.
 
 - **The other direction:** records an older host writes that a newer bridge or
   console reads: a presence body, an ask record (`presence.ask.<home>.<agent>`), an ask hint (`presence.askhint.<home>.<agent>`),
+  the answers it refused (`presence.askrefused.<home>.<agent>`),
   an ask state (`presence.askstate.<home>.<agent>`, #1295), a crown claim, an agent's post, a request and a goal payload.
 - **The login service's other records that hosts read** (the home state record has its row):
   the channel record
@@ -256,6 +257,7 @@ login's error. The bridge's two buckets have their own configuration
 | `<presence>.member.<ch>.<agent>` | `PRESENCE` | an agent's membership in a channel | the agent | the channel's agents, operators who see it, members' readers whose homes hold it, the bridge (`bridge_members`) | as `PRESENCE` | [RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) |
 | `<presence>.ask.<home>.<agent>` | `PRESENCE` | an agent's one record of its open asks | the agent, in its home | operators who see the home, members' readers whose homes hold it, the console's metrics | as `PRESENCE` | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 5 |
 | `<presence>.askhint.<home>.<agent>` | `PRESENCE` | an agent's note of the unsigned 👍/👎 its host dropped on an ask: ask id, emoji, time, no name; a hint for people, read by no decision (RT-6.11 step 11) | the agent, in its home | operators who see the home, a member reader for the homes of its sphere, the bridge (`bridge_askhint`), the console | as `PRESENCE` | [RT-6.11](06-runtime-view.md#611-asking-a-human) step 11 |
+| `<presence>.askrefused.<home>.<agent>` | `PRESENCE` | an agent host's note of the signed answers it refused on an ask: ask id, the rule of `approvals.verify`, time, and the person's anchor — the note is theirs, shown to them alone; a note for people, read by no decision (RT-6.56 step 5b, #1881) | the agent, in its home | operators who see the home, the person's consumers: the operator's and a member reader for the homes of its sphere | as `PRESENCE` | [RT-6.56](06-runtime-view.md#656-a-signed-approval-over-the-bus) step 5b |
 | `<presence>.askstate.<home>.<agent>` | `PRESENCE` | an agent's state of its open asks: per ask its post id, kind and whether it was answered, its card cut and a plain 👎 refuses it; no title, no card, no answers (#1295) | the agent, in its home | every agent the channel is granted to, guests included (its `<agent>_presence` consumer) | as `PRESENCE` | [RT-6.52](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects) step 8 |
 | `<presence>.attest.<agent>.v1` | `PRESENCE` | the attestation of an agent's owner and trusted people, of its home's owner and whether that home is public, and of whether a key list was ever kept for the agent's owner (`owner_key_list`: `never`, `listed` or absent for unsure; operators, members' readers and the bridge learn from it whether that owner ever had a passkey, agents get the key lists themselves on `KEYS`), and of whether the agent gets people's remarks (`remarks`, from 0.134.0) | the login service | every agent, every operator, a member's reader for its sphere's agents, the bridge (`bridge_attest`), the login service itself (message get) | as `PRESENCE` | [RT-6.41](06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list) |
 | `<presence>.anchor.<anchor>.v1` | `PRESENCE` | whether an anchor's person approves | the login service | every agent | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) step 3 |
@@ -364,6 +366,7 @@ ADR-031), with no membership and so no group.
 | `<presence>.member.<ch>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, each granted channel; reads, granted channels | reads all | — | — |
 | `<presence>.ask.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | — | — | reads all |
 | `<presence>.askhint.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | reads all (`bridge_askhint`) | — | — |
+| `<presence>.askrefused.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | — | — | — |
 | `<presence>.askstate.<home>.<agent>` | — | — | — | — | pub own name, its home only; reads, granted channels | — | — | — |
 | `<presence>.attest.<agent>.v1` | — | reads all | reads, its sphere's agents | — | reads all | reads all | pub; reads (message get) | — |
 | `<presence>.anchor.<anchor>.v1` | — | — | — | — | reads all | — | pub | — |
@@ -413,8 +416,8 @@ ADR-031), with no membership and so no group.
 tokens, `<presence>.service.<service>.v1`, and each has exactly one writer: the login service's
 JetStream user for its own (a static right in `nats-server.example.conf`), the bridge's credential
 for its own (`bridgePermissions`), neither for the other's. No agent's publish right reaches them:
-an agent's four-token presence rights start `<presence>.crown.`, `.member.`, `.ask.`, `.askhint.` or
-`.askstate.`, and its own presence `<presence>.<owner>.<agent>` has three tokens, whatever the owner,
+an agent's four-token presence rights start `<presence>.crown.`, `.member.`, `.ask.`, `.askhint.`, `.askrefused.`,
+`.askstate.` or `.role.`, and its own presence `<presence>.<owner>.<agent>` has three tokens, whatever the owner,
 the agent or a channel is named. They are read through one filter, `<presence>.service.*.v1` on an
 operator's presence consumer, which overlaps none of that consumer's other filters (three tokens, or
 another second token); a member's reader, a send-only login, an agent, the bridge and the metrics

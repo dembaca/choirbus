@@ -450,3 +450,100 @@ def test_an_older_once_waiting_for_the_setting_replaces_no_newer_no(monkeypatch:
     asyncio.run(run())
     assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
     assert _released(g) == []
+
+
+# --- a notice (RT-6.56 steps 5a, 5b) answers no question of the server ---------------------------------------------
+
+def test_a_notice_displaces_no_answer_that_waits_for_the_store(gatehost: SimpleNamespace) -> None:
+    """The owner's "Once" waits while the store is held; a notice under another choice comes meanwhile. It is not
+    the newest answer (`_newest`): the "Once" lands once the store is free."""
+    client, lock = Port(), Lock()
+    original, held = _held(client)
+    g = _gate(client)
+
+    async def run() -> None:
+        lock.take()
+        ask = _asked(held)
+        assert await g.for_model(ask, OWNER_ID, "two") is False
+        assert await g.for_model(ask, OWNER_ID, "three", notice=True) is False
+        await _held_then_free(lock, 0.05)
+    asyncio.run(run())
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.ONCE
+    assert _released(g) == [original.id]
+
+
+def test_a_notice_alone_leaves_the_held_request_as_it_is(gatehost: SimpleNamespace) -> None:
+    client = Port()
+    original, held = _held(client)
+    g = _gate(client)
+    before = foreignhold.held_for(AGENT)[original.id].answer
+    assert asyncio.run(g.for_model(_asked(held), OWNER_ID, "two", notice=True)) is False
+    assert foreignhold.held_for(AGENT)[original.id].answer == before != foreignentry.ONCE
+    assert _released(g) == [] and asks.is_open(AGENT, held.ask)
+
+
+def test_a_notice_on_an_ask_an_entry_names_without_its_card_is_the_server_s_too(gatehost: SimpleNamespace) -> None:
+    """The card is gone from the asks file, the entry still names the ask: the server's all the same."""
+    client = Port()
+    original, held = _held(client)
+    g = _gate(client)
+    asks.add(AGENT, held.ask, "dembaca", kind="question")
+    assert not asks.is_foreign(AGENT, held.ask)
+    assert asyncio.run(g.for_model(held.ask, OWNER_ID, "two", notice=True)) is False
+    assert _released(g) == [] and foreignhold.held_for(AGENT)[original.id].answer != foreignentry.ONCE
+
+
+def test_a_notice_is_not_told_while_the_store_cannot_tell_whose_ask_it_is(monkeypatch: pytest.MonkeyPatch,
+                                                                          gatehost: SimpleNamespace) -> None:
+    """Busy: in doubt it is the server's ask, and nothing of the notice waits as an answer."""
+    g = _gate(Port())
+    asks.add(AGENT, "own-ask", "dembaca", kind="question")
+    _unreadable(monkeypatch)
+    assert asyncio.run(g.for_model("own-ask", OWNER_ID, "+1", notice=True)) is False
+    assert g._unjudged == {} and g._reacted == {} and g._noticed == {}
+
+
+def test_a_notice_the_store_could_not_place_is_taken_anew_and_told_for_the_agent_s_own_ask(
+        monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace) -> None:
+    """Busy loses no notice: it is taken anew in RETRY_SEC, still a notice, and nothing of it waits as an answer."""
+    g = _gate(Port())
+    asks.add(AGENT, "own-ask", "dembaca", kind="question")
+    busy, told = _unreadable(monkeypatch), []
+
+    async def again() -> None:
+        told.append(await g.for_model("own-ask", OWNER_ID, "+1", again, notice=True))
+
+    async def run() -> None:
+        assert await g.for_model("own-ask", OWNER_ID, "+1", again, notice=True) is False
+        assert g._unjudged == {} and g._reacted == {}
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 2)  # taken anew while the store cannot be read, too
+        assert told and not any(told)
+        busy[0] = False
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 3)
+    asyncio.run(run())
+    assert told[-1] is True and g._unjudged == {} and g._reacted == {} and g._noticed == {}
+
+
+def test_a_notice_taken_anew_reaches_no_ask_of_the_server_s(monkeypatch: pytest.MonkeyPatch,
+                                                            gatehost: SimpleNamespace) -> None:
+    """The store readable again: an entry names the ask, so the notice taken anew is still not told."""
+    client = Port()
+    _original, held = _held(client)
+    g = _gate(client)
+    asks.add(AGENT, held.ask, "dembaca", kind="question")  # the card of the server's is gone from the asks file
+    busy, told = _unreadable(monkeypatch), []
+
+    async def again() -> None:
+        told.append(await g.for_model(held.ask, OWNER_ID, "two", again, notice=True))
+
+    async def run() -> None:
+        assert await g.for_model(held.ask, OWNER_ID, "two", again, notice=True) is False
+        busy[0] = False
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 3)
+    asyncio.run(run())
+    assert told == [False] and g._unjudged == {} and g._reacted == {}
+    assert foreignhold.held_for(AGENT)[_original.id].answer == ""
+
+
+def test_the_gate_s_default_is_an_answer() -> None:
+    assert foreigngate.Gate.for_model.__kwdefaults__ == {"notice": False}

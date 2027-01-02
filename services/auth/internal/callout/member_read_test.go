@@ -114,11 +114,11 @@ func TestAMembersReaderReadsTheirSphereAndNothingElse(t *testing.T) {
 		"presence.ann~k.agent-ann2", "presence.machine.ann~k.agent-ann2", "presence.attest.agent-ann2.v1",
 		"presence.x~k.agent-x1", "presence.attest.agent-x1.v1",
 		"presence.x~k.agent-ended", "presence.attest.agent-ended.v1",
-		"presence.crown.annown.*", "presence.member.annown.*", "presence.ask.annown.*", "presence.askhint.annown.*",
+		"presence.crown.annown.*", "presence.member.annown.*", "presence.ask.annown.*", "presence.askhint.annown.*", "presence.askrefused.annown.*",
 		"presence.wish.annown.>", "presence.role.annown.*", // the steering roles (RT-6.70 step 3)
-		"presence.crown.memberhome.*", "presence.member.memberhome.*", "presence.ask.memberhome.*", "presence.askhint.memberhome.*",
+		"presence.crown.memberhome.*", "presence.member.memberhome.*", "presence.ask.memberhome.*", "presence.askhint.memberhome.*", "presence.askrefused.memberhome.*",
 		"presence.wish.memberhome.>", "presence.role.memberhome.*",
-		"presence.crown.pubmember.*", "presence.member.pubmember.*", "presence.ask.pubmember.*", "presence.askhint.pubmember.*",
+		"presence.crown.pubmember.*", "presence.member.pubmember.*", "presence.ask.pubmember.*", "presence.askhint.pubmember.*", "presence.askrefused.pubmember.*",
 		"presence.wish.pubmember.>", "presence.role.pubmember.*"}
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.DeliverSubject != "deliver.person."+login+".presence" ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||

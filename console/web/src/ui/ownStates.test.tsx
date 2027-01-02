@@ -8,7 +8,7 @@ vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(aw
 import { mockApi } from "../api/mock"
 import { mockOwn } from "../api/mockOwn"
 import { httpApi } from "../api/http"
-import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
+import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, HomeRecord, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
 import { TrustRefused } from "../api/types"
 import { CLICK_AGAIN } from "./signRun"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
@@ -25,7 +25,7 @@ import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan }
 import { forget, leave, pageGlobals, render, scoped } from "./hookTestHelper"
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { NO_RIGHT_TIP } from "./useMyAgents"
-import { HomeRow, Homes } from "./Homes"
+import { HomeRow, Homes, Inbox } from "./Homes"
 import { PatternSwitch, signPattern, type PatternBy } from "./PatternSwitch"
 import { useHomeSettings } from "./homeSettings"
 import { LATER_TEXT, readOwn } from "./ownRead"
@@ -33,7 +33,7 @@ import { seenAny } from "./ownInTest"
 import { SignedApprovals } from "./SignedApprovals"
 import { ELSEWHERE_TEXT, NOT_SET, REMOVED_TEXT, UNREAD_TEXT } from "./SettingState"
 import { CHANGED_TEXT, NONE_FOUND, READING, sideAfter, standingOf, UNREAD, type Facts, type Side } from "./standing"
-import { FOLLOW_DEFAULT, useFollowSave } from "./TrustFollow"
+import { FOLLOW_DEFAULT, OtherHomes, useFollowSave } from "./TrustFollow"
 
 const NOW = Math.floor(Date.now() / 1000), DAY = 86400, ORIGIN = "https://console.example"
 const soft = softPasskey(ORIGIN)
@@ -728,6 +728,65 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
     }
   })
 
+  it("an ended follow's notice: Accept opens that home's form, Leave puts the notice away", () => {
+    const home = data.member?.[0]
+    if (home === undefined) throw new Error("no member home")
+    saveFollow("ann", "recipes", { ...FOLLOW_DEFAULT, on: true, until: NOW + DAY, owner: "bob" }) // followed bob; the home moved to erin
+    const inner = () => render(() => {
+      const shell = OtherHomes({ api, me, names: data.names, member: data.member ?? [] }) as unknown as El & { type: (p: unknown) => unknown }
+      return elementsDeep(shell.type(shell.props))
+    })
+    const button = (label: string) => inner().find((e) => e.type === "button" && e.props["aria-label"] === label)
+    const open = () => inner().some((e) => e.type === "li" && String(e.props.className ?? "").includes("home-row--open"))
+    expect(button("Accept from the new owner in recipes")).toBeDefined() // names {} shows "the new owner"
+    expect(open()).toBe(false)
+    ;(button("Accept from the new owner in recipes")?.props as { onClick: () => void }).onClick()
+    expect(open()).toBe(true) // that home's form opens
+    ;(button("Leave recipes as it is")?.props as { onClick: () => void }).onClick()
+    expect(button("Accept from the new owner in recipes")).toBeUndefined() // the notice is put away
+    expect(loadFollows("ann").recipes?.left).toBe("erin")
+  })
+
+  it("draws the notice for an error text and none for an empty one (#1892)", async () => {
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    const inner = () => render(() => {
+      const shell = Homes({ api, me }) as unknown as El & { type: (p: unknown) => unknown }
+      return elementsNamed(shell.type(shell.props), ["ErrorNote"])
+    })
+    const notice = () => inner().find((e) => e.props.className === "notice")
+    api = { ...api, homes: vi.fn(async () => { throw new Error("boom") }) }
+    await vi.waitFor(() => { expect(notice()).toBeDefined() })
+    expect(inner().some((e) => e.props.children === "boom")).toBe(true)
+    forget() // a thrown Error with no message lands as "" — no notice may stand, not an empty box
+    const empty = vi.fn(async () => { throw new Error("") })
+    api = { ...api, homes: empty }
+    inner() // mounts anew: the load runs and its catch sets the empty error
+    await vi.waitFor(() => { expect(empty).toHaveBeenCalled() })
+    await new Promise((ok) => setTimeout(ok, 0)) // the rejection's catch has run
+    await new Promise((ok) => setTimeout(ok, 0))
+    expect(notice()).toBeUndefined()
+  })
+
+  it("draws the inbox only where the answer offers something (#1892)", async () => {
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    const inner = () => render(() => {
+      const shell = Homes({ api, me }) as unknown as El & { type: (p: unknown) => unknown }
+      return elementsNamed(shell.type(shell.props), ["OfferedInbox"])
+    })
+    const inbox = () => inner().find((e) => e.type === Inbox)
+    const offered = vi.fn(async () => ({ ...data, offered: [{ name: "projekt-x", owner: "sub-alice", public: true } as HomeRecord] }))
+    api = { ...api, homes: offered }
+    await vi.waitFor(() => { expect(inbox()).toBeDefined() })
+    forget()
+    const none = vi.fn(async () => ({ ...data, offered: [] }))
+    api = { ...api, homes: none }
+    inner() // mounts anew: the load runs with the empty offered list
+    await vi.waitFor(() => { expect(none).toHaveBeenCalled() })
+    await new Promise((ok) => setTimeout(ok, 0))
+    await new Promise((ok) => setTimeout(ok, 0))
+    expect(inbox()).toBeUndefined() // offered: [] draws no inbox node
+  })
+
   describe("a passkey removed while a form stands open, another one is left (#1768)", () => {
     const home = data.member?.[0] as NonNullable<HomesAnswer["member"]>[number]
     const on = { ...FOLLOW_DEFAULT, on: true }
@@ -886,6 +945,39 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       expect(trustSend).toHaveBeenCalledTimes(1)
     })
 
+    it("opens the window inside the click, then checks the form, then asks the passkey, then sends (#1812)", async () => {
+      const form = await ready()
+      const events: string[] = []
+      const pop = { closed: false }
+      vi.stubGlobal("window", { open: () => { events.push("window"); return pop }, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+      api = { ...api, me: async () => { events.push("me"); return { ...stale, loginFreshUntil: Date.now() + 600_000 } } }
+      const real = soft.credentials.get
+      const get = signs()
+      get.mockImplementation(async (o) => { events.push("passkey"); return real(o) })
+      trustSend.mockImplementation(async () => { events.push("send") })
+      const pending = form().save(on)
+      expect(events).toEqual(["window"]) // the pop-up opens inside the click: nothing is awaited before it
+      expect(get).not.toHaveBeenCalled()
+      pop.closed = true // the pop-up closes; /v1/me says the login is fresh now
+      await pending
+      expect(events).toEqual(["window", "me", "passkey", "send"])
+      // the page left while the window stood open: the check after the window stops the save before the passkey
+      events.length = 0
+      get.mockClear()
+      trustSend.mockClear()
+      pop.closed = false
+      login = stale // old again: the window comes first
+      const pending2 = form().save(on)
+      expect(events).toEqual(["window"])
+      leave() // the page goes while the pop-up stands open
+      pop.closed = true
+      expect(await pending2).toBe(false)
+      expect(events).toEqual(["window", "me"])
+      expect(get).not.toHaveBeenCalled()
+      expect(trustSend).not.toHaveBeenCalled()
+      expect(form().state).toBe(CHANGED_TEXT)
+    })
+
     it("sends nothing, and asks for no passkey, where the follow changed while the pop-up was open", async () => {
       const form = await ready()
       const get = signs()
@@ -939,6 +1031,24 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       refuse()
       await form().save(on)
       expect(form().state).toBe("The gesture was cancelled.")
+    })
+
+    it("a second click while a save runs starts no second passkey request", async () => {
+      const form = await ready()
+      login = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator // fresh: no pop-up, straight to the passkey
+      form()
+      const get = signs()
+      const real = soft.credentials.get
+      let release: () => void = () => {}
+      get.mockImplementationOnce(async (o) => { await new Promise<void>((ok) => { release = ok }); return real(o) })
+      const first = form().save(on)
+      await vi.waitFor(() => { expect(form().busy).toBe(true) })
+      await vi.waitFor(() => { expect(get.mock.calls.length).toBe(1) }) // the gesture is asked for
+      expect(await form().save(on)).toBe(true) // the second click: one save runs, it starts nothing anew
+      expect(get.mock.calls.length).toBe(1) // no second passkey request
+      release()
+      await first
+      expect(trustSend).toHaveBeenCalledTimes(1) // one send, from the first click
     })
   })
 
@@ -1547,6 +1657,32 @@ function elements(node: unknown, out: El[] = []): El[] {
   return out
 }
 
+/** Every element of a tree, with the function components called on the way, as `all` in PatternSwitch.test.tsx
+ * does: since the #1892 split a switch's lines stand in components of their own. */
+function elementsDeep(node: unknown, out: El[] = []): El[] {
+  if (Array.isArray(node)) node.forEach((n) => elementsDeep(n, out))
+  else if (typeof node === "object" && node !== null && "props" in node) {
+    const el = node as El
+    out.push(el)
+    if (typeof el.type === "function") elementsDeep((el.type as (p: unknown) => unknown)(el.props), out)
+    else elementsDeep(el.props.children, out)
+  }
+  return out
+}
+
+/** Every element of a tree, calling only the named hook-free wrappers on the way (ErrorNote, OfferedInbox):
+ * the page's other components keep their element, not their drawing, so no hook slots move under the walk. */
+function elementsNamed(node: unknown, names: string[], out: El[] = []): El[] {
+  if (Array.isArray(node)) { node.forEach((n) => elementsNamed(n, names, out)); return out }
+  if (typeof node !== "object" || node === null || !("props" in node)) return out
+  const el = node as El
+  out.push(el)
+  const type = el.type as { name?: string } | string
+  if (typeof type === "function" && names.includes(type.name ?? "")) elementsNamed((type as (p: unknown) => unknown)(el.props), names, out)
+  else elementsNamed((el.props as { children?: unknown }).children, names, out)
+  return out
+}
+
 describe("the own `pattern` record, from the console's answer to the switch (RT-6.70 step 8)", () => {
   const record = (over: Partial<Parameters<typeof patternEnvelope>[0]> = {}) => patternEnvelope({
     ...by(NOW - 900), home: "garden", pattern: "ad-hoc", until: NOW + 30 * DAY, reviewers: true, ...over })
@@ -1564,7 +1700,7 @@ describe("the own `pattern` record, from the console's answer to the switch (RT-
     const found = row() as El
     const given = (found.props.children as El).props.by as PatternBy
     forget()
-    const tree = elements(render(() => PatternSwitch({ home: "garden", by: given, tasks: null })))
+    const tree = elementsDeep(render(() => PatternSwitch({ home: "garden", by: given, tasks: null })))
     const pressedIn = (label: string): string => {
       const yes = tree.find((e) => e.props.group === `${label} of garden`)?.props.yes
       return yes === true ? "Yes" : yes === false ? "No" : ""

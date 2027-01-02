@@ -315,6 +315,8 @@ def _counts(item: Mapping[str, Any], answers: bool, uid: str) -> str:
         return "does not count: the person took it back"
     if item.get("expired"):
         return f"does not count: {_expired_why(item, uid)}"
+    if item.get("refused_hint"):  # RT-6.56 step 5b (#1881): the notice of a refused signed answer
+        return f"does not count: its signed approval was refused ({item.get('refused')})"
     return "counts: a trusted human, this ask, within 24 h" if answers else "does not count: no answer emoji"
 
 

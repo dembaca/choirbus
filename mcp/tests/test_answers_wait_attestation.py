@@ -287,7 +287,9 @@ async def test_a_signed_no_after_a_signed_yes_comes_and_counts(pinned: Lane) -> 
 
 
 async def test_every_check_of_a_signed_yes_holds_after_the_wait(pinned: Lane) -> None:
-    """Another key's, one that ran out, another person's, a used one and an unsigned one approve nothing."""
+    """Another key's, one that ran out, another person's, a used one and an unsigned one approve nothing. The
+    one under another key fails the `certificate` rule of RT-6.56 step 5b (#1881): told once as a notice, `refused`,
+    never `signed`, and no answer to the ask; the others stay a log line."""
     await pinned.gone()
     now = int(time.time())
     await pinned.signs("go", 1, key="k" * 43)
@@ -298,8 +300,10 @@ async def test_every_check_of_a_signed_yes_holds_after_the_wait(pinned: Lane) ->
     await pinned.waits()
     await pinned.back()
     got = await pinned.read(1.5)
-    assert [(i["answer"], i.get("unsigned"), i.get("not_approver")) for i in got if i["from_trusted_human"]] == [
-        ("yes", True, True)]
+    assert [(i["answer"], i.get("refused"), i.get("unsigned"), i.get("not_approver"))
+            for i in got if i["from_trusted_human"]] == [("yes", "certificate", None, None), ("yes", None, True, True)]
+    assert not any({"signed", "signature_waived"} & set(i) for i in got)
+    assert got[0]["refused_hint"] == server.REFUSED_HINTS["certificate"]
     assert not pinned.answered() and not pinned.counted(OWNER)
     await pinned.signs("go", 4)
     assert [i["signed"] for i in await pinned.read(count=1)] == [True]

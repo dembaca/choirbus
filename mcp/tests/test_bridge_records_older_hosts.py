@@ -495,7 +495,13 @@ PROVEN = {
         # the release tags fetched: the tags pass
         # the bus loops' waits with asyncio.timeout, which this walk reaches; no reader of a bridge
         # record changed: the tags pass again
-        "dbc9c38a9f0e669040976772808fa2984f99b41db5e5505a0f12f888271674a1",
+        # #1881 (0.135.0): the walk reaches approvals, whose `_check_ask` gained the rule `other-ask`; the records
+        # are unchanged and the tags read them as before, recomputed here: the tags pass
+        # merged #1881 into chain/0135-console (dev b34bdfed2): both sides above, recomputed: the tags pass
+        # #1881: `approvals.signer_of` (an approval's own signer, read without a check), which the walk reaches
+        # from here; no reader of a bridge record changed: the tags pass again
+        # merged chain/0135-answers into trial/0135-all: both sides above, recomputed: the tags pass
+        "b1746c6dc1b476828519fc5def2c965be32678d8522e3a35377c4fea75ae6680",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

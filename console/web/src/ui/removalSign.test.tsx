@@ -14,6 +14,7 @@ import { loads, TERM_MAX, unb64u, type Json } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { forget, leave } from "./hookTestHelper"
 import { READ_MS, readRemoval } from "./removalSign"
+import { failureText } from "./TrustParts"
 import {
   all, approvals, buttons, came, click, DAY, everything, follow, gate, given, html, laptopFirst, newKey,
   NOT_AS_SHOWN, NOW, ORIGIN, pattern, person, read, removalPage, type Row, SIGN, words,
@@ -260,6 +261,23 @@ describe("RT-6.55 step 5 signing with another passkey, then removing (#1768)", (
     await idle()
     expect(given.order).toEqual(["gesture 1"])
     vi.stubGlobal("navigator", { credentials })
+    click("Try again")
+    await vi.waitFor(() => { expect(given.props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
+    expect(given.prompts).toBe(4)
+  })
+
+  it("the console's limit ends the run there too: one gesture, and a Try again starts at the first unsigned row (#1910)", async () => {
+    await start()
+    person()
+    given.refuse = () => new TrustRefused("rate", 429, null)
+    click(SIGN)
+    await vi.waitFor(() => { expect(html()).toContain("not signed (") })
+    await idle()
+    // the limit is no refusal to go on from: no second passkey, the row keeps its own text
+    expect([given.prompts, given.order]).toEqual([1, ["gesture 1"]])
+    expect(html()).toContain(failureText(new TrustRefused("rate", 429, null)))
+    // Try again reopens every unsigned row, so it starts at the first: the run goes on and ends
+    given.refuse = () => null
     click("Try again")
     await vi.waitFor(() => { expect(given.props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
     expect(given.prompts).toBe(4)

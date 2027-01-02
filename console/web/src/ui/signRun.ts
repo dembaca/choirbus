@@ -1,6 +1,8 @@
 // Signing the settings that went out without a signature, one passkey gesture each, in one dialog (RT-6.64 step 8).
 // The dialog's states and the run through its rows, without React and without the browser's passkey.
 import { TrustRefused } from "../api/types"
+import { Busy } from "../trust/alone"
+import { NoAnswer } from "../trust/limit"
 import { PasskeyError } from "../trust/passkey"
 import { failureText } from "./TrustParts"
 
@@ -36,6 +38,28 @@ export class StaleLogin extends Error {
 
 /** Ends the run at its row: the rows after it are not asked for. */
 export class RunStopped extends Error {}
+
+/** Ends the run although the row's record went out (#1910): some home took it, one or more may have it, so the row
+ * stays signed and no next gesture starts by itself. The homes that lack it stand in the box with "Send again". */
+export class SentStopping extends RunStopped {
+  constructor(readonly until: number, readonly why: string) {
+    super(why)
+  }
+}
+
+/** Ends the run where nothing went out and nobody knows whether anything will (#1910): no answer in time, the
+ * console's limit. The row stays open with its text, so the next click asks it again. */
+export class UnsureStopping extends RunStopped {
+  constructor(readonly why: string) {
+    super(why)
+  }
+}
+
+/** Whether this ends the run where it struck, the row keeping its text (#1910): no answer in time (the record may
+ * have arrived), another tab that still sends, the console's limit. A plain refusal does not: RT-6.64 step 8 goes on
+ * after it. */
+export const stops = (e: unknown): boolean =>
+  e instanceof NoAnswer || e instanceof Busy || (e instanceof TrustRefused && e.state === "rate")
 
 /** The setting was changed, stopped or signed elsewhere while its gesture was made: nothing was sent. */
 class SettingChanged extends Error {}
@@ -128,6 +152,12 @@ async function signRow(run: SignRun, at: number, { byClick, clock, now }: Trying
       const read = reread(withRow(run, at, { item, state: "open" }), at, now)
       return { run: read.run, on: read.how === "gone" }
     }
+    if (e instanceof SentStopping) {
+      return { run: withRow(run, at, { item: { ...item, on: true, until: e.until }, state: "ok", why: e.why }), on: false }
+    }
+    // #1910: the row stays open with its text, so `nextOpen` finds it first and the next click asks it again
+    if (e instanceof UnsureStopping) return { run: withRow(run, at, { item, state: "open", why: e.why }), on: false }
+    if (stops(e)) return { run: withRow(run, at, { item, state: "open", why: failureText(e) }), on: false }
     const { stale = false, ...row } = failed(e, { byClick, ms: clock() - began })
     return { run: { ...withRow(run, at, { item, ...row }), stale }, on: row.state === "refused" && !(e instanceof RunStopped) }
   }

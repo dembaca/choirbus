@@ -137,10 +137,12 @@ func MachineFilter(presence string) string {
 // personFilters: the login's own record, every agent's presence and
 // attestation, every machine record (#1623), the central services' status
 // records (RT-6.66), and for each visible channel its crown claims,
-// memberships, ask records, role wishes and role record (RT-6.70 step 3). The
-// theft notices come on a consumer of their own, from the notices bucket
-// (RT-6.34), not from PRESENCE. No two filters overlap (NATS refuses such a
-// consumer): the four-token ones differ in their second token.
+// memberships, ask records and, beside the ask hint, the refused-answer
+// record (#1881, RT-6.56 step 5b), role wishes and role record (RT-6.70
+// step 3). The theft notices come on a consumer of their own, from the
+// notices bucket (RT-6.34), not from PRESENCE. No two filters overlap (NATS
+// refuses such a consumer): the four-token ones differ in their second token
+// (ask, askhint, askrefused among them).
 func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p), MachineFilter(p)}
@@ -151,10 +153,12 @@ func (m *Manager) personFilters(login string, channels []string) []string {
 }
 
 // homePresence are the filters of a person's presence consumer for one home: its crown claims,
-// memberships, ask records and ask hints, and the steering roles' wishes and records (RT-6.70).
+// memberships, ask records, ask hints and refused-answer records (#1881, RT-6.56 step 5b), and the
+// steering roles' wishes and records (RT-6.70).
 func (m *Manager) homePresence(ch string) []string {
 	p := m.cfg.Presence
 	return []string{p + ".crown." + ch + ".*", p + ".member." + ch + ".*", p + ".ask." + ch + ".*", p + ".askhint." + ch + ".*",
+		p + ".askrefused." + ch + ".*", // a refused signed answer, beside the ask hint
 		p + ".wish." + ch + ".>", p + ".role." + ch + ".*"}
 }
 
@@ -241,10 +245,11 @@ type MemberSphere struct {
 // <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; of the
 // agents the member owns alone (the sphere's Anchor) also its machine record
 // <presence>.machine.<owner token>.<agent> (#1623); for each home its crown claims, memberships,
-// ask records, role wishes and role record (RT-6.70 step 3). Exact subjects for the agents, never
-// <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
-// consumer), and every three-token filter here is a literal. An agent or owner that is no subject
-// token, and a home that is no channel token, is left out, never widened to a wildcard.
+// ask records and, beside the ask hint, the refused-answer record (#1881, RT-6.56 step 5b), role
+// wishes and role record (RT-6.70 step 3). Exact subjects for the agents, never <presence>.*.* nor
+// <presence>.<owner>.*: no two filters may overlap (NATS refuses such a consumer), and every
+// three-token filter here is a literal. An agent or owner that is no subject token, and a home
+// that is no channel token, is left out, never widened to a wildcard.
 func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login)}
