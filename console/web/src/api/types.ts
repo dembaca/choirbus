@@ -717,6 +717,9 @@ export interface Group extends GroupNumbers {
   /** Home grouping only: the agents that visit this channel beside their own home,
    * listed after its own agents and never counted in the group's numbers. */
   guests?: string[]
+  /** Host grouping only: whose machine it is, on a group whose machine name stands twice and
+   * whose person is proven (#1623). */
+  owner?: string
   /** Version grouping only, with a verified pinned release: that release, on a group
    * older than it (#1409). */
   olderThan?: string

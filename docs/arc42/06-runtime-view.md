@@ -2283,7 +2283,8 @@ The rule that an operator reads the guest channels of agents that trust them onl
     rest by name. An unknown `by` or
     `scope` is a 400. **By host** (since 0.134.0, #1623) a group is one person's machine, as a
     frame of the graph (step 12): keyed by the person an attestation proves and the machine, so
-    two people's machines of one name are two groups, and an agent whose person is not proven
+    two people's machines of one name are two groups (each then also names its `owner`, as its
+    agents' cards do, and only where this login sees both), and an agent whose person is not proven
     stands alone. The groups are made from the cards this login gets, so one rule decides for
     the card, the frame and the group who sees a machine (`Fleet._machine_of`: an operator every
     one, a member those of their own agents). The agents whose machine is unknown or not

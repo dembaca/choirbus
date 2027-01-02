@@ -188,11 +188,25 @@ def _group_rows(shown: list[dict[str, Any]], by: str, open_asks: list[dict[str, 
     guests = _guests_by_home(shown) if by == "home" else {}
     for channel in guests:
         keyed.setdefault(channel, (channel, []))
-    return [{"key": key, "label": label,
+    rows = [{"key": key, "label": label,
              "agents": sorted(c["name"] for c in members),
              **({"guests": guests.get(key, [])} if by == "home" else {}),
              **_numbers(members, open_asks, tokens, seen, tokens_eq)}
             for key, (label, members) in keyed.items()]
+    if by == "host":
+        _note_owners(rows, shown)
+    return rows
+
+
+def _note_owners(rows: list[dict[str, Any]], shown: list[dict[str, Any]]) -> None:
+    """A machine name that stands twice among the groups this viewer gets says whose each is
+    (``owner``): the `for` of the group's own cards, where the person is proven."""
+    labels = [g["label"] for g in rows if g["key"]]
+    owners = {c["name"]: c["for"] for c in shown if c.get("machineOwner") and c["for"]}
+    for group in rows:
+        named = [owners[n] for n in group["agents"] if n in owners]
+        if group["key"] and named and labels.count(group["label"]) > 1:
+            group["owner"] = named[0]
 
 
 def _order(group: dict[str, Any], by: str) -> Any:
@@ -201,7 +215,7 @@ def _order(group: dict[str, Any], by: str) -> Any:
     if by == "version":
         return version_key(group["key"])
     if by == "host":
-        return not group["key"], group["asksForYou"] == 0, group["label"].lower(), group["key"]
+        return not group["key"], group["asksForYou"] == 0, group["label"].lower(), group.get("owner", ""), group["key"]
     return group["asksForYou"] == 0, group["label"].lower()
 
 

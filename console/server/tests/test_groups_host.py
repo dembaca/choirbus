@@ -64,6 +64,8 @@ async def test_a_member_learns_no_machine_of_another_persons_agents(console: Con
     me = person_id("ann~k")
     own = {f"machine:{me}\u001fbox-of-ann": ["hers"], f"machine:{me}\u001fKubernetes": ["hers-too"]}
     assert {k: v for k, v in _agents(doc).items() if k} == own
+    # no heading names an owner: one would say that somebody else's machine has the same name
+    assert not any("owner" in g for g in doc["groups"])
     last = doc["groups"][-1]
     assert (last["key"], last["label"]) == ("", "Host unknown")
     if scope == "everyone":
@@ -87,12 +89,26 @@ async def test_an_operator_sees_two_persons_machines_of_one_name_apart(console: 
         f"machine:{bob}\u001fKubernetes": ["his"], f"machine:{bob}\u001fbox-of-bob": ["his-too"],
         "machine:agent:claims-her\u001fbox-of-mallory": ["claims-her"],
         "machine:agent:attested-hers\u001fbox-of-trent": ["attested-hers"]}
-    assert [g["label"] for g in doc["groups"]].count("Kubernetes") == 2
+    # only the two of one name say whose they are, in the order of their owners
+    assert [(g["label"], g["owner"]) for g in doc["groups"] if "owner" in g] == [
+        ("Kubernetes", "ann"), ("Kubernetes", "bob")]
+
+
+def test_a_machine_name_that_stands_twice_names_only_proven_owners() -> None:
+    """The name is the one the viewer's card states as `for`; without a proven person there is none."""
+    def card(name: str, machine: str, owner: str | None) -> dict[str, Any]:
+        return {"name": name, "state": "idle", "home": "~a", "guests": [], "for": f"of-{name}",
+                "machine": machine, "machineOwner": owner}
+    cards = [card("a", "box", "person:1"), card("b", "box", None), card("c", "zoo", "person:1"),
+             card("d", "Host unknown", "person:1"), card("e", "", None)]
+    got = groups.groups(cards, [], [], by="host", scope="everyone", own=[], own_or_trusted=[])["groups"]
+    assert {g["agents"][0]: g.get("owner") for g in got} == {
+        "a": "of-a", "b": None, "c": None, "d": None, "e": None}
 
 
 def test_the_agents_of_no_known_machine_come_last_whatever_they_ask() -> None:
     def card(name: str, **machine: Any) -> dict[str, Any]:
-        return {"name": name, "state": "idle", "home": "~a", "guests": [], **machine}
+        return {"name": name, "state": "idle", "home": "~a", "guests": [], "for": "ann", **machine}
     cards = [card("none", machine=None, machineOwner=None), card("hidden"),
              card("z", machine="zoo", machineOwner="person:1"), card("b", machine="box", machineOwner="person:1")]
     asks = [{"by": "hidden", "end": "open", "for_me": True}]

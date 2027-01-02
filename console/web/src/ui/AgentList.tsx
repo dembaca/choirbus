@@ -358,6 +358,11 @@ function OlderNote({ than }: { than?: string }) {
   return than ? <span className="chip">older than {than}</span> : null
 }
 
+/** Whose machine it is, on a host group whose name another one has too (#1623). */
+function HostOwner({ name }: { name?: string }) {
+  return name ? <span className="group__owner muted">{name}</span> : null
+}
+
 /** A home's light in its group's header, whatever the search holds; no other grouping has one. */
 function HomeLed({ by, home, homes }: { by: GroupBy; home: string; homes: ReadonlyMap<string, Light> }) {
   return by === "home" ? <Led light={homes.get(home) ?? "none"} /> : null
@@ -403,6 +408,7 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
           </span>
           <HomeLed by={by} home={g.key} homes={homes} />
           <span className="group__name mono" title={g.label}>{g.label}</span>
+          <HostOwner name={g.owner} />
           <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
           {g.total > 0 && <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>}

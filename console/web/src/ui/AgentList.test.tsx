@@ -195,6 +195,17 @@ describe("the agents list (#283)", () => {
     expect(groups.filter((g) => g.label === cards[0].machine)).toHaveLength(3)
   })
 
+  it("names the owner in the heading of a machine whose name stands twice, and in no other (#1623)", async () => {
+    const { cards } = await fleet()
+    const heads = async (all: AgentCard[]) => [...(await list({ cards: all, by: "host", scope: "everyone" }))
+      .matchAll(/class="group__name mono"[^>]*>([^<]*)<\/span>(?:<span class="group__owner muted">([^<]*)<)?/g)]
+      .map((m) => [m[1], m[2]])
+    expect((await heads(cards)).filter(([, owner]) => owner)).toEqual([])
+    const other = { ...cards[0], name: "agent-other", for: "carol", machineOwner: "person:other" }
+    expect((await heads([...cards, other])).filter(([, owner]) => owner).sort())
+      .toEqual([[cards[0].machine, "carol"], [cards[0].machine, "dion"]])
+  })
+
   it("reads the groups again when an agent's machine or its proven owner changes (#1623)", async () => {
     const { cards } = await fleet()
     const now = groupsMark(cards)

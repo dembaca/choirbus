@@ -504,6 +504,14 @@ function mockKey(c: AgentCard, by: GroupBy): [string, string] {
   return ["all", "All agents"]
 }
 
+/** Whose machine it is, where its name stands twice (groups._note_owners). */
+function mockOwner(key: string, g: { label: string; members: AgentCard[] },
+                   all: ReadonlyMap<string, { label: string }>): { owner?: string } {
+  const twice = [...all].some(([k, other]) => k && k !== key && other.label === g.label)
+  const owner = g.members.find((c) => c.machineOwner && c.for)?.for
+  return key && twice && owner ? { owner } : {}
+}
+
 /** The server's order of the groups (groups._order). */
 function mockOrder(by: GroupBy): (a: Group, b: Group) => number {
   if (by === "version") return (a, b) => a.key.localeCompare(b.key, "en", { numeric: true })
@@ -533,6 +541,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
     key, label: g.label, agents: g.members.map((c) => c.name).sort(),
     ...(by === "home" ? { guests: (visiting.get(key) ?? []).sort() } : {}),
     ...numbers(g.members, open, rows, seeable),
+    ...(by === "host" ? mockOwner(key, g, keyed) : {}),
   })).sort(mockOrder(by))
   return { by, scope, groups, glance: {
     mine: numbers(all.filter(own), open, rows, seeable),
