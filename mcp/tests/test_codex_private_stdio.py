@@ -85,11 +85,17 @@ async def test_codex_probe_falls_back_on_the_same_stdio_connection_and_can_elici
             await send(c_write, JSONRPCResponse(jsonrpc="2.0", id=prompt["id"], result={"action": "accept"}))
             final = await receive(c_read)
             assert final["id"] == 3 and final["result"]["content"][0]["text"] == "accept"
-            assert server._codex_listener.bind(FIRST)
             await send(c_write, request(4, "tools/call", {"name": "dialog", "arguments": {},
+                                                         "_meta": {"threadId": FIRST}}))
+            prompt = await receive(c_read)
+            assert prompt["method"] == "elicitation/create"
+            await send(c_write, JSONRPCResponse(jsonrpc="2.0", id=prompt["id"], result={"action": "accept"}))
+            assert (await receive(c_read))["id"] == 4
+            assert server._codex_listener.thread == FIRST
+            await send(c_write, request(5, "tools/call", {"name": "dialog", "arguments": {},
                                                          "_meta": {"threadId": SECOND}}))
             mismatch = await receive(c_read)
-            assert mismatch["id"] == 4 and mismatch["error"]["code"] == INVALID_REQUEST
+            assert mismatch["id"] == 5 and mismatch["error"]["code"] == INVALID_REQUEST
             assert "codex --no-daemon" in mismatch["error"]["message"]
             assert server._codex_listener.thread == FIRST
             tg.cancel_scope.cancel()
@@ -103,6 +109,25 @@ async def test_another_client_can_still_negotiate_modern_stdio(plain: MCPServer)
             await send(c_write, discover("opencode"))
             assert MODERN in (await receive(c_read))["result"]["supportedVersions"]
             assert server._client_kind == "opencode"
+            tg.cancel_scope.cancel()
+
+
+@pytest.mark.anyio
+async def test_non_codex_client_can_still_initialize_and_call_tools(plain: MCPServer) -> None:
+    @plain.tool()
+    async def probe() -> str:
+        return "ok"
+
+    async with create_client_server_memory_streams() as ((c_read, c_write), (s_read, s_write)):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(server.serve, s_read, s_write)
+            await send(c_write, request(1, "initialize", {"protocolVersion": LEGACY, "capabilities": {},
+                                                         "clientInfo": {"name": "vibe", "version": "test"}}))
+            assert (await receive(c_read))["result"]["protocolVersion"] == LEGACY
+            await send(c_write, JSONRPCNotification(jsonrpc="2.0", method="notifications/initialized"))
+            await send(c_write, request(2, "tools/call", {"name": "probe", "arguments": {}}))
+            assert (await receive(c_read))["result"]["content"][0]["text"] == "ok"
+            assert server._client_kind == "vibe"
             tg.cancel_scope.cancel()
 
 

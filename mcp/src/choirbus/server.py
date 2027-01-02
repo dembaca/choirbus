@@ -1518,14 +1518,14 @@ def _envelope(params: Mapping[str, Any]) -> Mapping[str, Any] | None:
 
 
 def _check_codex_thread(params: Mapping[str, Any]) -> None:
-    """Only a legacy tool call carrying the client's thread metadata can identify a second thread."""
+    """Bind on the first tagged Codex tool call, even before a lifecycle hook runs."""
     if stats.harness(_client_kind) != "codex" or params.get("name") == "codex_turn":
         return  # the hook checks both its thread argument and the metadata
     meta = params.get("_meta")
     session_id = meta.get("threadId") if isinstance(meta, Mapping) else None
-    if isinstance(session_id, str) and _codex_listener.thread:
+    if isinstance(session_id, str):
         thread = codexwake.thread_id(session_id, meta)
-        if thread and thread != _codex_listener.thread:
+        if thread and not _codex_listener.bind(thread):
             raise MCPError(code=INVALID_REQUEST, message=_CODEX_SHARED)
 
 
