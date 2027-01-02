@@ -1,12 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from "../api/types"
+import type { AgentCard, AgentStatsRow, Ask, GraphNode, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
-import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
+import { AgentList, BY_LABEL, EMPTY, STATE_ORDER, StateBar, foldPatch, groupsMark, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
 import { LiveContext } from "./BusReading"
 import { NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
+import { toFlow, type FlowData } from "./graph/model"
 import { sourceText } from "../sourceText"
 
 // The pages render from the API's own shapes: the mock's first snapshot, its
@@ -165,16 +166,41 @@ describe("the agents list (#283)", () => {
     const { cards } = await fleet()
     const open = (by: GroupBy) => Object.fromEntries(
       cards.flatMap((c) => [[`${by}:${c.home}`, false], [`${by}:${c.project}`, false],
-        [`${by}:${c.for}`, false], [`${by}:working`, false], [`${by}:listening`, false],
-        [`${by}:idle`, false], [`${by}:offline`, false]]))
-    const byStatus = await list({ by: "status", prefs: { folded: open("status") } })
-    expect(byStatus).not.toContain('class="pill pill--working"')
+        [`${by}:${c.for}`, false]]))
     const byHome = await list({ by: "home", prefs: { folded: open("home") } })
     expect(byHome).toContain('class="pill pill--working"')
     const byRepo = await list({ by: "repo", prefs: { folded: open("repo") } })
     const rowsOfRepo = byRepo.slice(byRepo.indexOf('class="rows"'))
     expect(rowsOfRepo).not.toContain("dion/shop-api</span>")
     expect(byHome).toContain("dion/shop-api</span>")
+  })
+
+  it("offers Home, Repo, Owner, Host, Version and None (#1623)", () => {
+    expect(Object.values(BY_LABEL)).toEqual(["Home", "Repo", "Owner", "Host", "Version", "None"])
+  })
+
+  it("groups by host as the graph frames the same agents, those of no known machine last (#1623)", async () => {
+    const { cards, asks } = await fleet()
+    const two = [...cards, { ...cards[0], name: "agent-other", machineOwner: "person:other" },
+      { ...cards[0], name: "agent-unproven", machineOwner: null },
+      { ...cards[0], name: "agent-older", machine: null, machineOwner: null },
+      { ...cards[0], name: "agent-hidden", machine: undefined, machineOwner: undefined }]
+    const nodes: GraphNode[] = two.map((c) => ({ id: `agent:${c.name}`, kind: "agent", label: c.name }))
+    const frames = toFlow({ graph: { nodes, edges: [] }, cards: two, fleetSeen: true, runsOn: true }).nodes
+      .filter((n) => n.type === "machine").map((n) => [n.id, [...(n.data as FlowData).members!].sort()])
+    const groups = mockGroups(two, asks, [], "host", "everyone").groups
+    expect(groups.at(-1)).toMatchObject({ key: "", label: "Host unknown", agents: ["agent-hidden", "agent-older"] })
+    expect(new Map(groups.slice(0, -1).map((g) => [g.key, g.agents.map((a) => `agent:${a}`)])))
+      .toEqual(new Map(frames as [string, string[]][]))
+    expect(groups.filter((g) => g.label === cards[0].machine)).toHaveLength(3)
+  })
+
+  it("reads the groups again when an agent's machine or its proven owner changes (#1623)", async () => {
+    const { cards } = await fleet()
+    const now = groupsMark(cards)
+    expect(groupsMark([{ ...cards[0], machine: "elsewhere" }, ...cards.slice(1)])).not.toBe(now)
+    expect(groupsMark([{ ...cards[0], machineOwner: null }, ...cards.slice(1)])).not.toBe(now)
+    expect(groupsMark([{ ...cards[0], task: "another" }, ...cards.slice(1)])).toBe(now)
   })
 
   it("says that a repo group is the exact string an agent states", async () => {
@@ -224,7 +250,7 @@ describe("the agents list (#283)", () => {
     for (const scope of ["mine", "trusting"] as const) {
       expect(await list({ cards: gone, asks: [], by: "home", scope })).not.toContain("quiet homes")
     }
-    for (const by of ["status", "none"] as const) {
+    for (const by of ["host", "none"] as const) {
       expect(await list({ cards: gone, asks: [], by, scope: "everyone" })).not.toMatch(/\d+ quiet /)
     }
     // a group the person unfolded or folded herself is no quiet one
@@ -471,7 +497,7 @@ describe("the list under the pointer (#367)", () => {
     expect(quietLabel(1, "home")).toBe("1 quiet home")
     expect(quietLabel(2, "owner")).toBe("2 quiet owners")
     expect(quietLabel(1, "repo")).toBe("1 quiet repo")
-    expect(quietLabel(3, "status")).toBe("3 quiet groups")
+    expect(quietLabel(3, "none")).toBe("3 quiet groups")
   })
 
   it("holds while the pointer moves over the list, and lets go when it leaves or rests", () => {
@@ -544,7 +570,7 @@ describe("the lights in the list (#1644)", () => {
 
   it("shows no light in any grouping without an event, and none at all for others' agents", async () => {
     const { cards } = await fleet()
-    for (const by of ["home", "repo", "owner", "status", "version", "none"] as const) {
+    for (const by of ["home", "repo", "owner", "host", "version", "none"] as const) {
       expect(await list({ cards, by })).not.toContain(LIT)
     }
     const theirs = cards.map((c) => ({ ...c, ownOrTrusted: false }))

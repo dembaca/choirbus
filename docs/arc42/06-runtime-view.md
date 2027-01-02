@@ -2240,7 +2240,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
     **The unattended page** (the owner's go, #158): with `CB_CONSOLE_METRICS_NKEY_SEED_FILE` and `CB_CONSOLE_METRICS_TOKEN_FILE` (both or neither, the start refuses a pair torn in half) the console runs a service reading of its own — one fleet and one stats book, no person, no anchor, no login — fed by two push consumers the **login service makes** at its start (`CB_AUTH_CONSOLE_METRICS` there, default off: `console-metrics_presence`, filtering `presence.*.*` and `presence.ask.*.*`, delivered to `deliver.metrics.presence`, and `console-metrics_stats`, 7 days back, on `deliver.metrics.stats`). The account that consumes them is a static nkey of the NATS configuration, a fourth in `auth_users`, **subscribe-only** on the two deliver subjects: no publish, no JetStream right, no directory, no person's record — the narrowing of the owner's go. A Bearer scrape token (the token file, compared constant-time) gates **a listener of the unattended page's own**, `CB_CONSOLE_METRICS_LISTEN_ADDR` (host:port, default 127.0.0.1:8748 — the owner's ask said loopback): the token's page serves the service reading there alone, every other path on it 404, and without or with a wrong token 401, plain, no operator session to fall back on. The main listener's /metrics stays the operator's session page; the 
 11. **The agents list's groups and the panel** (#283, ADR-015 points 6 and 10).
-    `GET /v1/groups?by=home|repo|owner|status|version|none&scope=mine|trusting|everyone`
+    `GET /v1/groups?by=home|repo|owner|host|version|none&scope=mine|trusting|everyone`
     answers from the session's own reading (steps 6 and 8) what the start page
     shows, so the browser counts nothing over the presence cards: per group the
     agents' names (the rows are drawn from the fleet stream's cards; in the home
@@ -2280,8 +2280,17 @@ The rule that an operator reads the guest channels of agents that trust them onl
     states the split; it is null (n/a), never 0, when none of them states a
     count. Without the operator's anchor nothing is "mine" and no
     ask is "for you". The groups with an ask for the operator come first, the
-    rest by name; the status groups in their fixed order. An unknown `by` or
-    `scope` is a 400. The route is behind the operator's login like every `/v1`
+    rest by name. An unknown `by` or
+    `scope` is a 400. **By host** (since 0.134.0, #1623) a group is one person's machine, as a
+    frame of the graph (step 12): keyed by the person an attestation proves and the machine, so
+    two people's machines of one name are two groups, and an agent whose person is not proven
+    stands alone. The groups are made from the cards this login gets, so one rule decides for
+    the card, the frame and the group who sees a machine (`Fleet._machine_of`: an operator every
+    one, a member those of their own agents). The agents whose machine is unknown or not
+    the viewer's to see share the last group, "Host unknown", and nothing in the answer tells
+    the two apart. The grouping by status is gone since 0.134.0: a remembered one or an
+    old link (`?group=status`) opens Home, and the route answers `by=status` of a page still
+    open as `by=home`. The route is behind the operator's login like every `/v1`
     route and counted under its own bucket.
     **An ask's link** (#669): an ask on the Agents page, in the panel's "Needs you"
     and in an agent's drawer (its open asks; an ask whose agent is gone shows "Open
@@ -2355,7 +2364,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     closes it. In the browser's fullscreen Esc is the browser's and leaves the mode; in the filled window Esc
     closes the detail first, then the mode. At the top left stand the open asks and today's posts (step 17's
     numbers, summed over the homes), at the top right the button that leaves; the dot on a lit line stands still
-    when the system has animations off. The "Runs on" switch and its frames are not in fullscreen. Leaving shows
+    when the system has animations off. The machines' frames are not in fullscreen. Leaving shows
     the page and the strip's graph as they were. Nothing is stored.
 13. **The Progress page** (#326, ADR-015 point 10).
     `GET /v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` answers
@@ -4257,7 +4266,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 5, 6 | A reviewer's host restarts just when the crown changes | Known limit: its first presence names no `review` yet; when that presence is 10 minutes or more newer than the record, the new holder leaves the entry out (`roleholder._ended_by_host`) |
 | 6 | A freshly appointed reviewer's host cannot read the crown for more than 10 minutes, and the crown then changes | Known limit: its presence names no `review`, so the new holder leaves its entry out; the wish's `done` stays in the record, and the card shows no reviewer |
 | 7 | A reviewer that stood only in the role record while "No coordinator" counted for more than 24 h | Known limit: when there is a coordinator again it ends at once, without the 8 h `ending`, since a record 24 h old counts for no reader (`roles.RECORD_KEPT_SEC`) |
-| 5 | An older login service refuses the host's publish of the role record | Taken quietly, like the machine record of "Runs on": the host's connection is not disturbed, the cards show no reviewers; tried again at the hourly check; the tool answers `held` with that reason |
+| 5 | An older login service refuses the host's publish of the role record | Taken quietly, like the machine record: the host's connection is not disturbed, the cards show no reviewers; tried again at the hourly check; the tool answers `held` with that reason |
 | 4 | A write of the record fails (timeout, connection gone) | The tool answers `held`, not `recorded`; the change stays in memory and is written at the next tick |
 | 9 | The crown is held by another person's agent | Its host declines each open wish at once with its reason and wakes nobody; its record lists no `active` reviewer |
 | 6 | An older reviewer host (before 0.134.0) | No echo; the card stays dim, "host too old" |

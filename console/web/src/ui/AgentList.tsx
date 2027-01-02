@@ -24,11 +24,15 @@ import "./AgentList.css"
 export const EMPTY = "–"
 
 export const BY_LABEL: Record<GroupBy, string> = {
-  home: "Home", repo: "Repo", owner: "Owner", status: "Status", version: "Version",
+  home: "Home", repo: "Repo", owner: "Owner", host: "Host", version: "Version",
   none: "None",
 }
 const BY_NOUN: Partial<Record<GroupBy, [string, string]>> = {
   home: ["home", "homes"], repo: ["repo", "repos"], owner: ["owner", "owners"],
+}
+/** What the server's groups depend on in the cards: when it changes, they are read again. */
+export function groupsMark(cards: readonly AgentCard[]): string {
+  return cards.map((c) => `${c.name}:${c.state}:${c.home}:${c.machine}:${c.machineOwner}`).join(",")
 }
 /** "1 quiet home", "2 quiet homes" (#367). */
 export function quietLabel(n: number, by: GroupBy): string {
@@ -47,11 +51,11 @@ export const REPO_NOTE = "A repo group is the exact string an agent states: bus 
 
 
 /** The row's state: the pill, the background work (#664) and the last post. */
-function StatusCell({ card, state, pill, waits }: { card: AgentCard; state: string; pill: boolean; waits: boolean }) {
+function StatusCell({ card, state, waits }: { card: AgentCard; state: string; waits: boolean }) {
   const bg = backgroundText(card)
   return (
     <div className="agents__status" title={[stateText(card.state), bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
-      {(pill || state === "silent") && <span className={`pill pill--${state}`}>{stateLabel(card)}</span>}
+      <span className={`pill pill--${state}`}>{stateLabel(card)}</span>
       {bg && <span className="muted small">{bg}</span>}
       <span className="muted small">
         {card.lastPostAt ? <>Last post {since(card.lastPostAt)}</>
@@ -515,7 +519,7 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
           </span>
         )}
       </div>
-      <StatusCell card={card} state={state} pill={by !== "status"} waits={waits} />
+      <StatusCell card={card} state={state} waits={waits} />
       <div className="agents__work">
         {(repo || card.branch || card.pr) && (
           <span className="agents__where mono small muted"

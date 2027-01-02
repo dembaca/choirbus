@@ -12,7 +12,7 @@ import { AGENT_STATES } from "./api/types"
 import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut } from "./api/http"
 import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
-import { AgentList } from "./ui/AgentList"
+import { AgentList, groupsMark } from "./ui/AgentList"
 import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
@@ -22,7 +22,7 @@ import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
-import { GraphStrip, graphHeightPatch, graphPatch, listedMark, listedNames, runsOnPatch } from "./ui/GraphStrip"
+import { GraphStrip, graphHeightPatch, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { useGraphFull } from "./ui/graphFull"
 import { useServices } from "./ui/Services"
@@ -400,8 +400,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const panelFolded = prefs.panel === null ? narrow : prefs.panel === "folded"
 
   // The groups and the panel's numbers (`GET /v1/groups`), counted by the
-  // server: read again when the grouping or scope changes, when a card's state
-  // or home changes (250 ms later, so a burst costs one read), when the asks
+  // server: read again when the grouping or scope changes, when a card's state,
+  // home or machine changes (250 ms later, so a burst costs one read), when the asks
   // change, when the bus is read again, and every 30 s.
   const [groups, setGroups] = useState<Read<GroupsAnswer>>({ answer: null, under: "wait" })
   const { unread, answer, counts } = readSoFar(reading, cards, groups, readsOn)
@@ -424,7 +424,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // the role buttons count what the switch counts: a pattern gone with its passkey, the records read back (RT-6.70)
   const switchRead = useSwitchRead(api, me)
   const listCards = useMemo(() => underSwitches(cards, me, nowSec(), switchRead), [cards, me, view, switchRead])
-  const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
+  const cardsMark = groupsMark(cards)
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
     return () => { clearTimeout(timer) }
@@ -480,8 +480,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                     start; its libraries load when it unfolds */}
                 <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
-                  runsOn={prefs.runsOn === "on"} onRunsOn={(on) => setPrefs(runsOnPatch(on))}
-                  api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)} names={listedNames(answer)}
+                  runsOn={prefs.by === "host"}
+                  api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
                   selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail}
                   fullscreen={{ on: graphFull.on, onToggle: graphFull.toggle, onEmpty: closeDetail, openAsks: open, asksLoaded }} />

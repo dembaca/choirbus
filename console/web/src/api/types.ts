@@ -674,7 +674,7 @@ export interface LatestAnswer {
 }
 
 /** How the agents list groups its rows (#283): the server groups and counts. */
-export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
+export type GroupBy = "home" | "repo" | "owner" | "host" | "version" | "none"
 
 /** Whose agents the list shows: the operator's own, those that name the
  * operator as owner or trusted ("trusting me"), or everyone's. */

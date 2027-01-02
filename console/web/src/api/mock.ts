@@ -500,17 +500,15 @@ function mockKey(c: AgentCard, by: GroupBy): [string, string] {
   const field = MOCK_FIELDS[by]
   if (field) return [c[field[0]], c[field[0]] || field[1]]
   if (by === "version") return [c.version, c.version ? `v${c.version}` : "Version unknown"]
-  if (by === "status") return [statusOf(c.state), statusOf(c.state)[0].toUpperCase() + statusOf(c.state).slice(1)]
+  if (by === "host") return c.machine ? [`machine:${c.machineOwner ?? `agent:${c.name}`}\u001f${c.machine}`, c.machine] : ["", "Host unknown"]
   return ["all", "All agents"]
 }
 
-const STATUS_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"]
-
 /** The server's order of the groups (groups._order). */
 function mockOrder(by: GroupBy): (a: Group, b: Group) => number {
-  if (by === "status") return (a, b) => STATUS_ORDER.indexOf(a.key) - STATUS_ORDER.indexOf(b.key)
   if (by === "version") return (a, b) => a.key.localeCompare(b.key, "en", { numeric: true })
-  return (a, b) => Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label)
+  return (a, b) => (by === "host" ? Number(!a.key) - Number(!b.key) : 0)
+    || Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label)
 }
 
 export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow[],

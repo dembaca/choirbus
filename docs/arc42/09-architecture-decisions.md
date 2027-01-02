@@ -1789,7 +1789,7 @@ names ignored, the bridge writes the prompt record). A member's own view is ADR-
 ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is built (#796, #1624):
 members read their homes' threads, the page shows an agent's latest posts and opens a thread, the bridge gives
 the chat's link. The amendment of 2026-12-23 (permission prompts in full, answered with the passkey) is built
-for 0.132.0 (#1380); the one of 2026-12-30 (which machine an agent runs on, the graph's "Runs on" frames and the card's `left`) is built for 0.134.0 (#1623).
+for 0.132.0 (#1380); the one of 2026-12-30 (which machine an agent runs on, the graph's machine frames and the card's `left`) is built for 0.134.0 (#1623).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -1975,7 +1975,7 @@ that front end: it is the operators' view of the bus itself.
      Claude Code, OpenCode, Cursor, Codex, pi, Mistral Vibe, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
-   step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
+   step 11). One row per agent, grouped by Home, Repo, Owner, Host, Version or None; a group header folds it and shows its
    state bar, "n of m reachable", the asks for the operator and today's tokens. A scope switch picks Mine (agents
    whose fresh attestation names the operator as owner, the default), Trusting me (plus others' agents that trust
    the operator) or Everyone (all the operator may see). The panel "At a glance" has the tiles Reachable, Working
@@ -2048,8 +2048,9 @@ that front end: it is the operators' view of the bus itself.
      can the time of the last post. A subject of its own that only consoles read would spare the agents these messages, at the price of
      a new right for every agent; instead the gap between two early presences grows with the agents on the bus
      ([RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) step 1).
-     Since #1623 the graph can frame the agents by the machine each runs on: a "Runs on" switch
-     in its head, off at start and not there at all when no shown agent states a machine. A frame is
+     Since #1623 the graph frames the agents by the machine each runs on while the list is grouped
+     by Host, whose groups are the same machines under the same key; under any other grouping it has
+     no frames. A frame is
      labelled with the machine's name, one neutral screen glyph and a soft border wrapped around
      its agents and no other (the agents' column is ordered by frame), grouped by the owner's
      anchor, never the display name, so two owners' "Kubernetes" never merge, and an agent whose
