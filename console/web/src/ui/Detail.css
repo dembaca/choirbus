@@ -5,12 +5,12 @@
 .drawer--detail { background: var(--surface); padding: 0; }
 @media (min-width: 800px) { .drawer--detail { width: min(620px, 100%); } }
 .detail { display: flex; flex-direction: column; gap: 14px; padding: 0 18px 20px; }
-.detail .panel { --md-bg: var(--bg); background: var(--bg); box-shadow: none; border-radius: var(--radius); }
-.detail .panel__head { padding: 0 0 8px; border-bottom: 0; }
+.detail .panel, .threadd .panel { --md-bg: var(--bg); background: var(--bg); box-shadow: none; border-radius: var(--radius); }
+.detail .panel__head, .threadd .panel__head { padding: 0 0 8px; border-bottom: 0; }
 /* one inside edge for the four panels that stand beside each other: the task, the
    facts, the thread and the latest posts, whose rows keep their own rhythm inside
    it as the thread's posts do; the latest panel alone had no edge of its own */
-.detail .thread, .detail .latest, .detail__task, .detail__facts { padding: 12px 14px; }
+.threadd .thread, .detail .thread, .detail .latest, .detail__task, .detail__facts { padding: 12px 14px; }
 /* the header row: what it is, and the close button */
 .detail__kicker {
   display: flex;

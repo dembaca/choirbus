@@ -1,31 +1,40 @@
 import { isNatsPostId, type AgentCard, type Ask, type ConsoleApi, type Operator } from "../api/types"
+import { mayType, memberRight } from "./askRights"
 import { ThreadView } from "./Detail"
+import { remarkField } from "./RemarkBox"
+import { versionAtLeast } from "./Trust"
 import { since } from "../clock"
 import { running } from "./gaps"
 
-export const ANSWER_DISABLED = "answer in the chat for now"
+/** The first release whose host reads a text from the console (the server's `remarks.REMARK_RELEASE`). */
+const TEXTS_FROM = "0.134.0"
 
-/** An ask over NATS (plan B piece 6, #380) is named by its NATS post id
- * `n1:<home>:<n>` (isNatsPostId). People answer it on the bridge's copy in
- * Mattermost (RT-6.11 step 7), which the console cannot write to, so its
- * disabled answer says where. */
-export const ANSWER_IN_MATTERMOST = "answer in Mattermost, where the bridge copies the ask"
+/** An open ask of a reachable agent in its own home: nothing but the host's release can keep a text from it. */
+const inReach = (ask: Ask): boolean =>
+  ask.end === "open" && isNatsPostId(ask.id) && !ask.agentGone && !ask.outsideHome && !ask.foreign
 
-export function overNats(ask: Pick<Ask, "id">): boolean {
-  return isNatsPostId(ask.id)
+/** Whether the asking agent states a release before TEXTS_FROM; one that states none is not blamed. */
+function hostTooOld(ask: Ask, cards: readonly AgentCard[]): boolean {
+  const version = cards.find((c) => c.name === ask.by)?.version
+  return inReach(ask) && !!version && !versionAtLeast(version, TEXTS_FROM)
 }
 
-/** Why the answer is disabled, and where to answer instead. */
-export function answerDisabled(ask: Pick<Ask, "id">): string {
-  return overNats(ask) ? ANSWER_IN_MATTERMOST : ANSWER_DISABLED
+/** Where a person writes when the panel takes no text: the ask's thread in Mattermost, linked once its link is known. */
+function WriteInChat({ link }: { link: string | null }) {
+  const thread = "thread in Mattermost"
+  return (
+    <p className="muted threadd__where">
+      Write in the ask's {link ? <a href={link} target="_blank" rel="noreferrer">{thread}</a> : thread}.
+    </p>
+  )
 }
 
-/** The thread of an ask as a drawer from the right (#285): the one thread view
- * (Detail's ThreadView, #796 review) with the ask's words above it, read only.
- * The reply field is disabled and says why: no write path to the bus is built
- * before the human security review (ADR-015, RT-6.43). Opening it marks the
- * posts shown as read (`onRead`). A thread a post id opened belongs to no ask
- * (#1624): no field, no marking. */
+/** The thread of an ask as a panel from the right (#285): the one thread view
+ * (Detail's ThreadView, #796 review) between the ask's words and, where the ask's card
+ * has it too, the field that writes to the agent (remarkField, RT-6.43 step 14); else
+ * one sentence says where to write, or that the agent's host is too old. A text written
+ * here approves nothing. Opening it marks the posts shown as read (`onRead`). A thread a
+ * post id opened belongs to no ask (#1624): no field, no sentence, no marking. */
 export function ThreadDrawer({ api, ask = null, postId = null, operator = null, cards = [], onClose, onRead, onFail }: {
   api: ConsoleApi
   /** The ask whose thread this is; null for a thread a post id opened (#1624). */
@@ -42,6 +51,7 @@ export function ThreadDrawer({ api, ask = null, postId = null, operator = null, 
   onFail: (what: string, error: unknown) => void
 }) {
   const threadId = postId ?? ask?.threadId ?? ""
+  const foot = ask && footOf(api, ask, operator, cards)
   return (
     <div className="threadd">
       <div className="threadd__head">
@@ -54,22 +64,18 @@ export function ThreadDrawer({ api, ask = null, postId = null, operator = null, 
         </p>
       )}
       <ThreadView key={threadId} api={api} threadId={threadId} cards={cards}
-        askId={ask?.id ?? null} operator={operator} onRead={onRead} onFail={onFail} />
-      {/* The ask's answer stays half done (ADR-031): the disabled field says where
-          to answer. A thread a post id opened belongs to no ask (#1624): no field. */}
-      {ask && (
-        <form className="threadd__reply" onSubmit={(e) => { e.preventDefault() }}>
-          <textarea disabled rows={3} aria-label="Reply" placeholder={answerDisabled(ask)} />
-          <div className="threadd__reply-row">
-            <span className="muted">
-              Later, what is written here reaches the agent as a remark of yours and approves nothing.
-              To restrict an approval, say so here: the agent asks again with the restriction in its words.
-              Disabled: {answerDisabled(ask)}.
-            </span>
-            <button type="submit" disabled title={answerDisabled(ask)}>Send</button>
-          </div>
-        </form>
-      )}
+        askId={ask?.id ?? null} operator={operator} onRead={onRead} onFail={onFail}
+        chatLine={ask && !foot ? (link) => <WriteInChat link={link} /> : undefined} />
+      {foot}
     </div>
   )
+}
+
+/** What stands under an ask's thread: the field, or that the host is too old; null where the chat is the place. */
+function footOf(api: ConsoleApi, ask: Ask, operator: Operator | null, cards: readonly AgentCard[]) {
+  const member = memberRight(operator)
+  const field = remarkField(api, ask, member, operator?.username ?? null)
+  if (field) return field
+  if (!mayType(ask, true, member) || !hostTooOld(ask, cards)) return null
+  return <p className="muted threadd__where">The agent must be updated before you can write to it here.</p>
 }
