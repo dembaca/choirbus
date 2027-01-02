@@ -280,82 +280,113 @@ export class Tracker {
   event(type: string, d: any): void {
     switch (type) {
       case "session.compaction.started":
-        this.compacting = true
-        break
       case "session.compaction.failed":
-        this.compacting = false
+      case "session.compaction.ended":
+        this.compaction(type, d)
         break
-      case "session.compaction.ended": {
-        // The segments restart; the summary carries the shares of what it sums up.
-        this.compacting = false
-        const shares = this.ctx.shares()
-        this.ctx.reset()
-        this.step = null
-        this.calls.clear()
-        this.ctx.addSplit(cp(String(d?.text ?? "")), shares)
-        break
-      }
       case "session.step.started":
-        if (this.compacting) break
-        this.step = this.start()
+        if (!this.compacting) this.step = this.start()
         break
       case "session.step.ended":
       case "session.step.failed":
-        if (this.compacting) break
-        this.request(usageOf(d?.tokens))
+        if (!this.compacting) this.request(usageOf(d?.tokens))
         break
       case "session.text.ended":
-      case "session.reasoning.ended": {
-        if (this.compacting) break
-        const shares = this.step?.driver ?? this.ctx.driver()
-        this.ctx.addSplit(cp(String(d?.text ?? "")), shares, false)
+      case "session.reasoning.ended":
+        this.text(String(d?.text ?? ""))
         break
-      }
+      case "session.skill.activated":
+        this.skill(d)
+        break
+      default:
+        this.tool(type, d)
+        break
+    }
+  }
+
+  // A tool's events: the call's input, the call, its answer. Any other `session.tool.*`
+  // type changes nothing, as every unknown type does.
+  private tool(type: string, d: any): void {
+    switch (type) {
       case "session.tool.input.started":
         if (d?.id) this.calls.set(String(d.id), { name: String(d.name ?? ""), cat: TASK })
         break
-      case "session.tool.called": {
-        if (this.compacting) break
-        const id = String(d?.id ?? "")
-        const call = this.calls.get(id) ?? { name: "", cat: TASK as Cat }
-        const input = d?.input && typeof d.input === "object" ? d.input : {}
-        const tool = busTool(call.name, this.servers())
-        call.cat = tool === null ? (skillRead(call.name, input) ? OVERHEAD : TASK) : toolCategory(tool, input)
-        call.wait = tool === "wait_for_events"
-        this.calls.set(id, call)
-        const size = cp(pyJson(input))
-        if (this.step) this.step.outCat[call.cat] += size
-        this.ctx.add(call.cat, size, false)
+      case "session.tool.called":
+        this.toolCalled(d)
         break
-      }
       case "session.tool.success":
-      case "session.tool.failed": {
-        if (this.compacting) break
-        const id = String(d?.id ?? "")
-        const call = this.calls.get(id)
-        const cat = call?.cat ?? TASK
-        this.calls.delete(id)
-        const texts: string[] = []
-        for (const c of Array.isArray(d?.content) ? d.content : []) if (c?.type === "text") texts.push(String(c.text ?? ""))
-        if (call?.wait && type === "session.tool.success") {
-          // The posts it delivered: each block (one per item, or one for all) on its own.
-          for (const body of texts) for (const [c, n] of eventsSplit(body)) this.ctx.add(c, n)
-          break
-        }
-        let n = 0
-        for (const t of texts) n += cp(t)
-        if (type === "session.tool.failed") n += cp(String(d?.error?.message ?? ""))
-        this.ctx.add(cat, n)
+        this.toolEnded(true, d)
         break
-      }
-      case "session.skill.activated": {
-        // A skill's text put into the context: the bus skill's is overhead.
-        if (this.compacting) break
-        const bus = [d?.id, d?.name].some(isSkill)
-        this.ctx.add(bus ? OVERHEAD : TASK, cp(String(d?.text ?? "")))
+      case "session.tool.failed":
+        this.toolEnded(false, d)
         break
-      }
     }
+  }
+
+  // A compaction bounds the session's segments: the summary carries the shares of what it
+  // sums up, and no request of the summary itself counts.
+  private compaction(type: string, d: any): void {
+    this.compacting = type === "session.compaction.started"
+    if (type !== "session.compaction.ended") return
+    const shares = this.ctx.shares()
+    this.ctx.reset()
+    this.step = null
+    this.calls.clear()
+    this.ctx.addSplit(cp(String(d?.text ?? "")), shares)
+  }
+
+  // A text or a reasoning block the model wrote: not new input, split by the driver.
+  private text(text: string): void {
+    if (this.compacting) return
+    const shares = this.step?.driver ?? this.ctx.driver()
+    this.ctx.addSplit(cp(text), shares, false)
+  }
+
+  private toolCalled(d: any): void {
+    if (this.compacting) return
+    const id = String(d?.id ?? "")
+    const call = this.calls.get(id) ?? { name: "", cat: TASK as Cat }
+    const input = d?.input && typeof d.input === "object" ? d.input : {}
+    const tool = busTool(call.name, this.servers())
+    call.cat = tool === null ? (skillRead(call.name, input) ? OVERHEAD : TASK) : toolCategory(tool, input)
+    call.wait = tool === "wait_for_events"
+    this.calls.set(id, call)
+    const size = cp(pyJson(input))
+    if (this.step) this.step.outCat[call.cat] += size
+    this.ctx.add(call.cat, size, false)
+  }
+
+  // A tool's answer: a successful wait_for_events splits by the posts it delivered, every
+  // other answer counts whole in the call's category, a failure with its error message.
+  private toolEnded(ok: boolean, d: any): void {
+    if (this.compacting) return
+    const id = String(d?.id ?? "")
+    const call = this.calls.get(id)
+    const cat = call?.cat ?? TASK
+    this.calls.delete(id)
+    const texts = this.texts(d)
+    if (ok && call?.wait) {
+      for (const body of texts) for (const [c, n] of eventsSplit(body)) this.ctx.add(c, n)
+      return
+    }
+    let n = 0
+    for (const t of texts) n += cp(t)
+    if (!ok) n += cp(String(d?.error?.message ?? ""))
+    this.ctx.add(cat, n)
+  }
+
+  // The text blocks of a tool's answer, in their order.
+  private texts(d: any): string[] {
+    const out: string[] = []
+    for (const c of Array.isArray(d?.content) ? d.content : []) if (c?.type === "text") out.push(String(c.text ?? ""))
+    return out
+  }
+
+  // A skill's text put into the context: the bus skill's is overhead.
+  private skill(d: any): void {
+    if (this.compacting) return
+    const bus = [d?.id, d?.name].some(isSkill)
+    this.ctx.add(bus ? OVERHEAD : TASK, cp(String(d?.text ?? "")))
   }
 
   private start(): Step {
