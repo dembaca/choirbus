@@ -31,7 +31,7 @@ def test_a_guest_is_listed_under_each_guest_channel_and_counted_only_at_home() -
 
 def test_the_other_groupings_and_the_scope_leave_guests_out() -> None:
     cards = [_card("a", "~web", ["~ops"]), _card("b", "~ops", [])]
-    for by in ("repo", "owner", "status", "none"):
+    for by in ("repo", "owner", "host", "none"):
         assert all("guests" not in g for g in _by_home(cards, by).values()), by
     doc = groups.groups(cards, [], [], by="home", scope="mine", own={"b"}, own_or_trusted={"b"})
     # a is out of the scope: it is no guest of ~ops there

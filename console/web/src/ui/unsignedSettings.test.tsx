@@ -212,7 +212,7 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
       expect(trustSend).toHaveBeenCalledTimes(3)
       expect(open.onView).toHaveBeenCalledWith(LISTED)
       const now = page(NONE)
-      expect([now.f.note?.text, now.f.busy]).toEqual([NEEDS_KEY, false])
+      expect([(go === again ? now.f.againNote : now.f.note)?.text, now.f.busy]).toEqual([NEEDS_KEY, false])
       expect(now.f.saved).toMatchObject({ took: ["garden"], failed: ["recipes"] })
     } finally { vi.useRealTimers() }
   })
