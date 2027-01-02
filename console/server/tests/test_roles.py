@@ -123,7 +123,9 @@ def test_the_crown_symbol() -> None:
 
 def test_without_a_coordinator_only_a_worn_crown_shows_and_the_host_alone_lights_a_reviewer() -> None:
     f, feed = fleet(wish(role="crown"), pattern="ad-hoc")
-    assert marks(f)["crown"] is None and marks(f, B)["crown"] == {"state": "ending"}
+    assert marks(f)["crown"] is None and marks(f, B)["crown"] == {"state": "ending", "why": "no_coordinator"}
+    feed(*wish(B, "crown", "end"))      # an open wish to end it: nobody takes the crown over either
+    assert marks(f, B)["crown"] == {"state": "ending", "until": (int(NOW) - 60 + 3600) * 1000, "why": "no_coordinator"}
     feed(*presence(A, pattern="ad-hoc", review={"state": "active"}))
     assert marks(f)["reviewer"] == {"state": "active"}
 
@@ -200,7 +202,7 @@ def test_the_crown_stays_as_ending_while_worn_without_a_coordinator() -> None:
     f, feed = fleet(crown=A)
     subject, data = presence(A)
     feed(subject, json.dumps({**json.loads(data), "pattern": "ad-hoc"}).encode())
-    assert marks(f)["crown"] == {"state": "ending"}
+    assert marks(f)["crown"] == {"state": "ending", "why": "no_coordinator"}
 
 
 def lapsed_at(at: float) -> dict[str, Any]:
@@ -610,7 +612,7 @@ def test_without_a_coordinator_a_reviewers_wish_waits_for_no_holder_however_old(
     """Step 7: the wished agent's own host takes the wish, so a crown still worn there by an old host holds nothing up."""
     f, feed = fleet(wish(), pattern="ad-hoc")
     feed(*presence(B, release="v0.133.0"))
-    assert marks(f, B)["crown"] == {"state": "ending"} and waits(f, "reviewer") == {}
+    assert marks(f, B)["crown"] == {"state": "ending", "why": "no_coordinator"} and waits(f, "reviewer") == {}
 
 
 def test_an_old_release_is_told_apart() -> None:

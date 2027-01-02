@@ -65,7 +65,7 @@ CLICK_MAKES = {REVIEWER: r"Click: .+ becomes reviewer( when .+ assigns it)?", CO
 WAITS = {REVIEWER: r"Waiting( for .+ to assign it|: [^,]+)?, until [^.]+\. Click to cancel",
          COORDINATOR: r"Waiting( for .+ to hand over|: [^,]+)?, until [^.]+\. Click to cancel"}
 HELD = {REVIEWER: rf"{REVIEWS} ~?\S+\. Click to end the role", COORDINATOR: rf"{WEARS_CROWN} ~?\S+\. Click to end the role"}
-REVIEW_ENDS = r"Finishes the review in hand, until [^.]+\. Click to keep the role"
+REVIEW_ENDS = r"Finishes the review in hand, until [^.]+\. Click to ask to keep it"
 
 
 def _says(button: Locator, words: str, tooltip: str) -> None:

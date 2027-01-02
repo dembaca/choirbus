@@ -71,11 +71,12 @@ export function roleTitle(role: RoleName, mark: RoleMark | null, scene: RoleScen
 }
 
 /** A role that ends: what its agent still does, and that a click keeps the role (the wish goes again). A crown in
- * a home switched to no coordinator is handed to nobody (`no_coordinator` from `underSwitch`, or the scene). */
+ * a home switched to no coordinator is handed to nobody (`no_coordinator` from the card or `underSwitch`, or the
+ * scene). The holder may already be handing over, so the click only asks. */
 function endingTitle(role: RoleName, mark: RoleMark, scene: RoleScene): string {
   if (role === "crown" && (scene.plain || mark.why === "no_coordinator")) return "Ends: this home has no coordinator"
   const until = mark.until === undefined ? "" : `, until ${clock(mark.until)}`
-  return `${ENDS[role]}${until}${scene.click ? ". Click to keep the role" : ""}`
+  return `${ENDS[role]}${until}${scene.click ? ". Click to ask to keep it" : ""}`
 }
 
 /** The tooltip of a symbol beside a name: the symbol has no words, so a waiting or ending one names the role first. */

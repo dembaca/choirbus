@@ -4,7 +4,8 @@ each role symbol gets. Pure: the fleet feeds it deliveries and asks it for one a
 
 A mark is ``None`` for a plain "off", else ``{"state", "until"?, "why"?, "note"?}``: ``state`` off,
 wanted, active or ending; ``until`` in ms; ``why`` a word the app puts into the tooltip
-(``declined``, ``expired``, ``lapsed``, ``no_holder``, ``agent_gone``, ``agent_idle``, ``old_host``, ``holder_old``),
+(``declined``, ``expired``, ``lapsed``, ``no_holder``, ``agent_gone``, ``agent_idle``, ``old_host``, ``holder_old``,
+``no_coordinator`` on a crown that ends in a home without one),
 ``note`` the holder's own reason for a decline; with ``holder_old`` also ``holder``, the crown holder's shown name,
 and ``needs``, the release it must run first. The values are read by ``choirbus.roles``."""
 from __future__ import annotations
@@ -311,9 +312,10 @@ def crown_mark(f: Facts, wears: bool, wish: roles.Wish | None) -> Mark | None:
     """The crown symbol: without a coordinator it shows only while the crown is still worn."""
     pending = _pending(f, "crown", wish)
     if wears:
-        if pending == "end" and wish is not None:
-            return _mark("ending", wish.until)
-        return _mark("ending") if f.ad_hoc else _declined_end(f, "crown", wish)
+        until = wish.until if pending == "end" and wish is not None else None
+        if f.ad_hoc:      # nobody takes the crown over: the card says so, in the list as on the button
+            return _mark("ending", until, why="no_coordinator")
+        return _mark("ending", until) if until is not None else _declined_end(f, "crown", wish)
     if f.ad_hoc:
         return None
     if pending == "on" and wish is not None:

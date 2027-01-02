@@ -110,9 +110,9 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     expect(roleTitle("reviewer", { state: "active", why: "declined", note: "busy" }, on))
       .toBe("Reviewer in ~ai-agent-bus-dev · not ended: busy. Click to end the role")
     // an ending role: a click keeps it (the wish goes again), and says so only where the button takes one
-    expect(roleTitle("crown", { state: "ending" }, on)).toBe("Hands over to the next agent. Click to keep the role")
-    expect(roleTitle("crown", { state: "ending", until }, on)).toBe(`Hands over to the next agent, until ${clock(until)}. Click to keep the role`)
-    expect(roleTitle("reviewer", { state: "ending", until }, on)).toBe(`Finishes the review in hand, until ${clock(until)}. Click to keep the role`)
+    expect(roleTitle("crown", { state: "ending" }, on)).toBe("Hands over to the next agent. Click to ask to keep it")
+    expect(roleTitle("crown", { state: "ending", until }, on)).toBe(`Hands over to the next agent, until ${clock(until)}. Click to ask to keep it`)
+    expect(roleTitle("reviewer", { state: "ending", until }, on)).toBe(`Finishes the review in hand, until ${clock(until)}. Click to ask to keep it`)
     expect(roleTitle("reviewer", { state: "ending", until }, { ...on, click: false })).toBe(`Finishes the review in hand, until ${clock(until)}`)
     // "Designated Coordinator: No": nobody takes the crown over, and the button takes no click
     const switched = { state: "ending" as const, why: "no_coordinator" }
