@@ -23,32 +23,41 @@ describe("AgentList.css in a narrow list (#311)", () => {
 
 describe("AgentList.css in the condensed line", () => {
   const css = sourceText("ui/AgentList.css")
-  /** The columns a block gives the condensed row, as written. */
-  const columns = (block: string): string =>
-    block.match(/\.agents__row--condensed\s*\{[^}]*\}/)![0]
+  /** One container step of the file, from its header to its closing line. */
+  const step = (limit: number, last = false): string => {
+    const at = last ? css.lastIndexOf(`@container (max-width: ${limit}px)`)
+      : css.indexOf(`@container (max-width: ${limit}px)`)
+    return css.slice(at, css.indexOf("\n}", at))
+  }
+  const columns = (text: string): string =>
+    text.match(/\.agents__row--condensed\s*\{[^}]*\}/)![0]
       .match(/grid-template-columns:([^;]+);/)![1].trim()
   const tracks = (cols: string): string[] => cols.match(/minmax\([^)]*\)/g)!
 
-  it("divides the list the same way in every row: no width follows a row's content", () => {
+  it("gives each column the width its words need, and the task what is left", () => {
     const wide = columns(css)
-    expect(wide).toBe("minmax(0, 1.8fr) minmax(0, .55fr) minmax(0, .8fr) minmax(9em, 2.5fr) minmax(0, .5fr)")
-    // no "auto" and no "max-content": a longer name, another state word or an "n/a" moves nothing
+    // name 20 rem, state word 10 rem, context 6.5 rem, task at least 9 rem, today 5 rem
+    expect(wide).toBe("20rem 10rem 6.5rem minmax(9rem, 1fr) 5rem")
+    // no "auto" and no "max-content": a longer name, another state word or an "–" moves nothing
     expect(wide).not.toMatch(/\bauto\b/)
     expect(wide).not.toContain("max-content")
-    const [, narrow] = css.match(/@container \(max-width: \d+px\) \{([\s\S]*?)\n\}/)!
-    const small = columns(narrow)
-    expect(small).toBe("minmax(0, 1.9fr) minmax(0, .7fr) minmax(7em, 1.6fr) minmax(0, .6fr)")
-    expect(small).not.toMatch(/\bauto\b/)
-    expect(small).not.toContain("max-content")
+    // the task alone takes the rest, and it alone has a floor
+    expect(tracks(wide)).toEqual(["minmax(9rem, 1fr)"])
+    expect((wide.match(/fr\b/g) ?? []).length).toBe(1)
   })
 
-  it("leaves the free space to the task, and gives a floor to the task alone", () => {
-    const wide = tracks(columns(css))
-    expect(wide).toHaveLength(5)
-    // every column is a share of the list …
-    expect(wide.filter((t) => /fr\)$/.test(t))).toHaveLength(5)
-    // … and only the task cannot fall to nothing
-    expect(wide.filter((t) => !t.startsWith("minmax(0,"))).toEqual(["minmax(9em, 2.5fr)"])
+  it("gives way by those widths: today below 1000 px, the context below 840, two lines below 680", () => {
+    const wide = step(1000)
+    expect(columns(wide)).toBe("20rem 10rem 6.5rem minmax(9rem, 1fr)")
+    expect(wide).toContain(".agents__row--condensed .agents__today { display: none; }")
+    const mid = step(840, true)
+    expect(columns(mid)).toBe("20rem 10rem minmax(9rem, 1fr)")
+    expect(mid).toContain(".agents__row--condensed > .ctx, .agents__row--condensed > .ctx__text { display: none; }")
+    const tight = step(680)
+    expect(columns(tight)).toBe("minmax(0, 1fr) auto")
+    // the task takes the second line, so the name keeps the width of its eight characters
+    expect(tight).toContain(".agents__row--condensed > .agents__task-text { grid-column: 1 / -1; grid-row: 2; }")
+    expect(tight).toContain(".agents__row--condensed > .agents__name { grid-column: 1; grid-row: 1; }")
   })
 
   it("never cuts what stands beside a name, and cuts the name's own text first", () => {
@@ -56,20 +65,18 @@ describe("AgentList.css in the condensed line", () => {
     // a role's symbols stand in a span of their own (RowRoles), not only the crown's and the guest's
     const kept = css.match(/\.agents__row--condensed > \.agents__name > \.chip,[^}]*flex: none; \}/)![0]
     for (const mark of [".chip", ".crown", ".guest", '[role="img"]', ".led"]) expect(kept).toContain(`> ${mark}`)
-    // the id beside the name takes an ellipsis, never a letter per line
-    expect(css).toMatch(/\.agents__row--condensed > \.agents__name > span\.mono \{[^}]*white-space: nowrap;/)
-    expect(css).toMatch(/\.agents__row--condensed > \.pill \{[^}]*white-space: nowrap;/)
+  })
+
+  it("keeps the state word to the start of its column, and cuts it rather than the task", () => {
+    const pill = css.match(/\.agents__row--condensed > \.pill \{[^}]*\}/)![0]
+    expect(pill).toContain("justify-self: start;")
+    expect(pill).toContain("white-space: nowrap;")
+    expect(pill).toContain("text-overflow: ellipsis;")
   })
 
   it("lines today's posts up at the right edge of their column", () => {
-    expect(css).toMatch(/\.agents__row--condensed \.agents__today \{[^}]*justify-content: flex-end;/)
-  })
-
-  it("gives way in a narrow list with the context bar, and keeps four columns there", () => {
-    const [, narrow] = css.match(/@container \(max-width: \d+px\) \{([\s\S]*?)\n\}/)!
-    expect(narrow).toContain(".agents__row--condensed > .ctx, .agents__row--condensed > .ctx__text { display: none; }")
-    const small = tracks(columns(narrow))
-    expect(small).toHaveLength(4)
-    expect(small[2]).toBe("minmax(7em, 1.6fr)")
+    const today = css.match(/\.agents__row--condensed \.agents__today \{[^}]*\}/)![0]
+    expect(today).toContain("flex-direction: row;")
+    expect(today).toContain("justify-content: flex-end;")
   })
 })

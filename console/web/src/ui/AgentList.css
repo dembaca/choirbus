@@ -157,13 +157,12 @@
 .agents__task-text { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Condensed: one line per agent, in five columns — the light with the name and its marks, the
-   state word, the context bar, the task, today's posts. Every row divides the list's width the
-   same way, so a column starts at the same place down the list and in every group: the widths
-   follow the list, never a row's content. Only the task takes what is left over, and only the
-   task has a floor, so it is never nothing. A detailed row keeps the four columns above and
-   none of this. */
+   state word, the context bar, the task, today's posts. The first four columns hold words of a
+   known width, so each has a fixed width of its own and every row puts a column at the same
+   place down the list and in every group; the task takes what is left over and has a floor, so
+   it is never nothing. A detailed row keeps the four columns above and none of this. */
 .agents__row--condensed {
-  grid-template-columns: minmax(0, 1.8fr) minmax(0, .55fr) minmax(0, .8fr) minmax(9em, 2.5fr) minmax(0, .5fr);
+  grid-template-columns: 20rem 10rem 6.5rem minmax(9rem, 1fr) 5rem;
   gap: 4px 14px;
   align-items: center;
 }
@@ -171,11 +170,15 @@
    never runs over the next column */
 .agents__row--condensed > .agents__name { flex-wrap: nowrap; overflow: hidden; min-width: 0; }
 .agents__row--condensed > .agents__name > .linkish { flex-shrink: 1; min-width: 0; }
-/* the id beside the name: one line with an ellipsis, never a letter per line */
-.agents__row--condensed > .agents__name > span.mono {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* the state word sits at the start of its column, never stretched over it; "no response · 47 h"
+   is the longest it holds, and a longer one is cut rather than run over the task */
+.agents__row--condensed > .pill {
+  justify-self: start;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.agents__row--condensed > .pill { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agents__row--condensed > .agents__name > .chip,
 .agents__row--condensed > .agents__name > .crown,
 .agents__row--condensed > .agents__name > .guest,
@@ -183,8 +186,8 @@
 .agents__row--condensed > .agents__name > .led { flex: none; }
 .agents__row--condensed .agents__task-text { min-width: 0; }
 .agents__row--condensed .agents__today {
-  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
-  min-width: 0; white-space: nowrap;
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-end;
+  gap: 4px; min-width: 0; white-space: nowrap;
 }
 
 .agents__empty {
@@ -202,13 +205,29 @@
   .agents__row, .agents__row--wide { grid-template-columns: minmax(0, 1fr) auto; }
   .agents__status, .agents__work { grid-column: 1 / -1; }
   .agents__today { grid-column: 2; grid-row: 1; }
-  /* the condensed line stays one line and keeps the same columns down the list: the context
-     bar is what gives way, so four widths follow the list's own, and the task keeps the floor */
-  .agents__row--condensed {
-    grid-template-columns: minmax(0, 1.9fr) minmax(0, .7fr) minmax(7em, 1.6fr) minmax(0, .6fr);
-  }
-  .agents__row--condensed > .agents__name { grid-column: auto; grid-row: auto; }
-  .agents__row--condensed > .pill { grid-column: auto; grid-row: auto; }
+}
+
+/* What a condensed line holds has a known width, so it gives way by that width and not by habit.
+   The five columns are 41.5 rem and four gaps 56 px, with a 9 rem task: the line holds them from
+   892 px of list, and from 1000 px with room to spare — below that today's posts stand down. */
+@container (max-width: 1000px) {
+  .agents__row--condensed { grid-template-columns: 20rem 10rem 6.5rem minmax(9rem, 1fr); }
+  .agents__row--condensed .agents__today { display: none; }
+}
+
+/* Four columns are 36.5 rem and three gaps, with the task's floor 798 px: below 840 px the
+   context bar stands down too, and the name, the state word and the task keep their places. */
+@container (max-width: 840px) {
+  .agents__row--condensed { grid-template-columns: 20rem 10rem minmax(9rem, 1fr); }
   .agents__row--condensed > .ctx, .agents__row--condensed > .ctx__text { display: none; }
-  .agents__row--condensed .agents__today { grid-column: auto; grid-row: auto; }
+}
+
+/* Three columns are 30 rem and two gaps, with the task's floor and the row's padding 680 px.
+   Under that a name beside both its marks, the state word and a task do not fit one line: the
+   task takes the second, so the name always keeps its eight characters. */
+@container (max-width: 680px) {
+  .agents__row--condensed { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .agents__row--condensed > .agents__name { grid-column: 1; grid-row: 1; }
+  .agents__row--condensed > .pill { grid-column: 2; grid-row: 1; justify-self: end; }
+  .agents__row--condensed > .agents__task-text { grid-column: 1 / -1; grid-row: 2; }
 }

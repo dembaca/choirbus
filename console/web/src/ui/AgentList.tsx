@@ -505,29 +505,31 @@ function CondensedRow({ card, light, waits, selected, onOpen, guestOf }: {
 }) {
   const state = stateClass(card.state)
   const name = agentName(card)
+  const label = stateLabel(card)
   const posts = useContext(LiveContext) ? agentPosts(card) : null
+  // the id stands in no column of this line: the tooltip carries it
+  const nameTip = name.text === name.id ? nameTitle(card) : `${name.text} · ${name.id}`
   return (
     <li className={"agents__row agents__row--condensed" + (state === "offline" ? " agents__row--offline" : "")
         + (selected ? " agents__row--selected" : "")}
       data-agent={card.name} onClick={() => onOpen(card)}>
       <span className="agents__name">
         <Led light={light} />
-        <button type="button" className="linkish mono agents__clip" title={nameTitle(card)}
+        <button type="button" className="linkish mono agents__clip" title={nameTip}
           aria-current={selected ? "true" : undefined}
           onClick={(e) => { e.stopPropagation(); onOpen(card) }}>
           {name.text}
         </button>
-        <NameSub name={name} />
         {name.shared && <SharedMark />}
         <RowMark card={card} guest={guestOf !== undefined} />
         {waits && <span className="chip chip--for-me">waits on you</span>}
       </span>
-      <span className={"pill pill--" + state} title={stateText(card.state)}>{stateLabel(card)}</span>
+      <span className={"pill pill--" + state} title={label}>{label}</span>
       <Context ctx={card.ctx} />
-      {card.task
-        ? <span className="agents__task-text" title={card.task}>{card.task}</span>
-        : <span className="muted">{EMPTY}</span>}
-      <span className="agents__today small muted"><PostCount of={posts} /></span>
+      <span className={"agents__task-text" + (card.task ? "" : " muted")} title={card.task ?? undefined}>
+        {card.task || EMPTY}
+      </span>
+      <span className="agents__today small muted"><PostCount of={posts} bare /></span>
     </li>
   )
 }
