@@ -76,6 +76,10 @@ export type FullGraphProps = {
   onEmpty?: () => void
 }
 
+/** The fit enlarges the nodes at most this much, so their 11px text is about as large as the list's on a
+ * big screen; by hand the graph zooms further. */
+export const FIT_ZOOM = 1.2
+
 function Stage({ graph, cards, fleetSeen, query, selected, lit, theme, onNodeClick, onEmpty }: FullGraphProps) {
   const screen = useScreen()
   const next = useMemo(() => stageFlow(toFlow({ graph, cards, fleetSeen, query, selected, lit }), screen),
@@ -91,7 +95,7 @@ function Stage({ graph, cards, fleetSeen, query, selected, lit, theme, onNodeCli
   const height = useStore((s) => s.height)
   const places = JSON.stringify(nodes.map((n) => [n.id, n.position.x, n.position.y, n.width, n.height]))
   useEffect(() => {
-    if (ready) void fitView({ padding: 0.04, maxZoom: 2.5 })
+    if (ready) void fitView({ padding: 0.04, maxZoom: FIT_ZOOM })
   }, [ready, places, width, height, fitView])
 
   if (next.nodes.length === 0) return null

@@ -2387,7 +2387,8 @@ The rule that an operator reads the guest channels of agents that trust them onl
     numbers, summed over the homes), at the top right the button that leaves; the dot on a lit line stands still
     when the system has animations off. An agent's box is wider here than in the strip, so a name of about 30
     characters fits; in both, a longer name is cut off before its end, which tells the agents apart, and the
-    tooltip has it whole. The machines' frames are not in fullscreen. Leaving shows
+    tooltip has it whole. The graph fills the window only up to 1.2 times its own size, so the text on a large screen
+    stays about as large as the list's; by hand it zooms further. The machines' frames are not in fullscreen. Leaving shows
     the page and the strip's graph as they were. Nothing is stored.
 13. **The Progress page** (#326, ADR-015 point 10).
     `GET /v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` answers
