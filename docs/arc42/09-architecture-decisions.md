@@ -9885,7 +9885,11 @@ which is not tested. The host ran inside the agent's sandbox, which a dispatcher
   running and show their own state. So that the lifetime stays a hard stop (point 8, question 3),
   the starter sets each session's end at its start, outside the dispatcher's process (on a
   person's machine a time limit around the window's command, in the cluster the pod's
-  `activeDeadlineSeconds`). The emergency stop does not work while the dispatcher is silent.
+  `activeDeadlineSeconds`). The emergency stop does not work while the dispatcher is silent. What
+  is left then is the login service's emergency brake, which holds a person's identity and with it
+  all their agents, not one agent (their reading ends within about 10 s, their credentials within
+  15 minutes), and the end of the lifetime. Until that end the process keeps running on its
+  machine, braked or not.
 
 **What the console shows of a dispatcher** (consequences of the above, 2027-01-02):
 
