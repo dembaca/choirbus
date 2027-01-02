@@ -80,24 +80,9 @@
   .graph-strip--folded { width: auto; align-items: flex-end; }
 }
 
-/* The "Runs on" switch in the graph's head (#1623): beside the title, small,
-   the console's checkbox look. Not there at all when no card states a machine. */
-.graph-strip__runs {
-  margin-left: auto;
-  margin-right: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--muted);
-  cursor: pointer;
-}
-.graph-strip__runs input { accent-color: var(--accent); margin: 0; }
-
 /* Fullscreen (#1878): the strip fills the window over the page, which is hidden (also from the keyboard); the
    detail drawer stays and the graph makes room for it. The same with and without the browser's fullscreen. */
 .graph-strip__head .graph-strip__full { margin-left: auto; }
-.graph-strip__runs + .graph-strip__full { margin-left: 0; }
 html.graph-full { overflow: hidden; --graph-drawer: clamp(340px, 24vw, 460px); }
 html.graph-full .app { visibility: hidden; }
 /* The page's notices stay, over the graph and the drawer: a session that ended or a bus

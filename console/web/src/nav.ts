@@ -65,11 +65,12 @@ export function followPlace(home: string): Place {
  * drops both from the address (searchOf). */
 export type DeepLink = { group: GroupBy; open?: string }
 
-const GROUPINGS: readonly string[] = ["home", "repo", "owner", "status", "version", "none"]
+const GROUPINGS: readonly string[] = ["home", "repo", "owner", "host", "version", "none"]
 
 export function deepLinkOf(search: string): DeepLink | null {
   const q = new URLSearchParams(search)
   const group = q.get("group")
+  if (group === "status") return { group: "home" }  // gone since 0.134.0: an old link, its `open` names a state
   if (group === null || !GROUPINGS.includes(group)) return null
   const link: DeepLink = { group: group as GroupBy }
   const open = q.get("open")

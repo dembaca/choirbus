@@ -12,8 +12,9 @@ import { failureText, sender } from "./TrustParts"
 /** Where one record goes (point 10: once per home). `required`: an agent of theirs runs there, by the login
  * service's list, or the login may write the home without one (`waits`, #1902: the record waits there for an
  * agent), or nothing says that it may not (`useMyAgents.mayTake`); `other`: the further homes they own or belong to, where the login service refuses the publish (a
- * halted home, one beyond its bound, any home without an agent with a login service before 0.134.0). */
-export interface Targets { required: string[]; other: string[]; gone?: Gone }
+ * halted home, one beyond its bound, any home without an agent with a login service before 0.134.0). `unchecked`:
+ * no list of their agents says where one runs. */
+export interface Targets { required: string[]; other: string[]; gone?: Gone; unchecked?: boolean }
 
 export function targetsOf(homes: string[], mine: readonly MyAgent[] | null, waits: readonly string[] = []): Targets {
   const required = [...new Set([...(mine ?? []).map((a) => a.home), ...waits])].filter((h) => homes.includes(h))
@@ -38,14 +39,14 @@ function statesOf(data: HomesAnswer | null): { retired: Set<string>; live: Set<s
     ...(data.member ?? []).map((h) => ({ name: h.name, retired: h.state === "retired" })),
   ]
   const names = (retired: boolean) => new Set(rows.filter((h) => h.retired === retired).map((h) => h.name))
-  return { retired: names(true), live: names(false) }
+  return { retired: new Set([...names(true), ...(data?.retired_names ?? [])]), live: names(false) }
 }
 
 /** The answers already written down, each with the anchor. Once per answer: two tabs that read at different times
  * would else undo each other's mark at every render. */
 const noted = new WeakMap<HomesAnswer, string>()
 
-/** Gone: a home the answer lists as retired, and one this browser has seen listed so (`retiredStore.ts`) that the
+/** Gone: a home the answer lists as retired or names in `retired_names`, and one this browser has seen listed so (`retiredStore.ts`) that the
  * answer does not list as active again. A home that is merely in no list is not gone. */
 export function goneHomes(data: HomesAnswer | null, anchor: string): Gone {
   const { retired, live } = statesOf(data)
@@ -75,6 +76,13 @@ export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone
 
 export type SignResult = Sent<SavedApprovals>
 
+/** What "Send again" says beside its button (RT-6.52 step 1b). */
+export const SENT = "Sent."
+export const ALREADY = "Already there."
+export const STOPPED = "Changed meanwhile: sending stopped."
+export const TOO_OLD = "Too old to send again. Renew it."
+export const NONE_KEPT = "Nothing was sent: this browser keeps no current setting."
+
 export const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 
 /** One send: null where the home took it, else what refused it. */
@@ -92,7 +100,26 @@ export interface Delivery { envelope: string; iat: number; until: number; exp: n
  * caller tells them apart from a plain refusal by this field, never by the sentence in `problem`. */
 export type RoundEnd = "rate" | "no-answer" | "login_stale"
 
-export interface Sent<R> { saved: R | null; problem: string | null; login: string | null; end?: RoundEnd | null }
+/** `passed`: the homes that refused and are no failure (`count`), left out where there is none. `said`: what "Send again"
+ * says where nothing failed. */
+export interface Sent<R> { saved: R | null; problem: string | null; login: string | null; end?: RoundEnd | null; passed?: string[]; said?: string }
+
+/** A refusal that is no failure. It names the `refused` homes, which the line listed until now, once one of them leaves
+ * the list (`listed`), and says why only where a list of their agents tells (`unchecked`). */
+function refusal(refused: readonly string[], listed: readonly string[], unchecked = false): string {
+  const who = refused.every((home) => listed.includes(home)) ? "Refused" : `${refused.join(", ")} refused`
+  return unchecked ? `${who}.` : `${who}: no agent of yours runs there.`
+}
+
+/** A round of "Send again" with what it says: every click gets a word, also where nothing failed. `homes`: those that
+ * lacked the record when the sending began. */
+export function answered<R extends Delivery>(got: Sent<R>, homes: readonly string[], now: number, unchecked?: boolean): Sent<R> {
+  if (got.problem !== null) return got
+  if (got.saved === null) return { ...got, said: STOPPED }
+  if (homes.length === 0) return { ...got, said: ALREADY }
+  const refused = (got.passed ?? []).filter((home) => homes.includes(home))
+  return { ...got, said: refused.length === 0 ? SENT : refusal(refused, lacking(got.saved, now), unchecked) }
+}
 
 /** One home's send, waiting at the console's own limit (429 `rate`) and only there. `left`: the round ends with
  * nothing more sent or kept, because the page was left or another record replaced the kept one meanwhile. */
@@ -114,21 +141,22 @@ async function sendWaiting(send: () => ReturnType<typeof refusalOf>, waiting: Wa
 interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => Delivery | null }
 
 /** Who has the record and who does not, as a round goes. */
-interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null;
+interface Tally { took: Set<string>; failed: Set<string>; passed: string[]; old: Record<string, number>; why: string | null; login: string | null;
   end: RoundEnd | null }
 
 /** The round ends at these: an old login, a limit not waited out, a console that does not answer. */
 const ENDS: ReadonlySet<string> = new Set(["login_stale", "rate", "no-answer"])
 
 /** Notes one home's answer. True: the round ends here. A refusal from a home that is not `required` (no agent of
- * theirs, and no right of the login without one) is no failure; such a home stays listed only while it runs an
- * earlier record. */
+ * theirs, and no right of the login without one) is no failure but noted as passed over; such a home stays listed
+ * only while it runs an earlier record. */
 function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>, required: string[]): boolean {
   if (no === null) {
     t.took.add(home)
     delete t.old[home]
   }
   const passedOver = no?.state === "refused" && !required.includes(home)
+  if (passedOver) t.passed.push(home)
   if (no === null || passedOver) { t.failed.delete(home); return false }
   t.failed.add(home)
   t.why = no.why
@@ -148,7 +176,7 @@ async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { hom
   patience?: Patience<R>) {
   const send = sender(api)
   const raw = new TextEncoder().encode(record.envelope)
-  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), old: { ...record.old }, why: null, login: null, end: null }
+  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), passed: [], old: { ...record.old }, why: null, login: null, end: null }
   const kept = (failed = t.failed): R => ({ ...record, took: [...t.took], failed: [...failed], old: t.old })
   const checkpoint = (rest: string[]) => (): (() => boolean) => {
     const sofar = new Set(t.failed)
@@ -165,7 +193,7 @@ async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { hom
       break
     }
   }
-  return { record: kept(), problem: t.why, login: t.login, end: t.end }
+  return { record: kept(), problem: t.why, login: t.login, end: t.end, passed: t.passed }
 }
 
 function addMissed(failed: Set<string>, rest: string[], took: Set<string>): void {
@@ -183,10 +211,10 @@ export async function sendRecord<R extends Delivery>(i: {
   const patience = i.patient && { ...i.patient, keep: i.keep }
   const got = await deliver(i.api, i.record, i, patience)
   if (got === null) return { saved: null, problem: null, login: null, end: null }
-  const { record, problem, login, end } = got
+  const { record, problem, login, end, passed } = got
   if (!worthKeeping(record)) return { saved: null, problem: NOWHERE, login, end }
   i.keep(record)
-  return { saved: record, problem, login, end }
+  return { saved: record, problem, login, end, ...(passed.length > 0 ? { passed } : {}) }
 }
 
 const keepApprovals = (anchor: string) => (r: SavedApprovals): void => { saveApprovals(anchor, r) }
@@ -264,8 +292,9 @@ export async function sendAgain(i: {
   // asked first, so nothing waits after the check
   const last = settled(i.last, await holdersOf(i.api, i.last.envelope))
   i.check?.()
-  return sendRecord({
-    api: i.api, record: last, homes: stillLacking(last, i.now, i.targets.gone), required: i.targets.required, keep: keepApprovals(i.anchor),
+  const homes = stillLacking(last, i.now, i.targets.gone)
+  return answered(await sendRecord({
+    api: i.api, record: last, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
-  })
+  }), homes, i.now, i.targets.unchecked)
 }

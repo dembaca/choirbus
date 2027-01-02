@@ -254,6 +254,9 @@ export interface HomesAnswer {
   /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
   member?: MemberHome[]
   names: Record<string, string>
+  /** The names of the retired homes the caller owns or is on the member list of, whatever the term (#1859);
+   * absent from a login service before 0.134.0 or while there is none. */
+  retired_names?: string[]
   /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5): one map for
    * all homes, so who belongs to which stands in that home's `members`. Absent from a login service before
    * 0.132.0 or while it would be empty. */
@@ -296,8 +299,12 @@ export interface BuildInfo {
  * page show of it. */
 export type RoleName = "crown" | "reviewer"
 /** A role symbol's state (RT-6.70 step 11), `why` a word for the tooltip, `note` the coordinator's reason for a
- * decline; `until`, `at` in ms: the end, and for `lapsed` when the home's switch was first seen off after the wish. */
-export interface RoleMark { state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string; at?: number }
+ * decline; `until`, `at` in ms: the end, and for `lapsed` when the home's switch was first seen off after the wish.
+ * With `holder_old`: `holder`, the shown name of the home's coordinator, and `needs`, the release it must run first. */
+export interface RoleMark {
+  state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string; at?: number
+  holder?: string; needs?: string
+}
 /** `mine`: the reader may click the symbols (their own agent in a home they own). */
 export interface CardRoles { mine: boolean; crown: RoleMark | null; reviewer: RoleMark | null }
 /** `POST /v1/fleet/wish`: the owner's wish for one of their own agents. */
@@ -677,7 +684,7 @@ export interface LatestAnswer {
 }
 
 /** How the agents list groups its rows (#283): the server groups and counts. */
-export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
+export type GroupBy = "home" | "repo" | "owner" | "host" | "version" | "none"
 
 /** Whose agents the list shows: the operator's own, those that name the
  * operator as owner or trusted ("trusting me"), or everyone's. */
@@ -720,6 +727,9 @@ export interface Group extends GroupNumbers {
   /** Home grouping only: the agents that visit this channel beside their own home,
    * listed after its own agents and never counted in the group's numbers. */
   guests?: string[]
+  /** Host grouping only: whose machine it is, on a group whose machine name stands twice and
+   * whose person is proven (#1623). */
+  owner?: string
   /** Version grouping only, with a verified pinned release: that release, on a group
    * older than it (#1409). */
   olderThan?: string
