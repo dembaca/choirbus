@@ -42,12 +42,12 @@ import { nowSec } from "./ui/TrustParts"
  * #353), Asks, Progress (#326) and Stats, one live flock, the asks,
  * the chosen view, an agent's or an ask's detail as a drawer from the right
  * (not modal, the open agent in the address), and the footer
- * with the console's build (#182). It reads (ADR-015 stage 1) and writes one
+ * with the console's build (#182). Beside what its pages write it sends one
  * thing, the owner's "Seen" on a warning about their own login key (RT-6.34),
  * which every page shows: the Asks page under its heading, every other page as
- * a banner above its content, and the Asks number counts it. Nothing here
- * posts: the answer buttons and the thread's reply field are visibly disabled
- * and answers stay in the humans' chat until answering gets its own build (#285).
+ * a banner above its content, and the Asks number counts it. An
+ * answer to an ask and a text to its agent go out from the Asks page and the
+ * panel behind "Chat with agent" (RT-6.43 step 14).
  *
  * One connection state for the whole app (Fable's point 6): the flock
  * stream's own state shows in the top bar, every view's failed load in the
@@ -344,7 +344,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     setPostThread(null)              // another ask: no post's thread stays open (#796)
     go(askPlace(row))
   }, [go])
-  // The thread drawer of an ask (#285, read only): the ask's id, not in the
+  // The thread drawer of an ask (#285): the ask's id, not in the
   // address; it takes the drawer's place and closes with it. A post id an
   // ask's texts name opens the same drawer for its thread alone (#1624).
   const [threadAsk, setThreadAsk] = useState<string | null>(null)

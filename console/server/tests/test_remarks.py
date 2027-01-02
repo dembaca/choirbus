@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -111,7 +112,7 @@ async def test_an_agent_that_takes_none(console: Any, monkeypatch: Any, fleet: d
                                         state: str) -> None:
     view, sent, _out = view_with(monkeypatch, console, **fleet)
     assert (await post(console, remark()))[1] == {"state": state} and sent == []
-    cards = [row["card"] for row in view.asks() if row["id"] == GO_ASK]
+    cards = [row["card"] for row in view.asks(operator=True) if row["id"] == GO_ASK]
     assert [c["console_remark"] for c in cards] == [False]
 
 
@@ -125,14 +126,14 @@ async def test_the_servers_ask_for_clear_takes_none(console: Any, monkeypatch: A
         whole = replace(ask, cls="approach", scope=asks.RESET_SCOPE)
         view.fleet.card_lookup = lambda home, agent, seq: whole
     assert (await post(console, remark()))[1] == {"state": "unknown"} and sent == []
-    assert [row["card"]["console_remark"] for row in view.asks() if row["id"] == GO_ASK] == [False]
+    assert [row["card"]["console_remark"] for row in view.asks(operator=True) if row["id"] == GO_ASK] == [False]
 
 
 async def test_an_old_ask_takes_a_remark_though_no_answer(console: Any, monkeypatch: Any) -> None:
     """24 h and a cut wording bound an approval alone (ADR-031 point 1)."""
     old = go_ask(asked=go_ask().asked - 90_000, cut=True)
     view, sent, _out = view_with(monkeypatch, console, asks_a=[old, abc_ask()])
-    row = next(r for r in view.asks() if r["id"] == GO_ASK)
+    row = next(r for r in view.asks(operator=True) if r["id"] == GO_ASK)
     assert (row["card"]["console_answer"], row["card"]["console_remark"]) == (False, True)
     assert row["end"] == "expired"
     assert (await post(console, remark()))[0] == 200 and len(sent) == 1
@@ -144,7 +145,7 @@ async def test_the_rule_for_an_expired_ask_stands_in_one_place(console: Any, mon
     monkeypatch.setattr(remarks, "EXPIRED_TAKES_REMARK", False)
     old = go_ask(asked=go_ask().asked - 90_000)
     view, sent, _out = view_with(monkeypatch, console, asks_a=[old, abc_ask()])
-    assert {r["id"]: r["card"]["console_remark"] for r in view.asks() if "card" in r} == {GO_ASK: False, ABC_ASK: True}
+    assert {r["id"]: r["card"]["console_remark"] for r in view.asks(operator=True) if "card" in r} == {GO_ASK: False, ABC_ASK: True}
     assert await post(console, remark()) == (410, {"state": "expired"}) and sent == []
     assert (await post(console, remark(ask=ABC_ASK)))[0] == 200
 
@@ -152,7 +153,7 @@ async def test_the_rule_for_an_expired_ask_stands_in_one_place(console: Any, mon
 async def test_an_ask_its_agent_ended_takes_none(console: Any, monkeypatch: Any) -> None:
     """The agent's record no longer lists it: no card, no field, and the route knows no such ask."""
     view, sent, _out = view_with(monkeypatch, console, asks_a=[abc_ask()])
-    assert GO_ASK not in [r["id"] for r in view.asks()]
+    assert GO_ASK not in [r["id"] for r in view.asks(operator=True)]
     assert await post(console, remark()) == (404, {"state": "unknown"}) and sent == []
 
 
@@ -222,6 +223,31 @@ async def test_a_member_may_send_none(console: Any, monkeypatch: Any) -> None:
     monkeypatch.setattr(console, "_operator", lambda headers: auth.Operator(
         operator=False, username="eve", display="Eve", groups=(), sub="s-2"))
     assert (await post(console, remark())) == (403, {"state": "not_operator"}) and sent == []
+
+
+@pytest.mark.parametrize("operator,status", [(True, 200), (False, 403)], ids=["an operator", "a member"])
+async def test_a_card_names_a_remark_only_for_whom_the_route_lets_through(console: Any, monkeypatch: Any,
+                                                                         operator: bool, status: int) -> None:
+    """With the same answer right, a member's card in `/v1/asks` takes an answer and no remark."""
+    view, sent, _out = view_with(monkeypatch, console)
+    view.reader.member, view.reader.answer_until = not operator, time.time() + 600
+    monkeypatch.setattr(console, "_member_view", lambda headers: not operator)
+    monkeypatch.setattr(console, "_operator", lambda headers: auth.Operator(
+        operator=operator, username="dion", display="Dion", groups=(), sub="s-1"))
+    code, rows = await test_answers.post(console, b"", method="GET", path="/v1/asks")
+    card = next(r["card"] for r in rows if r["id"] == GO_ASK)
+    assert code == 200 and card["console_answer"] is True
+    assert card["console_remark"] is operator
+    assert (await post(console, remark()))[0] == status and len(sent) == int(operator)
+
+
+async def test_the_card_and_the_route_ask_one_check(console: Any, monkeypatch: Any) -> None:
+    """What `remarks.check` refuses has no field on the card and no way through the route."""
+    view, sent, _out = view_with(monkeypatch, console)
+    monkeypatch.setattr(remarks, "check", lambda *_a: ("agent_gone", None))
+    _code, rows = await test_answers.post(console, b"", method="GET", path="/v1/asks")
+    assert [r["card"]["console_remark"] for r in rows if "card" in r] == [False, False]
+    assert (await post(console, remark()))[1] == {"state": "agent_gone"} and sent == []
 
 
 @pytest.mark.parametrize("case", [("unavailable", 503, "unavailable"), ("refused", 403, "no_right")])

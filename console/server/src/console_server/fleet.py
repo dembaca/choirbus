@@ -1276,7 +1276,7 @@ class Fleet:
             nodes.append(node)
         return {"nodes": nodes, "edges": edges}
 
-    def asks(self, anchor: str | None = None) -> list[dict[str, Any]]:
+    def asks(self, anchor: str | None = None, *, operator: bool = False) -> list[dict[str, Any]]:
         """The open asks of every fresh record, as `/v1/asks` rows (the ADR's spellings).
         `anchor`: the operator's anchor in subject form, as the login's own record of the
         operator's NATS credential gives it (points 1 to 6 of the addition); never derived from a login name
@@ -1285,6 +1285,8 @@ class Fleet:
         agent's attestation names it as owner or trusted; `expired` after
         24 h without an answer (a hint: the asking server decides), `answered` at any age;
         `agent_gone` when its presence is not fresh.
+        `operator`: the reader is in the operators group; a card's `console_remark` is what the
+        remark's route would say to them (`remarks.check`), so a member's never has it.
         Read-only: no answer, no thread text. The title is plain text, control and direction
         characters stripped. An ask over NATS (plan B piece 6) is a row like any other, its
         `id` and `thread_id` its NATS post id `n1:<home>:<n>`, under the same rule (#380)."""
@@ -1329,6 +1331,7 @@ class Fleet:
                 # before that anchor is known, gets the title alone and no `card` key.
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
+                    rows[-1]["card"]["console_remark"] = remarks.check(self, me, ask.mm, operator)[0] == "ok"
                     self._foreign(agent, ask, rows[-1], me)
         return self._ranked(rows)
 
@@ -1408,18 +1411,7 @@ class Fleet:
             and self.reachable(agent, ask)
             and not self._too_late(ask) and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
-        card["console_remark"] = self._takes_remark(agent, home, ask, whole, row["agent_gone"])
         return card
-
-    def _takes_remark(self, agent: str, home: str, ask: natsbus.OpenAsk,
-                      whole: natsbus.OpenAsk | None, gone: bool) -> bool:
-        """Whether a console remark can reach `ask` (RT-6.43 step 14, ADR-031): as
-        `console_answer`, without what only an answer needs (the whole wording, 24 h), and never
-        on an ask the agent's server posted itself."""
-        return (self.answers_in(agent, home) and ask.mm.startswith(f"n1:{home}:") and not gone
-                and self.remark_in_time(ask)
-                and self.gets_remarks(agent) and remarks.release_remarks(self.release_of(agent))
-                and not remarks.host_ask(whole or ask) and self.holders(ask.mm) == [agent])
 
     def full_card(self, agent: str, ask: natsbus.OpenAsk) -> natsbus.OpenAsk | None:
         """The full card of `ask`, an ask of `agent`'s fresh record (#667): the card book's, when

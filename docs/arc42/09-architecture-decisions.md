@@ -7928,7 +7928,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
-**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Built in 0.134.0 too: the console's endpoint and its field, points 7 and 10 (the addition of 2026-12-25 at the end). Built too: the console's thread read (#796), as ADR-015's amendment of 2026-12-11 decides it — the remark stays on its `note` subject, outside that read's `ch` and `hu` filters, and the ask card shows it.
+**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Built in 0.134.0 too: the console's endpoint and its field, points 7 and 10 (the addition of 2026-12-25 at the end). Built in 0.134.0 too: the same field in the panel behind "Chat with agent" (the addition of 2027-01-02 at the end). Built too: the console's thread read (#796), as ADR-015's amendment of 2026-12-11 decides it — the remark stays on its `note` subject, outside that read's `ch` and `hu` filters, and the ask card shows it.
 
 **Notes:**
 
@@ -8191,7 +8191,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      does (point 5).
    - Until then the remark is part of the console's known deviation (RISK-12).
 10. **The field on the ask's card** (amended 2026-12-25: the owner chose the card over the thread
-    drawer, which point 10 first named beside `Asks.tsx`; the drawer's disabled box stays as it is).
+    drawer, which point 10 first named beside `Asks.tsx`; the drawer has the field too by the addition of 2027-01-02).
     - The card of an open ask on the Asks page has a field "Write to the agent" and Send wherever
       every check of point 7 but the text holds, by `/v1/asks` (a `console_remark` flag beside
       `console_answer`; no fresh login since 0.127.0, the addition to point 1). The label is the
@@ -8453,6 +8453,17 @@ points 2 and 3 above, and replaces `<bus>.remark` wherever this decision names i
 - **The answer card names only whom the host took.** The bridge copies a remark without knowing whether the
   asking agent's server takes it; the server names the remark its reply follows in the prop
   `<prefix>answers_remark` (RT-6.11 step 14), and only then does the card name the writer.
+
+**Addition of 2027-01-02: the field in the panel behind "Chat with agent" too (0.134.0, #770; RT-6.43 step 14).** It
+changes point 10, which left the panel its disabled box:
+
+- **The same field, by the same rule.** The panel has it exactly where the ask's card has it; no new route and
+  no new right. It says "approves nothing" on an approval ask, as the card does, and a "yes" written there is a
+  remark like any other.
+- **No field that takes nothing.** Elsewhere one sentence stands in its place: the agent must be updated (an open ask
+  the person may answer, its agent on a release before 0.134.0), or the ask's thread in Mattermost is the place.
+- **The page holds the text** per person and ask, in its memory alone: an unsent text outlives the closed panel and
+  the folded row, not the page. Nothing is written to the browser's storage.
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 
