@@ -101,8 +101,8 @@ describe("where the panel takes a text (RT-6.43 step 14)", () => {
     ["an expired ask", { end: "expired", consoleAnswer: false }, {}],
     ["an ask the server names no remark for", { consoleRemark: undefined }, {}],
     ["an ask of somebody else", { forMe: false, mayAnswer: false }, {}],
-    ["a member with the answer right", {}, { operator: false, memberView: true, memberAnswers: "yes" }],
-    ["a member without it", {}, { operator: false, memberView: true, memberAnswers: "none" }],
+    ["a member with the answer right", { consoleRemark: undefined }, { operator: false, memberView: true, memberAnswers: "yes" }],
+    ["a member without it", { consoleRemark: undefined }, { operator: false, memberView: true, memberAnswers: "none" }],
   ])("has the field where the card has it, and only there: %s", async (_name, over, me) => {
     const onCard = card(ask(over), who(me)).includes(FIELD)
     const html = await opened(ask(over), { me: who(me) })
@@ -140,6 +140,17 @@ describe("where the panel takes a text (RT-6.43 step 14)", () => {
     const html = await opened(ask({ consoleRemark: undefined, ...over }), { cards })
     expect(html).not.toContain(TOO_OLD)
     expect(wordsOf(html)).toContain(IN_CHAT)
+  })
+
+  it("sends a member to the thread in Mattermost, whatever the host's release", async () => {
+    const me = who({ operator: false, memberView: true, memberAnswers: "yes" })
+    for (const version of ["0.133.0", "0.134.0"]) {
+      const html = await opened(ask({ consoleRemark: undefined }), { me, cards: host(version) })
+      expect(card(ask({ consoleRemark: undefined }), me)).not.toContain(FIELD)
+      expect(wordsOf(html)).toContain(IN_CHAT)
+      expect(html).not.toContain(TOO_OLD)
+      expect(html).not.toContain("<textarea")
+    }
   })
 
   it("links a settled ask's thread in Mattermost once where the chat's link is known", async () => {

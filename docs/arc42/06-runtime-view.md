@@ -2565,12 +2565,12 @@ The rule that an operator reads the guest channels of agents that trust them onl
     **Known limit:** "Sent" says only that NATS took the remark; an asking agent's host that does not count
     the writer among those it trusts drops it (RT-6.11 step 14), and the card still says "Sent". Beside
     a login service before 0.134.0 no attestation says `remarks`, so there is no field. `/v1/asks` says `console_remark` where the card shows the
-    field. An expired ask (24 h, step 6) takes a remark until its agent ends it: the field stands on its unfolded
+    field, by the route's own check (`remarks.check`, the role included): a member's card never has it. An expired ask (24 h, step 6) takes a remark until its agent ends it: the field stands on its unfolded
     row under the "Expired" line, without answer buttons (one rule, `remarks.EXPIRED_TAKES_REMARK`); an ask the
     agent ended has no row and no field. **The panel behind "Chat with agent"** has the same field under the ask's
     thread exactly where the card has it (one rule, `remarkField` in `ui/RemarkBox.tsx`). Elsewhere it has neither
-    field nor "Send", only one sentence: that the agent must be updated, on an open ask the person may answer whose
-    agent states a release before 0.134.0; else to write in the ask's thread in Mattermost, linked where the
+    field nor "Send", only one sentence: that the agent must be updated, to an operator on an open ask they may answer whose
+    agent states a release before 0.134.0; else, and to a member always, to write in the ask's thread in Mattermost, linked where the
     thread's read gave the chat's link (step 18). The page holds each text, unsent or sent, per person and ask until it is
     closed or loaded anew (`ui/remarkMemory.ts`), so the card and the panel show the same one and an unsent text is there when
     either is opened again. A remark approves nothing, in the panel as on the card (RT-6.11 step 14). The log names home, ask, the text's

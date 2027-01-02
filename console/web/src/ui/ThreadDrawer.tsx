@@ -71,11 +71,12 @@ export function ThreadDrawer({ api, ask = null, postId = null, operator = null, 
   )
 }
 
-/** What stands under an ask's thread: the field, or that the host is too old; null where the chat is the place. */
+/** What stands under an ask's thread: the field, or to an operator that the host is too old; null where the chat is the place. */
 function footOf(api: ConsoleApi, ask: Ask, operator: Operator | null, cards: readonly AgentCard[]) {
   const member = memberRight(operator)
   const field = remarkField(api, ask, member, operator?.username ?? null)
   if (field) return field
-  if (!mayType(ask, true, member) || !hostTooOld(ask, cards)) return null
+  // a member writes no text here, so no update of the agent would help them
+  if (operator?.operator === false || !mayType(ask, true, member) || !hostTooOld(ask, cards)) return null
   return <p className="muted threadd__where">The agent must be updated before you can write to it here.</p>
 }

@@ -27,8 +27,8 @@ const ask = (over: Partial<Ask> = {}): Ask => ({
   decision: "Deploy 2.4", cardSha256: "a".repeat(64), consoleAnswer: true, consoleRemark: true, ...over,
 } as unknown as Ask)
 
-const card = (a: Ask, onThread: () => void = () => {}) =>
-  renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={onThread} onOpenThread={() => {}} memberAnswers="yes" />)
+const card = (a: Ask) =>
+  renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={() => {}} onOpenThread={() => {}} />)
 
 const FIELD = 'aria-label="Write to the agent"'
 
@@ -46,7 +46,6 @@ describe("the free-text field on an ask's card (RT-6.43 step 14, ADR-031)", () =
   it("stands only where the server says it reaches the agent, for a reader it is meant for", () => {
     expect(card(ask({ consoleRemark: undefined }))).not.toContain(FIELD)
     expect(card(ask({ forMe: false, mayAnswer: false }))).not.toContain(FIELD)
-    expect(card(ask(), () => {})).toContain(FIELD)    // a member's view answers too (#796)
   })
 
   it("keeps an expired ask expired: the line, the field, and no answer button (#1820)", () => {
