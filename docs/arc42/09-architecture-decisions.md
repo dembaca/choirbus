@@ -9815,7 +9815,8 @@ otherwise (the open questions below).
   without a sandbox. This extends point 2.
 - **Several dispatchers per machine,** one per directory, each with its own name in its control
   subject (person, machine, dispatcher), its own limits, state and nonce store, each counting only
-  its own agents and belonging to one home; a lock in the host's state, by the directory's real
+  its own agents and, on a person's machine, belonging to one home (the cluster's one instance
+  serves all the owner's homes, answer 6); a lock in the host's state, by the directory's real
   path, keeps out a second one. Lock, nonces and limits lie outside the working directory. The
   host starts nothing once a layer of corral's configuration in the directory (`.corral.yml`,
   `.corral.local.yml`, profiles) differs from what it was at the host's start.
@@ -9880,6 +9881,25 @@ which is not tested. The host ran inside the agent's sandbox, which a dispatcher
 - **A session started with nobody at it gets no more permissive mode** than a tunnel session
   (ADR-034: `default` or `plan`).
 - **Other members of a home do not see a dispatcher's group,** as for where an agent runs (#1623).
+- **A silent dispatcher ends no agent, and no agent outlives its lifetime.** Its agents keep
+  running and show their own state. So that the lifetime stays a hard stop (point 8, question 3),
+  the starter sets each session's end at its start, outside the dispatcher's process (on a
+  person's machine a time limit around the window's command, in the cluster the pod's
+  `activeDeadlineSeconds`). The emergency stop does not work while the dispatcher is silent.
+
+**What the console shows of a dispatcher** (consequences of the above, 2027-01-02):
+
+- **"No response"** by the same rule as for an agent: its presence states `untaken`, here a
+  message on its control subject not taken up for three minutes (RT-6.6 step 1). A dispatcher
+  with no presence fresher than 90 s is offline, as an agent is.
+- **Per template, running and maximum** ("reviewer 1/2"): the sessions of that template it has
+  running, and the most it may run of it. Where the limits give no number per template, that is
+  the quota of concurrent sessions, which the templates share, so the maxima do not add up.
+- **"x of y reachable" counts agents only,** never a dispatcher.
+- **Place:** grouped by host, a dispatcher stands in its machine; grouped by home, in its home,
+  the cluster's instance in each of the owner's homes it serves, each with that home's agents
+  and the same numbers. Who may not see the machine (`Fleet._machine_of`, #1623) does not see
+  the dispatcher; its agents then stand without its frame.
 
 **Conditions of the build** (2027-01-02, from the security review):
 
