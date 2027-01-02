@@ -9,7 +9,7 @@
 .detail .panel__head { padding: 0 0 8px; border-bottom: 0; }
 /* one inside edge for the four panels that stand beside each other: the task, the
    facts, the thread and the latest posts, whose rows keep their own rhythm inside
-   it as the thread's posts do (#0134 lab find: the latest panel had none) */
+   it as the thread's posts do; the latest panel alone had no edge of its own */
 .detail .thread, .detail .latest, .detail__task, .detail__facts { padding: 12px 14px; }
 /* the header row: what it is, and the close button */
 .detail__kicker {

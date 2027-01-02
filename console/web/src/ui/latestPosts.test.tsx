@@ -311,7 +311,7 @@ describe("the thread and the latest posts follow the approved picture (#796 revi
     expect(css).toMatch(/\.thread__chat-btn svg\s*\{[^}]*margin-left: 6px/)
   })
 
-  it("gives the latest posts the inside edge of the panels beside them (#0134 lab find)", () => {
+  it("gives the latest posts the same inside edge as the task, the facts and the thread", () => {
     // the panel's rows bring their own 7px between them, as the thread's posts do; what
     // was missing is the box's own edge, which the task, the facts and the thread all have
     for (const selector of [".detail__task", ".detail__facts", ".detail .thread", ".detail .latest"]) {
