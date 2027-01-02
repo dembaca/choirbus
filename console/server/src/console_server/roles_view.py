@@ -4,8 +4,9 @@ each role symbol gets. Pure: the fleet feeds it deliveries and asks it for one a
 
 A mark is ``None`` for a plain "off", else ``{"state", "until"?, "why"?, "note"?}``: ``state`` off,
 wanted, active or ending; ``until`` in ms; ``why`` a word the app puts into the tooltip
-(``declined``, ``expired``, ``lapsed``, ``no_holder``, ``agent_gone``, ``agent_idle``, ``old_host``), ``note`` the
-holder's own reason for a decline. The values are read by ``choirbus.roles``."""
+(``declined``, ``expired``, ``lapsed``, ``no_holder``, ``agent_gone``, ``agent_idle``, ``old_host``, ``holder_old``),
+``note`` the holder's own reason for a decline; with ``holder_old`` also ``holder``, the crown holder's shown name,
+and ``needs``, the release it must run first. The values are read by ``choirbus.roles``."""
 from __future__ import annotations
 
 import json
@@ -29,10 +30,22 @@ Mark = dict[str, Any]
 K = TypeVar("K")
 
 
+# ROLES_RELEASE as a card says it ("must be updated to 0.134.0 first").
+NEEDS = ".".join(str(n) for n in ROLES_RELEASE)
+
+
 def old_host(version: str) -> bool:
     """Whether a release an agent states is before ROLES_RELEASE; none stated is older still."""
     m = _VERSION.match(version)
     return m is None or tuple(int(n) for n in m.groups()) < ROLES_RELEASE
+
+
+def surely_old(version: str) -> bool:
+    """Whether a stated release is before ROLES_RELEASE for sure: none stated, or anything but three numbers, is not
+    known and so not old. For what a card says of another agent, the crown holder: never "too old" of a host that
+    did not say so (`old_host` judges the agent's own host, which without a word states no `review` either)."""
+    m = _VERSION.fullmatch(version)
+    return m is not None and tuple(int(n) for n in m.groups()) < ROLES_RELEASE
 
 
 @dataclass
@@ -211,6 +224,9 @@ class Facts:
     answered: set[tuple[str, int]] = field(default_factory=set)
     switched: dict[str, tuple[float, float]] = field(default_factory=dict)   # RoleBook.switched_at
     wished: dict[str, float] = field(default_factory=dict)         # role -> the wish message's server time
+    # the shown name of the home's crown holder, another agent than this one, while its host is surely before
+    # ROLES_RELEASE (`surely_old`) and so carries out no wish; "" otherwise, and in a home without a coordinator
+    holder_old: str = ""
 
 
 def _lapsed(f: Facts, role: str, wish: roles.Wish) -> bool:
@@ -246,6 +262,15 @@ def _mark(state: str, until: int | None = None, why: str = "", note: str = "", a
     if note:
         out["note"] = note
     return out
+
+
+def _waiting(f: Facts, until: int, why: str) -> Mark:
+    """An open `on` wish: it waits for the crown holder, which assigns a reviewer and hands the crown over (RT-6.70
+    steps 4 and 10). A holder whose host is too old reads no wish, so that is the reason unless the wished agent
+    itself cannot take the role anyway (gone, its own host too old) or nobody holds the crown."""
+    if f.holder_old and why in ("", "agent_idle"):
+        return _mark("wanted", until, why="holder_old") | {"holder": f.holder_old, "needs": NEEDS}
+    return _mark("wanted", until, why=why)
 
 
 def _closed(f: Facts, role: str, wish: roles.Wish | None) -> Mark | None:
@@ -293,7 +318,7 @@ def crown_mark(f: Facts, wears: bool, wish: roles.Wish | None) -> Mark | None:
         return None
     if pending == "on" and wish is not None:
         why = {"offline": "agent_gone", "idle": "agent_idle"}.get(f.state, "" if f.held else "no_holder")
-        return _mark("wanted", wish.until, why=why)
+        return _waiting(f, wish.until, why)
     return _closed(f, "crown", wish)
 
 
@@ -333,7 +358,7 @@ def reviewer_mark(f: Facts, review: roles.Review | None, wish: roles.Wish | None
     if until is None and review is not None and (f.ad_hoc or entry is not None):
         return _declined_end(f, "reviewer", wish)
     if pending == "on" and wish is not None:     # also over an ending role: the new wish shows
-        return _mark("wanted", wish.until, why=_waits(f))
+        return _waiting(f, wish.until, _waits(f))
     return _unheld(f, entry is not None or review is not None, wish)
 
 

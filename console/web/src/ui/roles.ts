@@ -43,8 +43,11 @@ function offTitle(role: RoleName, mark: RoleMark | null, scene: RoleScene): stri
 }
 
 /** A wish that waits: for the coordinator (named only while the wish is open, with its `until`), or for what the
- * card says holds it up. */
+ * card says holds it up. A coordinator whose host is too old to read a wish must be updated first: the card names
+ * it and the release (`holder_old`), and the page's own name for that agent goes before the card's. */
 function pendingTitle(role: RoleName, mark: RoleMark, scene: RoleScene): string {
+  const old = mark.why === "holder_old" ? scene.holder ?? mark.holder : undefined
+  if (old && mark.needs) return `${old} must be updated to ${mark.needs} first`
   const why = whyOf(mark)
   const open = scene.holder !== undefined && mark.until !== undefined
   const waits = why ? `Waiting: ${why}` : open ? `Waiting for ${scene.holder} to ${TO_DO[role]}` : "Waiting"

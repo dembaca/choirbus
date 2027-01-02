@@ -113,6 +113,29 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     expect(roleTitle("crown", { state: "off", why: "expired" }, on)).toBe("Not assigned: expired")
   })
 
+  it("says which agent must be updated first while the coordinator's host is too old to carry the wish out", () => {
+    const until = 1_800_000_000_000
+    const old = { state: "wanted" as const, until, why: "holder_old", holder: "42aq", needs: "0.134.0" }
+    const on = { agent: "6fiy", home: "~ai-agent-bus-dev", holder: "42aq", click: true }
+    for (const role of ["crown", "reviewer"] as const) {
+      expect(roleTitle(role, old, on)).toBe("42aq must be updated to 0.134.0 first")
+      expect(roleText(role, old)).toMatch(/ · pending$/)      // it still waits, and a click still takes it back
+      expect(wantOn(old)).toBe(false)
+    }
+    // the page's own name for that agent goes first (an alias), the card's else; beside a name only the card's
+    expect(roleTitle("crown", old, { ...on, holder: "anna's 42aq" })).toBe("anna's 42aq must be updated to 0.134.0 first")
+    expect(roleTitle("crown", old, { ...on, holder: undefined })).toBe("42aq must be updated to 0.134.0 first")
+    expect(rowTitle("reviewer", old, "~alpha")).toBe("Reviewer · pending: 42aq must be updated to 0.134.0 first")
+    expect(drawn("reviewer", old, "42aq")).toContain(`title="42aq must be updated to 0.134.0 first"`)
+    // a card that names no agent or no release claims nothing: the plain waiting words
+    const plain = `Waiting for 42aq to hand over, until ${clock(until)}. Click to cancel`
+    expect(roleTitle("crown", { ...old, needs: undefined }, on)).toBe(plain)
+    expect(roleTitle("crown", { ...old, holder: undefined }, { ...on, holder: undefined }))
+      .toBe(`Waiting, until ${clock(until)}. Click to cancel`)
+    // an older console server never says it: its plain mark reads as before
+    expect(roleTitle("crown", { state: "wanted", until }, on)).toBe(plain)
+  })
+
   it("puts that tooltip on the button, with the card's names", () => {
     const until = Date.now() + 3_600_000
     expect(drawn("crown", null, "42aq")).toContain(`title="Click: a becomes coordinator when 42aq hands over"`)

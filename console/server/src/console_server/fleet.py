@@ -162,7 +162,7 @@ class _RolePass:
     anchor: str | None
     ad_hoc: set[str]
     off: set[str]
-    records: dict[tuple[str, str], tuple[bool, roles.RoleRecord | None]] = field(default_factory=dict)
+    records: dict[tuple[str, str], tuple[str, roles.RoleRecord | None]] = field(default_factory=dict)
 
 
 @dataclass
@@ -383,8 +383,8 @@ class Fleet:
         att = self._fresh_attestation(agent)
         return owner_token(att.home_owner) if att and att.home == self.home_of(agent) and att.home_owner else ""
 
-    def _counting(self, home: str, owner: str, once: _RolePass) -> tuple[bool, roles.RoleRecord | None]:
-        """Whether someone wears the home's crown, and the role record that counts; read once per home.
+    def _counting(self, home: str, owner: str, once: _RolePass) -> tuple[str, roles.RoleRecord | None]:
+        """Who wears the home's crown ("" for nobody), and the role record that counts; read once per home.
         Without a coordinator no record counts, only what the reviewer's host states."""
         got = once.records.get((home, owner))
         if got is None:
@@ -392,16 +392,26 @@ class Fleet:
             writers = {a: owner_token(row[2].owner_anchor) for a, row in self._attests.items()}
             record = None if home in once.ad_hoc else self._roles.record(
                 home, holder, self.claim_times(home).get(holder, 0.0), owner, writers, self.server_now)
-            got = once.records[(home, owner)] = (bool(holder), record)
+            got = once.records[(home, owner)] = (holder, record)
         return got
+
+    def _holder_old(self, agent: str, home: str, holder: str, once: _RolePass) -> str:
+        """The shown name of the home's crown holder while the release it states is before the roles' for sure, so
+        that a wish for `agent` waits for its update (RT-6.70 step 11); the name and the release are what the
+        holder's own card shows every reader. "" for a holder that states none or another form (not known is not
+        old), for `agent` itself, and without a coordinator, where no holder carries a wish out (step 7)."""
+        if not holder or holder == agent or home in once.ad_hoc:
+            return ""
+        stated = release.from_status(self._cards.get(holder, PresenceCard()).release or "")
+        return self.shown_name(holder) if roles_view.surely_old(stated.get("version", "")) else ""
 
     def _facts(self, agent: str, home: str, owner: str, once: _RolePass) -> roles_view.Facts:
         stated = release.from_status(self._cards.get(agent, PresenceCard()).release or "")
-        held, record = self._counting(home, owner, once)
+        holder, record = self._counting(home, owner, once)
         return roles_view.Facts(
             agent, self.server_now, self.state_of(agent), roles_view.old_host(stated.get("version", "")),
-            home in once.ad_hoc, held, record, home in once.off, *self._roles.history(agent),
-            switched=self._roles.switched_at(home))
+            home in once.ad_hoc, bool(holder), record, home in once.off, *self._roles.history(agent),
+            switched=self._roles.switched_at(home), holder_old=self._holder_old(agent, home, holder, once))
 
     def _role_marks(self, agent: str, wears: bool, once: _RolePass) -> dict[str, Any]:
         """The card's role symbols (RT-6.70 step 11): `mine` says the reader may click them."""
