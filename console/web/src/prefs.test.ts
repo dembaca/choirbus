@@ -34,11 +34,11 @@ describe("what the console remembers per person (#283)", () => {
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
     savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
-      asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
+      asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered", density: "condensed" })
     expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
       folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
-      asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
+      asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered", density: "condensed" })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
     expect(loadPrefs(null)).toEqual(DEFAULT_PREFS)     // not known yet
   })
@@ -49,6 +49,14 @@ describe("what the console remembers per person (#283)", () => {
     expect(loadPrefs("x").asksState).toBe("all")
     window.localStorage.setItem("choirbus.console.x", JSON.stringify({ asksState: "everything" }))
     expect(loadPrefs("x").asksState).toBe("open")
+  })
+
+  it("remembers the agents list\'s density per person; an unknown word is the detailed list", () => {
+    expect(DEFAULT_PREFS.density).toBe("detailed")
+    window.localStorage.setItem("choirbus.console.y", JSON.stringify({ density: "condensed" }))
+    expect(loadPrefs("y").density).toBe("condensed")
+    window.localStorage.setItem("choirbus.console.y", JSON.stringify({ density: "compact" }))
+    expect(loadPrefs("y").density).toBe("detailed")
   })
 
   it("remembers the Progress page's grouping, folded goals, groups and sections per person (#326, #785)", () => {

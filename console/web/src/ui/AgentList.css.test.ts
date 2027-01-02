@@ -20,3 +20,24 @@ describe("AgentList.css in a narrow list (#311)", () => {
     expect(css).toMatch(/\.agents__name > span\.mono\s*\{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/)
   })
 })
+
+describe("AgentList.css in the condensed line (#0134 lab find)", () => {
+  const css = sourceText("ui/AgentList.css")
+
+  it("keeps a fixed order of columns, and only the task takes the free space", () => {
+    expect(css).toMatch(/\.agents__row--condensed\s*\{[^}]*grid-template-columns: minmax\(0, max-content\) auto auto minmax\(0, 1fr\) auto;/)
+    // the task alone is the 1fr; the name may shrink to its own text, never below nothing
+    expect(css).toMatch(/\.agents__row--condensed > \.agents__name\s*\{[^}]*min-width: 0;/)
+  })
+
+  it("never cuts what stands beside a name: the marks, the words and the state keep their room", () => {
+    expect(css).toMatch(/\.agents__row--condensed > \.agents__name > \.chip,[\s\S]*?flex: none;/)
+    expect(css).toMatch(/\.agents__row--condensed > \.pill\s*\{[^}]*white-space: nowrap;/)
+  })
+
+  it("gives way in a narrow list with the context bar, and leaves the state word its room", () => {
+    const [, narrow] = css.match(/@container \(max-width: \d+px\) \{([\s\S]*?)\n\}/)!
+    expect(narrow).toContain(".agents__row--condensed { grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr) auto; }")
+    expect(narrow).toContain(".agents__row--condensed > .ctx, .agents__row--condensed > .ctx__text { display: none; }")
+  })
+})

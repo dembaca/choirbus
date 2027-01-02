@@ -156,6 +156,27 @@
 }
 .agents__task-text { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Condensed (#0134 lab find): one line per agent. The columns stand in a fixed order — the
+   light and the name with its marks, the status, the context bar, the task, today's posts —
+   and only the task takes the free space and is cut; what stands beside a name never is.
+   A detailed row keeps the four columns above and none of this. */
+.agents__row--condensed {
+  grid-template-columns: minmax(0, max-content) auto auto minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  align-items: center;
+}
+/* the name's own text gives way first: what stands beside it is never cut, and the line
+   never runs over the next column */
+.agents__row--condensed > .agents__name { flex-wrap: nowrap; overflow: hidden; min-width: 0; }
+.agents__row--condensed > .agents__name > .linkish { min-width: 0; }
+.agents__row--condensed > .pill { white-space: nowrap; }
+.agents__row--condensed > .agents__name > .chip,
+.agents__row--condensed > .agents__name > .crown,
+.agents__row--condensed > .agents__name > .guest,
+.agents__row--condensed > .agents__name > .led { flex: none; }
+.agents__row--condensed .agents__task-text { min-width: 0; }
+.agents__row--condensed .agents__today { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
 .agents__empty {
   margin: 0;
   padding: 20px 14px;
@@ -171,4 +192,11 @@
   .agents__row, .agents__row--wide { grid-template-columns: minmax(0, 1fr) auto; }
   .agents__status, .agents__work { grid-column: 1 / -1; }
   .agents__today { grid-column: 2; grid-row: 1; }
+  /* the condensed line stays one line: the context bar is what gives way, then the status
+     keeps its word and the task keeps the room that is left (#0134 lab find) */
+  .agents__row--condensed { grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr) auto; }
+  .agents__row--condensed > .agents__name { grid-column: auto; grid-row: auto; }
+  .agents__row--condensed > .pill { grid-column: auto; grid-row: auto; }
+  .agents__row--condensed > .ctx, .agents__row--condensed > .ctx__text { display: none; }
+  .agents__row--condensed .agents__today { grid-column: auto; grid-row: auto; }
 }
