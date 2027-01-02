@@ -46,6 +46,26 @@ function PersonNode(props: NodeProps) {
   )
 }
 
+/** An agent's name in two parts: what is cut off where the box is too narrow, and the end that always
+ * shows, since agents of one person and project differ only there. The end is the part from the last "-"
+ * on, or the last six characters where that part is none or long. */
+export function nameParts(name: string): [string, string] {
+  const chars = Array.from(name)
+  const dash = chars.lastIndexOf("-")
+  const at = dash > 0 && dash < chars.length - 1 && chars.length - dash <= 9 ? dash : Math.max(0, chars.length - 6)
+  return [chars.slice(0, at).join(""), chars.slice(at).join("")]
+}
+
+function AgentName({ name }: { name: string }) {
+  const [start, end] = nameParts(name)
+  return (
+    <span className="gnode__name">
+      <span className="gnode__text">{start}</span>
+      <span className="gnode__end">{end}</span>
+    </span>
+  )
+}
+
 function AgentNode(props: NodeProps) {
   const d = dataOf(props)
   return (
@@ -55,7 +75,7 @@ function AgentNode(props: NodeProps) {
       <span className="gnode__label">
         {d.light && <Led light={d.light} />}
         {d.crown && <span className="gnode__crown"><CrownIcon size={11} label="coordinator" /></span>}
-        <span className="gnode__text">{d.label}</span>
+        <AgentName name={d.label} />
       </span>
       <span className="gnode__meta">
         <span className="gnode__state">{d.state ? stateText(d.state) : "n/a"}</span>

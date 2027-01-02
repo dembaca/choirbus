@@ -5,7 +5,7 @@ import { ReactFlowProvider, type NodeProps } from "@xyflow/react"
 import { describe, expect, it } from "vitest"
 import type { AgentCard, AgentState, GraphData } from "../../api/types"
 import { toFlow } from "./model"
-import { nodeTypes } from "./nodes"
+import { nameParts, nodeTypes } from "./nodes"
 import { agentColumns, restage, stageFlow } from "./stage"
 import css from "../GraphView.css?raw"
 
@@ -103,8 +103,8 @@ describe("the fullscreen layout (#1878)", () => {
     const who = Array.from({ length: 12 }, (_, i) => home(`h${String(i).padStart(2, "0")}`, `p${Math.floor(i / 2)}`, 3)).flat()
     const s = stage(who)
     expect(zones(s)).toHaveLength(12)
-    expect(new Set(zones(s).map((z) => z.position.x)).size).toBe(4)
-    expect(new Set(zones(s).map((z) => z.position.y)).size).toBe(3)
+    expect(new Set(zones(s).map((z) => z.position.x)).size).toBe(3)
+    expect(new Set(zones(s).map((z) => z.position.y)).size).toBe(4)
     const [a, b] = [node(s, "zone:channel:h00"), node(s, "zone:channel:h01")]
     expect(a.position.x).toBe(b.position.x)
     const person = node(s, "person:p0")
@@ -192,12 +192,33 @@ describe("a long name (#1878)", () => {
   const rule = (selector: string) => css.match(new RegExp(`^\\${selector} \\{([^}]*)\\}`, "m"))![1]
 
   it("is cut off in a span of its own, so the lamp stays in the node", () => {
-    for (const type of ["agent", "channel", "person"] as const) {
+    for (const type of ["channel", "person"] as const) {
       expect(drawn(type)).toContain(`<span class="gnode__text">${long}</span>`)
     }
     expect(rule(".gnode__text")).toMatch(/min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/)
     expect(rule(".gnode__label")).not.toContain("overflow")
     expect(rule(".gnode__label")).toContain("min-width: 0;")
+  })
+
+  it("of an agent is cut off before its end, which tells the agents apart", () => {
+    expect(drawn("agent")).toContain(
+      '<span class="gnode__name"><span class="gnode__text">a-home-with-a-very-long-name-that-does-not</span>'
+      + '<span class="gnode__end">-fit</span></span>')
+    expect(nameParts("ada-meadow-vibe-2-k3xq")).toEqual(["ada-meadow-vibe-2", "-k3xq"])
+    expect(nameParts("ada-documentation")).toEqual(["ada-documen", "tation"])
+    expect(nameParts("documentation")).toEqual(["documen", "tation"])
+    expect(nameParts("ada-")).toEqual(["", "ada-"])
+    expect(nameParts("ada")).toEqual(["", "ada"])
+    expect(nameParts("")).toEqual(["", ""])
+    expect(rule(".gnode__name")).toContain("min-width: 0;")
+    expect(rule(".gnode__end")).toContain("flex: none;")
+  })
+
+  it("of 30 characters has room in fullscreen", () => {
+    const s = stage(home("meadow", "ada", 9))
+    // 11px semibold takes about 5.7 px a character; the lamp, the crown, their gaps, padding and border 49 px
+    expect(node(s, "agent:meadow-00").width!).toBeGreaterThanOrEqual(49 + 30 * 5.7)
+    apart(s)
   })
 })
 

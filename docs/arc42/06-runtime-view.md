@@ -2385,7 +2385,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     closes it. In the browser's fullscreen Esc is the browser's and leaves the mode; in the filled window Esc
     closes the detail first, then the mode. At the top left stand the open asks and today's posts (step 17's
     numbers, summed over the homes), at the top right the button that leaves; the dot on a lit line stands still
-    when the system has animations off. The machines' frames are not in fullscreen. Leaving shows
+    when the system has animations off. An agent's box is wider here than in the strip, so a name of about 30
+    characters fits; in both, a longer name is cut off before its end, which tells the agents apart, and the
+    tooltip has it whole. The machines' frames are not in fullscreen. Leaving shows
     the page and the strip's graph as they were. Nothing is stored.
 13. **The Progress page** (#326, ADR-015 point 10).
     `GET /v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` answers

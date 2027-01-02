@@ -10,8 +10,9 @@ type Flow = { nodes: Node[]; edges: Edge[] }
 /** More agents than this in one home: more columns, and only the lit lines are drawn. */
 export const MANY = 8
 const PAD = { side: 24, top: 16, bottom: 20 } as const
-const GAP = { x: 64, y: 34, hub: 36, column: 60, row: 40, lane: 100, person: 12 } as const
-const AGENT = NODE_SIZE.agent
+const GAP = { x: 40, y: 34, hub: 36, column: 60, row: 40, lane: 100, person: 12 } as const
+/** Wider than in the strip: a name of about 30 characters fits beside the lamp and the crown. */
+const AGENT = { ...NODE_SIZE.agent, width: 220 }
 const HUB = NODE_SIZE.channel
 const PERSON = NODE_SIZE.person
 /** The room the head (asks, posts, the button) takes from the screen. */
