@@ -47,7 +47,7 @@ def _agents(doc: dict[str, Any]) -> dict[str, list[str]]:
 
 
 @pytest.mark.parametrize("scope", groups.SCOPES)
-async def test_a_member_learns_no_machine_of_another_persons_agents(console: Console, scope: str) -> None:
+async def test_a_member_learns_no_machine_of_another_persons_agents(console: Console, scope: str) -> None:  # noqa: F811
     """The route's whole answer names no machine the viewer may not see and no owner of one; the
     agents on them share the last group with no word of why."""
     dialer = Dialer()
@@ -73,7 +73,7 @@ async def test_a_member_learns_no_machine_of_another_persons_agents(console: Con
     assert {n for n, c in cards.items() if c.get("machine")} == {n for v in own.values() for n in v}
 
 
-async def test_an_operator_sees_two_persons_machines_of_one_name_apart(console: Console) -> None:
+async def test_an_operator_sees_two_persons_machines_of_one_name_apart(console: Console) -> None:  # noqa: F811
     """An operator sees every machine; one no attestation proves an owner of stands alone."""
     dialer = Dialer()
     cookie = await logged_in(console, dialer)
