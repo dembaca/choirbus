@@ -1,7 +1,6 @@
-import { lazy, Suspense, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
+import { lazy, Suspense, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react"
 import { ChevronRight, Maximize2, Minimize2 } from "lucide-react"
 import type { AgentCard, GroupsAnswer } from "../api/types"
-import { matches } from "./AgentList"
 import { GRAPH_HEIGHT, graphHeightOf, type Prefs } from "../prefs"
 import type { GraphProps } from "./GraphView"
 import { GraphIcon } from "./icons"
@@ -25,22 +24,6 @@ export function listedMark(answer: GroupsAnswer | null): string {
 /** The remembered change a click on the strip makes (prefs.ts, per person). */
 export function graphPatch(open: boolean): Pick<Prefs, "graph"> {
   return { graph: open ? "open" : "folded" }
-}
-
-/** The remembered change a click on the "Runs on" switch makes (#1623, per person). */
-export function runsOnPatch(on: boolean): Pick<Prefs, "runsOn"> {
-  return { runsOn: on ? "on" : "off" }
-}
-
-/** #1623: whether an agent the graph shows states a machine: one of the list's
- * scope (`names`, left out: every card) that the search holds. */
-export function hasMachine(cards: readonly AgentCard[], names: ReadonlySet<string> | undefined, query: string): boolean {
-  return cards.some((c) => !!c.machine && (names?.has(c.name) ?? true) && (!query.trim() || matches(c, query)))
-}
-
-/** The agents of the list's scope; undefined until the list is read. */
-export function listedNames(answer: GroupsAnswer | null): ReadonlySet<string> | undefined {
-  return answer ? new Set(answer.groups.flatMap((g) => g.agents)) : undefined
 }
 
 /** The remembered height a drag or a key press makes (prefs.ts, per person), or null to go
@@ -201,24 +184,6 @@ function foldedStrip(onUnfold: () => void) {
   )
 }
 
-/** #1623: the "Runs on" frames, off at start; the switch is not there at
- * all when no shown agent states a machine (a member who may see none). */
-function RunsOnSwitch({ cards, names, query, on, onChange }: {
-  cards: readonly AgentCard[]
-  names?: ReadonlySet<string>
-  query: string
-  on: boolean
-  onChange?: (on: boolean) => void
-}) {
-  if (!hasMachine(cards, names, query)) return null
-  return (
-    <label className="graph-strip__runs" title="Group the graph by the machine each agent runs on">
-      <input type="checkbox" checked={on} onChange={(e) => onChange?.(e.target.checked)} />
-      Runs on
-    </label>
-  )
-}
-
 function foldButton(onFold: () => void) {
   return (
     <button type="button" className="graph-strip__toggle" aria-expanded={true}
@@ -228,13 +193,12 @@ function foldButton(onFold: () => void) {
   )
 }
 
-/** The open strip's head; `runs` is the "Runs on" switch, not there in fullscreen, which draws no frames (#1878). */
-function stripHead(fullscreen: FullMode | undefined, cards: readonly AgentCard[], onFold: () => void, runs: ReactNode) {
+/** The open strip's head. */
+function stripHead(fullscreen: FullMode | undefined, cards: readonly AgentCard[], onFold: () => void) {
   const inFull = fullscreen?.on === true
   return (
     <div className="graph-strip__head">
       {inFull ? <FullSigns full={fullscreen!} cards={cards} /> : <h2>Graph</h2>}
-      {!inFull && runs}
       <FullButton full={fullscreen} />
       {!inFull && foldButton(onFold)}
     </div>
@@ -247,7 +211,7 @@ function stripHead(fullscreen: FullMode | undefined, cards: readonly AgentCard[]
  * people, channels and agents of the list's scope and search. A click on an
  * agent opens the detail drawer, which lies over the graph. Not in the menu:
  * the strip belongs to the Agents page. */
-export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, names, cards, fullscreen, ...graph }: GraphProps & {
+export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, cards, fullscreen, ...graph }: GraphProps & {
   fullscreen?: FullMode
   open: boolean
   onToggle: (open: boolean) => void
@@ -255,21 +219,16 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, on
   height?: number | null
   /** The height to remember after a drag or a key press; null: back to filling the window. */
   onHeight?: (px: number | null) => void
-  /** #1623: whether the graph frames the agents by the machine they run on;
-   * the frames are off at start (the pref's default). */
+  /** #1623: whether the graph frames the agents by the machine they run on: while the
+   * list beside it is grouped by host. Fullscreen draws no frames (#1878). */
   runsOn?: boolean
-  /** The agents of the list's scope: the switch is there only when one shown states a machine. */
-  names?: ReadonlySet<string>
-  /** The pick to remember after a click on the "Runs on" switch. */
-  onRunsOn?: (on: boolean) => void
 }) {
   const inFull = fullscreen?.on === true
   const shown = inFull ? null : height
   if (!open) return foldedStrip(() => onToggle(true))
   return (
     <aside className={stripClass(shown, inFull)} aria-label="Graph">
-      {stripHead(fullscreen, cards, () => onToggle(false),
-        <RunsOnSwitch cards={cards} names={names} query={graph.query} on={runsOn === true} onChange={onRunsOn} />)}
+      {stripHead(fullscreen, cards, () => onToggle(false))}
       {!inFull && (
         <p className="hint graph-strip__hint">
           People, homes and agents of the list beside it. A click on an agent opens its detail.

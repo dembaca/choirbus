@@ -716,7 +716,7 @@ class Console:
         operator = self._answerer(headers)
         if isinstance(operator, httpd.Response):
             return operator
-        if not operator.operator:
+        if not remarks.may_write(operator.operator):
             return self._answer_refused("not_operator", 403)
         if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self._answer_refused("media_type", 415)
@@ -743,7 +743,8 @@ class Console:
         if repeated is not None:
             return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
         view = self._view(self._session_token(headers))
-        target = await self._with_right(view, lambda: remarks.check(view.fleet, view.anchor(), req),
+        target = await self._with_right(view, lambda: remarks.check(view.fleet, view.anchor(), req.ask,
+                                                                    operator.operator),
                                         lambda _a: req.home,
                                         lambda: self._repeated(who, req, self.remark_bounds))
         if isinstance(target, httpd.Response):
@@ -1720,12 +1721,14 @@ class Console:
                             getattr(answer, "status", 200))
         return answer
 
-    @staticmethod
-    async def _read_payload(view: Any, path: str, span: str) -> Any:
-        """The body of one of the operator's read-only lists (RT-6.43 steps 6, 8 and 15)."""
+    async def _read_payload(self, view: Any, path: str, span: str, headers: dict[str, str]) -> Any:
+        """The body of one of the person's read-only lists (RT-6.43 steps 6, 8 and 15)."""
         if path == "/v1/stats":
             return await view.stats.reports_async(span)
-        reads = {"/v1/asks": view.asks, "/v1/prompts": view.prompts, "/v1/notices": view.notices}
+        if path == "/v1/asks":
+            person = self._operator(headers)
+            return view.asks(operator=person is not None and person.operator)
+        reads = {"/v1/prompts": view.prompts, "/v1/notices": view.notices}
         return reads.get(path, view.agent_stats)()
 
     async def _route(self, path: str, query: dict[str, str],
@@ -1821,7 +1824,7 @@ class Console:
                 return httpd.Response.text("range: one of " + ", ".join(stats_view.RANGES), 400)
             # the year's counting runs in a worker thread (100k lines take seconds)
             # /v1/notices: the theft notices about the operator's own anchor only (RT-6.34)
-            payload = await self._read_payload(view, path, span)
+            payload = await self._read_payload(view, path, span, headers)
             return httpd.Response.json(payload, headers=API_HEADERS)
         if path in ("/v1/groups", "/v1/goals"):
             if refused := self._not_reader(headers):

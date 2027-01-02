@@ -1,12 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from "../api/types"
+import type { AgentCard, AgentStatsRow, Ask, GraphNode, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
-import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
+import { AgentList, BY_LABEL, EMPTY, STATE_ORDER, StateBar, foldPatch, groupsMark, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
 import { LiveContext } from "./BusReading"
 import { NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
+import { toFlow, type FlowData } from "./graph/model"
 import { sourceText } from "../sourceText"
 
 // The pages render from the API's own shapes: the mock's first snapshot, its
@@ -165,10 +166,7 @@ describe("the agents list (#283)", () => {
     const { cards } = await fleet()
     const open = (by: GroupBy) => Object.fromEntries(
       cards.flatMap((c) => [[`${by}:${c.home}`, false], [`${by}:${c.project}`, false],
-        [`${by}:${c.for}`, false], [`${by}:working`, false], [`${by}:listening`, false],
-        [`${by}:idle`, false], [`${by}:offline`, false]]))
-    const byStatus = await list({ by: "status", prefs: { folded: open("status") } })
-    expect(byStatus).not.toContain('class="pill pill--working"')
+        [`${by}:${c.for}`, false]]))
     const byHome = await list({ by: "home", prefs: { folded: open("home") } })
     expect(byHome).toContain('class="pill pill--working"')
     const byRepo = await list({ by: "repo", prefs: { folded: open("repo") } })
@@ -176,6 +174,45 @@ describe("the agents list (#283)", () => {
     expect(rowsOfRepo).not.toContain('<span class="agents__repo-name">shop-api</span>')
     expect(byHome).toContain('<span class="agents__repo-owner">dion/</span>')
     expect(byHome).toContain('<span class="agents__repo-name">shop-api</span>')
+  })
+
+  it("offers Home, Repo, Owner, Host, Version and None (#1623)", () => {
+    expect(Object.values(BY_LABEL)).toEqual(["Home", "Repo", "Owner", "Host", "Version", "None"])
+  })
+
+  it("groups by host as the graph frames the same agents, those of no known machine last (#1623)", async () => {
+    const { cards, asks } = await fleet()
+    const two = [...cards, { ...cards[0], name: "agent-other", machineOwner: "person:other" },
+      { ...cards[0], name: "agent-unproven", machineOwner: null },
+      { ...cards[0], name: "agent-older", machine: null, machineOwner: null },
+      { ...cards[0], name: "agent-hidden", machine: undefined, machineOwner: undefined }]
+    const nodes: GraphNode[] = two.map((c) => ({ id: `agent:${c.name}`, kind: "agent", label: c.name }))
+    const frames = toFlow({ graph: { nodes, edges: [] }, cards: two, fleetSeen: true, runsOn: true }).nodes
+      .filter((n) => n.type === "machine").map((n) => [n.id, [...(n.data as FlowData).members!].sort()])
+    const groups = mockGroups(two, asks, [], "host", "everyone").groups
+    expect(groups.at(-1)).toMatchObject({ key: "", label: "Host unknown", agents: ["agent-hidden", "agent-older"] })
+    expect(new Map(groups.slice(0, -1).map((g) => [g.key, g.agents.map((a) => `agent:${a}`)])))
+      .toEqual(new Map(frames as [string, string[]][]))
+    expect(groups.filter((g) => g.label === cards[0].machine)).toHaveLength(3)
+  })
+
+  it("names the owner in the heading of a machine whose name stands twice, and in no other (#1623)", async () => {
+    const { cards } = await fleet()
+    const heads = async (all: AgentCard[]) => [...(await list({ cards: all, by: "host", scope: "everyone" }))
+      .matchAll(/class="group__name mono"[^>]*>([^<]*)<\/span>(?:<span class="group__owner muted">([^<]*)<)?/g)]
+      .map((m) => [m[1], m[2]])
+    expect((await heads(cards)).filter(([, owner]) => owner)).toEqual([])
+    const other = { ...cards[0], name: "agent-other", for: "carol", machineOwner: "person:other" }
+    expect((await heads([...cards, other])).filter(([, owner]) => owner).sort())
+      .toEqual([[cards[0].machine, "carol"], [cards[0].machine, "dion"]])
+  })
+
+  it("reads the groups again when an agent's machine or its proven owner changes (#1623)", async () => {
+    const { cards } = await fleet()
+    const now = groupsMark(cards)
+    expect(groupsMark([{ ...cards[0], machine: "elsewhere" }, ...cards.slice(1)])).not.toBe(now)
+    expect(groupsMark([{ ...cards[0], machineOwner: null }, ...cards.slice(1)])).not.toBe(now)
+    expect(groupsMark([{ ...cards[0], task: "another" }, ...cards.slice(1)])).toBe(now)
   })
 
   it("says that a repo group is the exact string an agent states", async () => {
@@ -225,7 +262,7 @@ describe("the agents list (#283)", () => {
     for (const scope of ["mine", "trusting"] as const) {
       expect(await list({ cards: gone, asks: [], by: "home", scope })).not.toContain("quiet homes")
     }
-    for (const by of ["status", "none"] as const) {
+    for (const by of ["host", "none"] as const) {
       expect(await list({ cards: gone, asks: [], by, scope: "everyone" })).not.toMatch(/\d+ quiet /)
     }
     // a group the person unfolded or folded herself is no quiet one
@@ -490,7 +527,7 @@ describe("the list under the pointer (#367)", () => {
     expect(quietLabel(1, "home")).toBe("1 quiet home")
     expect(quietLabel(2, "owner")).toBe("2 quiet owners")
     expect(quietLabel(1, "repo")).toBe("1 quiet repo")
-    expect(quietLabel(3, "status")).toBe("3 quiet groups")
+    expect(quietLabel(3, "none")).toBe("3 quiet groups")
   })
 
   it("holds while the pointer moves over the list, and lets go when it leaves or rests", () => {
@@ -563,7 +600,7 @@ describe("the lights in the list (#1644)", () => {
 
   it("shows no light in any grouping without an event, and none at all for others' agents", async () => {
     const { cards } = await fleet()
-    for (const by of ["home", "repo", "owner", "status", "version", "none"] as const) {
+    for (const by of ["home", "repo", "owner", "host", "version", "none"] as const) {
       expect(await list({ cards, by })).not.toContain(LIT)
     }
     const theirs = cards.map((c) => ({ ...c, ownOrTrusted: false }))
@@ -580,3 +617,108 @@ describe("the lights in the list (#1644)", () => {
     expect(detail("none")).not.toContain('class="led')
   })
 })
+
+describe("the list's density: Condensed and Detailed", () => {
+  /** One card with everything the row can hold, so that both densities are pinned on it. */
+  async function full(): Promise<AgentCard> {
+    const { cards } = await fleet()
+    return { ...cards[0], name: "agent-full", alias: "agent-full-alias", displayName: "agent-full-alias",
+      statedName: "agent-full", nameShared: true, crown: false, roles: undefined, ctx: 62,
+      task: "write the condensed row and its test", project: "acme/bus", branch: "fix/0134-list-density",
+      pr: { number: 1930, url: "https://example.invalid/pr" },
+      for: "dembaca", harness: "claude-code", model: "opus", background: { subagents: 2, jobs: 1 } }
+  }
+
+  it("offers the two densities beside Group by, and says which one is chosen", async () => {
+    const one = await full()
+    const detailed = await list({ cards: [one], asks: [], prefs: { density: "detailed" } })
+    // no visible label (the draft has none); the group says what it is all the same
+    expect(detailed).toContain('aria-label="List"')
+    expect(detailed).not.toContain('seg__label">List<')
+    expect(detailed).toContain('>Condensed</button>')
+    expect(detailed).toContain('aria-pressed="true" class="seg__btn seg__btn--on">Detailed</button>')
+    expect(detailed).toContain('aria-pressed="false" class="seg__btn">Condensed</button>')
+    const condensed = await list({ cards: [one], asks: [], prefs: { density: "condensed" } })
+    expect(condensed).toContain('aria-pressed="false" class="seg__btn">Detailed</button>')
+    expect(condensed).toContain('aria-pressed="true" class="seg__btn seg__btn--on">Condensed</button>')
+    // no stored choice is the list as it was
+    expect(await list({ cards: [one], asks: [] }))
+      .toContain('aria-pressed="true" class="seg__btn seg__btn--on">Detailed</button>')
+  })
+
+  it("draws one line in Condensed: light, name with its marks, status, context, the task cut, today's posts", async () => {
+    // no alias, so that the shared mark stands as the server states it (#199)
+    const one = { ...(await full()), alias: "" }
+    const html = await list({ cards: [one], asks: [], prefs: { density: "condensed", folded: { [`home:${one.home}`]: false } } })
+    const at = html.indexOf('<li class="agents__row agents__row--condensed')
+    expect(at).toBeGreaterThan(-1)
+    const row = html.slice(at, html.indexOf("</li>", at) + 5)
+    expect(row).toContain('class="led')
+    expect(row).toContain('>agent-full</button>')
+    expect(row).toContain("shared name")
+    expect(row).toContain('class="pill pill--')
+    expect(row).toContain('class="ctx"')
+    expect(row).toContain('title="write the condensed row and its test"')
+    expect(row).toContain('>write the condensed row and its test</span>')
+    // the id beside the name stands in no column: the name's tooltip carries it
+    expect(row).not.toContain("agent-full-alias</span>")
+    expect(row).toContain('title="agent-full · another agent states this name too: not confirmed"')
+    // today's posts are the number alone, without the curve of the last hour
+    expect(row).toContain("</b> today")
+    expect(row).not.toContain("class=\"spark\"")
+    // and nothing of what "Detailed" alone shows
+    expect(row).not.toContain("agents__model")
+    expect(row).not.toContain("agents__where")
+    expect(row).not.toContain("tool calls")
+    expect(row).not.toContain("acme/bus")
+    expect(row).not.toContain("2 subagents")
+  })
+
+  it("says in the status word's tooltip what the column may cut: the whole text with its duration", async () => {
+    const one: AgentCard = { ...(await full()), state: "silent", untakenSince: Date.now() - 20 * 60_000 }
+    const html = await list({ cards: [one], asks: [], prefs: { density: "condensed", folded: { [`home:${one.home}`]: false } } })
+    const at = html.indexOf('<li class="agents__row agents__row--condensed')
+    const row = html.slice(at, html.indexOf("</li>", at) + 5)
+    expect(row).toContain('title="no response · 20 min">no response · 20 min</span>')
+    // the readable name with the bus id, since the id stands in no column here
+    expect(row).toContain('title="agent-full-alias · agent-full"')
+  })
+
+  it('keeps "Detailed" exactly as it was: the same markup and classes for a card with everything on it', async () => {
+    const one = await full()
+    const html = await list({ cards: [one], asks: [], prefs: { density: "detailed", folded: { [`home:${one.home}`]: false } } })
+    const row = html.slice(html.indexOf("<li"), html.indexOf("</li>") + 5)
+    expect(row).toBe(DETAILED_ROW)
+  })
+})
+
+// The detailed row of a card with everything on it, as the list drew it before the density
+// switch: pinned byte for byte, so that "Detailed" cannot drift while "Condensed" grows. The card
+// carries no role, so that a role's wording — its own tests' matter — leaves this pin alone.
+const DETAILED_ROW =
+  '<li class="agents__row" data-agent="agent-full"><div class="agents__who"><span class="agen' +
+  'ts__name"><span class="led" aria-hidden="true"></span><button type="button" class="linkish' +
+  ' mono agents__clip" title="agent-full">agent-full-alias</button><span class="mono muted sm' +
+  'all" title="agent-full">agent-full-alias</span><span class="chip chip--for-me">waits on yo' +
+  'u</span></span><span class="agents__model agents__clip" title="Claude Code · opus">Claude ' +
+  'Code · opus</span><span class="agents__ctxline"><span class="ctx" title="context 62 %"><sp' +
+  'an class="ctx__track"><span class="ctx__fill" style="width:62%"></span></span><span class=' +
+  '"ctx__text">62 %</span></span></span></div><div class="agents__status" title="waiting · 2 ' +
+  'subagents, 1 background job · waits on you"><span class="pill pill--waiting">waiting</span' +
+  '><span class="muted small">2 subagents, 1 background job</span><span class="muted small">L' +
+  'ast post 2 min</span></div><div class="agents__work"><span class="agents__where mono small' +
+  ' muted" title="acme/bus · fix/0134-list-density · #1930"><span class="agents__clip">acme/b' +
+  'us</span><span class="agents__clip">fix/0134-list-density</span><span class="chip chip--pr' +
+  '">#1930</span></span><span class="agents__task-text" title="write the condensed row and it' +
+  's test">write the condensed row and its test</span></div><div class="agents__today small m' +
+  'uted"><span class="count" title="posts today · last hour"><svg class="spark" width="62" he' +
+  'ight="18" role="img" aria-label="posts in the last hour"><polygon points="2,17 2.0,12.8 7.' +
+  '3,3.0 12.5,6.3 17.8,6.3 23.1,9.5 28.4,3.0 33.6,9.5 38.9,12.8 44.2,3.0 49.5,12.8 54.7,12.8 ' +
+  '60.0,12.8 60,17" fill="currentColor" opacity=".13"></polygon><polyline points="2.0,12.8 7.' +
+  '3,3.0 12.5,6.3 17.8,6.3 23.1,9.5 28.4,3.0 33.6,9.5 38.9,12.8 44.2,3.0 49.5,12.8 54.7,12.8 ' +
+  '60.0,12.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></' +
+  'polyline><circle cx="60.0" cy="12.8" r="2" fill="currentColor"></circle></svg><span><svg x' +
+  'mlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" s' +
+  'troke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class' +
+  '="lucide lucide-message-square" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a' +
+  '2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg> <b>46</b> today</span></span></div></li>'

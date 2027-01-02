@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { termHolds } from "./agentSearch"
-import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
+import { DEFAULT_PREFS, isFolded, type Density, type Prefs } from "../prefs"
 import {
   NO_LAST_POST, agentName, harnessAndModel, harnessLabel, isOpen, nameTitle, readableName,
   rowTokensToday, stateClass, stateLabel, stateText, todayText, tokenCount, tokensToday,
@@ -23,12 +23,19 @@ import "./AgentList.css"
 /** An empty value in the list: a dash, quieter than "n/a" in a dense table. */
 export const EMPTY = "–"
 
+/** The list's two densities: the row as it was, or one line per agent. */
+export const DENSITY_LABEL: Record<Density, string> = { condensed: "Condensed", detailed: "Detailed" }
+
 export const BY_LABEL: Record<GroupBy, string> = {
-  home: "Home", repo: "Repo", owner: "Owner", status: "Status", version: "Version",
+  home: "Home", repo: "Repo", owner: "Owner", host: "Host", version: "Version",
   none: "None",
 }
 const BY_NOUN: Partial<Record<GroupBy, [string, string]>> = {
   home: ["home", "homes"], repo: ["repo", "repos"], owner: ["owner", "owners"],
+}
+/** What the server's groups depend on in the cards: when it changes, they are read again. */
+export function groupsMark(cards: readonly AgentCard[]): string {
+  return cards.map((c) => `${c.name}:${c.state}:${c.home}:${c.machine}:${c.machineOwner}`).join(",")
 }
 /** "1 quiet home", "2 quiet homes" (#367). */
 export function quietLabel(n: number, by: GroupBy): string {
@@ -47,11 +54,11 @@ export const REPO_NOTE = "A repo group is the exact string an agent states: bus 
 
 
 /** The row's state: the pill, the background work (#664) and the last post. */
-function StatusCell({ card, state, pill, waits }: { card: AgentCard; state: string; pill: boolean; waits: boolean }) {
+function StatusCell({ card, state, waits }: { card: AgentCard; state: string; waits: boolean }) {
   const bg = backgroundText(card)
   return (
     <div className="agents__status" title={[stateText(card.state), bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
-      {(pill || state === "silent") && <span className={`pill pill--${state}`}>{stateLabel(card)}</span>}
+      <span className={`pill pill--${state}`}>{stateLabel(card)}</span>
       {bg && <span className="muted small">{bg}</span>}
       <span className="muted small">
         {card.lastPostAt ? <>Last post {since(card.lastPostAt)}</>
@@ -294,6 +301,13 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
                 onClick={() => onPrefs?.({ by: id })}>{BY_LABEL[id]}</button>
             ))}
           </div>
+          <div className="seg" role="group" aria-label="List">
+            {(Object.keys(DENSITY_LABEL) as Density[]).map((id) => (
+              <button key={id} type="button" aria-pressed={prefs.density === id}
+                className={"seg__btn" + (prefs.density === id ? " seg__btn--on" : "")}
+                onClick={() => onPrefs?.({ density: id })}>{DENSITY_LABEL[id]}</button>
+            ))}
+          </div>
           <div className="seg" role="group" aria-label="Scope">
             {(Object.keys(SCOPE_LABEL) as Scope[]).map((id) => (
               <button key={id} type="button" aria-pressed={prefs.scope === id}
@@ -307,8 +321,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
       <section className="agents" aria-label="Agents"
         onPointerEnter={hold.onPointerEnter} onPointerMove={hold.onPointerMove} onPointerLeave={hold.onPointerLeave}>
         {shown.map((s) => (
-          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting} lit={lit} homes={homes} posts={posts}
-            selected={selected} panelFolded={panelFolded}
+          <GroupBlock key={s.group.key} item={s} by={prefs.by} density={prefs.density} stats={stats} waiting={waiting} lit={lit}
+            homes={homes} posts={posts} selected={selected} panelFolded={panelFolded}
             onFold={(f) => fold(s.group, f)} onOpenAgent={onOpenAgent} />
         ))}
         {quiet.length > 0 && (
@@ -320,8 +334,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           </button>
         )}
         {quietOpen && quiet.map((s) => (
-          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting} lit={lit} homes={homes} posts={posts}
-            selected={selected} panelFolded={panelFolded}
+          <GroupBlock key={s.group.key} item={s} by={prefs.by} density={prefs.density} stats={stats} waiting={waiting} lit={lit}
+            homes={homes} posts={posts} selected={selected} panelFolded={panelFolded}
             onFold={(f) => fold(s.group, f)} onOpenAgent={onOpenAgent} />
         ))}
         {answer !== null && shown.length + quiet.length === 0 && (
@@ -354,6 +368,11 @@ function OlderNote({ than }: { than?: string }) {
   return than ? <span className="chip">older than {than}</span> : null
 }
 
+/** Whose machine it is, on a host group whose name another one has too (#1623). */
+function HostOwner({ name }: { name?: string }) {
+  return name ? <span className="group__owner muted">{name}</span> : null
+}
+
 /** A home's light in its group's header, whatever the search holds; no other grouping has one. */
 function HomeLed({ by, home, homes }: { by: GroupBy; home: string; homes: ReadonlyMap<string, Light> }) {
   return by === "home" ? <Led light={homes.get(home) ?? "none"} /> : null
@@ -372,9 +391,10 @@ function waitsOn(card: AgentCard, waiting: ReadonlySet<string>): boolean {
   return waiting.has(card.name) || (card.asksForOperator ?? 0) > 0
 }
 
-function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, panelFolded, onFold, onOpenAgent }: {
+function GroupBlock({ item, by, density, stats, waiting, lit, homes, posts, selected, panelFolded, onFold, onOpenAgent }: {
   item: Shown
   by: GroupBy
+  density: Density
   stats: ReadonlyMap<string, AgentStatsRow> | null
   waiting: ReadonlySet<string>
   lit: Lit | undefined
@@ -399,6 +419,7 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
           </span>
           <HomeLed by={by} home={g.key} homes={homes} />
           <span className="group__name mono" title={g.label}>{g.label}</span>
+          <HostOwner name={g.owner} />
           <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
           {g.total > 0 && <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>}
@@ -418,14 +439,14 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
       {(!folded || by === "none") && (
         <ul className="rows">
           {cards.map((card) => (
-            <AgentRow key={card.name} card={card} by={by} stats={stats} light={agentLight(card, lit)}
-              waits={waitsOn(card, waiting)}
-              panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
+            <AgentLine key={card.name} card={card} by={by} density={density} stats={stats}
+              light={agentLight(card, lit)} waiting={waiting} selected={card.name === selected}
+              panelFolded={panelFolded} onOpen={onOpenAgent} />
           ))}
           {guests.map((card) => (
-            <AgentRow key={`guest:${card.name}`} card={card} by={by} stats={stats} guestOf={g.label} light={agentLight(card, lit)}
-              waits={waitsOn(card, waiting)}
-              panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
+            <AgentLine key={`guest:${card.name}`} card={card} by={by} density={density} stats={stats}
+              light={agentLight(card, lit)} waiting={waiting} guestOf={g.label} selected={card.name === selected}
+              panelFolded={panelFolded} onOpen={onOpenAgent} />
           ))}
         </ul>
       )}
@@ -482,6 +503,72 @@ function RepoClip({ repo }: { repo: string }) {
   )
 }
 
+/** One agent in one line ("Condensed"): the status light, the name with its marks, "shared
+ * name" and "waits on you", the status, the context bar, the task and today's posts. Only the
+ * task takes the free space and is cut; what stands beside a name never is (AgentList.css).
+ * What "Detailed" alone shows — model, tokens, repo, branch, PR, the background work, the last
+ * post, and with the panel folded the tool calls and the owner — is left out here. A click
+ * opens the agent, as there. */
+function CondensedRow({ card, light, waits, selected, onOpen, guestOf }: {
+  card: AgentCard
+  light: Light
+  waits: boolean
+  selected: boolean
+  onOpen: (card: AgentCard) => void
+  guestOf?: string
+}) {
+  const state = stateClass(card.state)
+  const name = agentName(card)
+  const label = stateLabel(card)
+  const posts = useContext(LiveContext) ? agentPosts(card) : null
+  // the id stands in no column of this line: the tooltip carries it
+  const nameTip = name.text === name.id ? nameTitle(card) : `${name.text} · ${name.id}`
+  return (
+    <li className={"agents__row agents__row--condensed" + (state === "offline" ? " agents__row--offline" : "")
+        + (selected ? " agents__row--selected" : "")}
+      data-agent={card.name} onClick={() => onOpen(card)}>
+      <span className="agents__name">
+        <Led light={light} />
+        <button type="button" className="linkish mono agents__clip" title={nameTip}
+          aria-current={selected ? "true" : undefined}
+          onClick={(e) => { e.stopPropagation(); onOpen(card) }}>
+          {name.text}
+        </button>
+        {name.shared && <SharedMark />}
+        <RowMark card={card} guest={guestOf !== undefined} />
+        {waits && <span className="chip chip--for-me">waits on you</span>}
+      </span>
+      <span className={"pill pill--" + state} title={label}>{label}</span>
+      <Context ctx={card.ctx} />
+      <span className={"agents__task-text" + (card.task ? "" : " muted")} title={card.task ?? undefined}>
+        {card.task || EMPTY}
+      </span>
+      <span className="agents__today small muted"><PostCount of={posts} bare /></span>
+    </li>
+  )
+}
+
+/** One row of a group, in the density the person chose: the detailed row, or one line. */
+function AgentLine({ card, by, density, stats, light, waiting, selected, panelFolded, onOpen, guestOf }: {
+  card: AgentCard
+  by: GroupBy
+  density: Density
+  stats: ReadonlyMap<string, AgentStatsRow> | null
+  light: Light
+  waiting: ReadonlySet<string>
+  selected: boolean
+  panelFolded: boolean
+  onOpen: (card: AgentCard) => void
+  /** Set on a row shown as a guest under the channel of this label (home grouping). */
+  guestOf?: string
+}) {
+  const waits = waitsOn(card, waiting)
+  return density === "condensed"
+    ? <CondensedRow card={card} light={light} waits={waits} selected={selected} onOpen={onOpen} guestOf={guestOf} />
+    : <AgentRow card={card} by={by} stats={stats} light={light} waits={waits}
+        panelFolded={panelFolded} selected={selected} onOpen={onOpen} guestOf={guestOf} />
+}
+
 /** One agent: four columns of up to three lines (more in the last with the panel folded).
  * What the list is grouped by is not repeated in the row. A field the API does
  * not carry is left out, never invented. */
@@ -529,7 +616,7 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
           </span>
         )}
       </div>
-      <StatusCell card={card} state={state} pill={by !== "status"} waits={waits} />
+      <StatusCell card={card} state={state} waits={waits} />
       <div className="agents__work">
         {(repo || card.branch || card.pr) && (
           <span className="agents__where mono small muted"
