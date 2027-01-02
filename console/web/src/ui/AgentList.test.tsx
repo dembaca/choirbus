@@ -662,7 +662,7 @@ const DETAILED_ROW =
   '<li class="agents__row" data-agent="agent-full"><div class="agents__who"><span class="agents__name"><spa' +
   'n class="led" aria-hidden="true"></span><button type="button" class="linkish mono agents__clip" title="a' +
   'gent-full">agent-full-alias</button><span class="mono muted small" title="agent-full">agent-full-alias</' +
-  'span><span role="img" aria-label="coordinator" title="coordinator"><span class="role-mark role-mark--act' +
+  'span><span role="img" aria-label="Coordinator of ~web-app" title="Coordinator of ~web-app"><span class="role-mark role-mark--act' +
   'ive"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none" stroke-width="0" ' +
   'aria-hidden="true"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"></path></svg></span></span><span class=' +
   '"chip chip--for-me">waits on you</span></span><span class="agents__model agents__clip" title="Claude Cod' +
