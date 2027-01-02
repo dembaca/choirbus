@@ -19,8 +19,9 @@ const SAID: Record<string, string> = {
 }
 
 /** What a tooltip names beside the mark: the card's agent and home, the home's coordinator where another agent is
- * one, and whether a click acts (a card's button; a symbol beside a name takes none). */
-export interface RoleScene { agent?: string; home?: string; holder?: string; click?: boolean }
+ * one, whether a click acts (a card's button; a symbol beside a name takes none), and `plain`: the home is switched
+ * to no coordinator, so its crown ends with nobody to take it. */
+export interface RoleScene { agent?: string; home?: string; holder?: string; click?: boolean; plain?: boolean }
 
 /** The button's words: what a click makes of an unheld role, else the role and whether it waits or ends. */
 export function roleText(role: RoleName, mark: RoleMark | null): string {
@@ -47,7 +48,7 @@ function offTitle(role: RoleName, mark: RoleMark | null, scene: RoleScene): stri
  * it and the release (`holder_old`), and the page's own name for that agent goes before the card's. */
 function pendingTitle(role: RoleName, mark: RoleMark, scene: RoleScene): string {
   const old = mark.why === "holder_old" ? scene.holder ?? mark.holder : undefined
-  if (old && mark.needs) return `${old} must be updated to ${mark.needs} first`
+  if (old && mark.needs) return `${old} must be updated to ${mark.needs} first${scene.click ? ". Click to cancel" : ""}`
   const why = whyOf(mark)
   const open = scene.holder !== undefined && mark.until !== undefined
   const waits = why ? `Waiting: ${why}` : open ? `Waiting for ${scene.holder} to ${TO_DO[role]}` : "Waiting"
@@ -66,7 +67,15 @@ export function roleTitle(role: RoleName, mark: RoleMark | null, scene: RoleScen
   if (mark === null || mark.state === "off") return offTitle(role, mark, scene)
   if (mark.state === "wanted") return pendingTitle(role, mark, scene)
   if (mark.state === "active") return heldTitle(role, mark, scene)
-  return `${ENDS[role]}${mark.until === undefined ? "" : `, until ${clock(mark.until)}`}`
+  return endingTitle(role, mark, scene)
+}
+
+/** A role that ends: what its agent still does, and that a click keeps the role (the wish goes again). A crown in
+ * a home switched to no coordinator is handed to nobody (`no_coordinator` from `underSwitch`, or the scene). */
+function endingTitle(role: RoleName, mark: RoleMark, scene: RoleScene): string {
+  if (role === "crown" && (scene.plain || mark.why === "no_coordinator")) return "Ends: this home has no coordinator"
+  const until = mark.until === undefined ? "" : `, until ${clock(mark.until)}`
+  return `${ENDS[role]}${until}${scene.click ? ". Click to keep the role" : ""}`
 }
 
 /** The tooltip of a symbol beside a name: the symbol has no words, so a waiting or ending one names the role first. */

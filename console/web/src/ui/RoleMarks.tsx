@@ -121,7 +121,7 @@ export function rolesShown(card: AgentCard, cards: AgentCard[], anchor: string, 
 /** A crown still worn in a home without a coordinator is ending (RT-6.70 step 8), before any host says so. */
 export function underSwitch(role: RoleName, card: AgentCard, acts: boolean): AgentCard {
   if (role !== "crown" || acts || card.roles?.crown?.state !== "active") return card
-  return { ...card, roles: { ...card.roles, crown: { state: "ending" } } }
+  return { ...card, roles: { ...card.roles, crown: { state: "ending", why: "no_coordinator" } } }
 }
 
 /** The cards as every view draws them, list and head alike (`underSwitch`). */
@@ -169,10 +169,10 @@ export function RoleButton({ api, card, role, acts, holder, onSaid }: {
     setBusy(false)
   }
   const takes = acts || !wantOn(mark)
-  const scene = { agent: agentName(card).text, home: card.home, holder, click: takes }
+  const scene = { agent: agentName(card).text, home: card.home, holder, click: takes, plain: role === "crown" && !acts }
   return (
     <button type="button" className={`role-button role-button--${mark?.state ?? "off"}`} disabled={busy || !takes}
-      aria-pressed={!wantOn(mark)} title={roleTitle(role, mark, scene)} onClick={() => { void click() }}>
+      title={roleTitle(role, mark, scene)} onClick={() => { void click() }}>
       <Glyph role={role} mark={mark} /> {roleText(role, mark)}
     </button>
   )

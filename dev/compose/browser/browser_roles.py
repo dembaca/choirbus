@@ -65,14 +65,14 @@ CLICK_MAKES = {REVIEWER: r"Click: .+ becomes reviewer( when .+ assigns it)?", CO
 WAITS = {REVIEWER: r"Waiting( for .+ to assign it|: [^,]+)?, until [^.]+\. Click to cancel",
          COORDINATOR: r"Waiting( for .+ to hand over|: [^,]+)?, until [^.]+\. Click to cancel"}
 HELD = {REVIEWER: rf"{REVIEWS} ~?\S+\. Click to end the role", COORDINATOR: rf"{WEARS_CROWN} ~?\S+\. Click to end the role"}
-REVIEW_ENDS = r"Finishes the review in hand, until .+"
+REVIEW_ENDS = r"Finishes the review in hand, until [^.]+\. Click to keep the role"
 
 
-def _says(button: Locator, words: str, tooltip: str, pressed: bool) -> None:
-    """`words`: the button's own; `tooltip`: a pattern for the whole of it."""
+def _says(button: Locator, words: str, tooltip: str) -> None:
+    """`words`: the button's own, which say its state (no `aria-pressed` beside them); `tooltip`: a pattern for the whole of it."""
     expect(button).to_have_text(re.compile(rf"^\s*{re.escape(words)}\s*$"), timeout=READ_MS)
     expect(button).to_have_attribute("title", re.compile(rf"^{tooltip}$"))
-    expect(button).to_have_attribute("aria-pressed", "true" if pressed else "false")
+    expect(button).not_to_have_attribute("aria-pressed", re.compile(".*"))
 
 
 def _save_reviewers(page: Page, home: str, reviewers: bool, passkey: Authenticator, pair: tuple[BusAgent, BusAgent]) -> None:
@@ -111,14 +111,14 @@ def _assigns(holder: BusAgent, other: BusAgent, state: str) -> None:
 def _reviewer(page: Page, holder: BusAgent, other: BusAgent, look: Callable[[], None]) -> None:
     """Wanted, then active once the coordinator lists it, and ended by another click. `look`: while it is active."""
     button = role_button(page, REVIEWER)
-    _says(button, "Make reviewer", CLICK_MAKES[REVIEWER], pressed=False)
+    _says(button, "Make reviewer", CLICK_MAKES[REVIEWER])
     button.click()
     _told_of(holder, other, "reviewer", "on")           # the wish has left the page and reached the coordinator
     _card(page, other)      # loaded anew: until the card says otherwise, the page shows its own click
-    _says(button, "Reviewer · pending", WAITS[REVIEWER], pressed=True)      # the wish alone made nobody a reviewer
+    _says(button, "Reviewer · pending", WAITS[REVIEWER])      # the wish alone made nobody a reviewer
     _assigns(holder, other, "on")
     other.event("role", lambda e: e.get("state") == "active")       # its host took the role from the record
-    _says(button, REVIEWER, HELD[REVIEWER], pressed=True)
+    _says(button, REVIEWER, HELD[REVIEWER])
     look()
 
     page.wait_for_timeout(REFILL_MS)
@@ -127,28 +127,28 @@ def _reviewer(page: Page, holder: BusAgent, other: BusAgent, look: Callable[[], 
     _assigns(holder, other, "end")
     other.event("role", lambda e: e.get("state") == "ending")
     _card(page, other)      # loaded anew: until the card says otherwise, the page shows "ending" from its own click
-    _says(button, "Reviewer · ending", REVIEW_ENDS, pressed=False)
+    _says(button, "Reviewer · ending", REVIEW_ENDS)
 
 
 def _coordinator(page: Page, holder: BusAgent, other: BusAgent) -> None:
     """The crown moves by the coordinator's own hand: the other's take, then the release to it (coordinator.md)."""
     button = role_button(page, COORDINATOR)
-    _says(button, "Make coordinator", CLICK_MAKES[COORDINATOR], pressed=False)
+    _says(button, "Make coordinator", CLICK_MAKES[COORDINATOR])
     page.wait_for_timeout(REFILL_MS)
     button.click()
     _told_of(holder, other, "crown", "on")
     _card(page, other)      # loaded anew, as for the reviewer's wish
-    _says(button, "Coordinator · pending", WAITS[COORDINATOR], pressed=True)
+    _says(button, "Coordinator · pending", WAITS[COORDINATOR])
     assert not other.wears_crown(), "the wish alone moved no crown"
     other.call("coordinator", action="take")
     said = holder.call("coordinator", action="release", to=other.ident)
     assert isinstance(said, dict) and str(said.get("result")).startswith("released, handed to "), "the crown was handed over"
     assert coordinator_and_other((holder, other))[0] is other, "the crown is the second agent's"
-    _says(button, COORDINATOR, HELD[COORDINATOR], pressed=True)
+    _says(button, COORDINATOR, HELD[COORDINATOR])
     expect(role_symbol(page, other.ident, WEARS_CROWN)).to_be_visible()
     expect(role_symbol(page, holder.ident, WEARS_CROWN)).to_have_count(0)
     # who coordinates does not review: the role that was ending is off, not only on its way
-    _says(role_button(page, REVIEWER), "Make reviewer", CLICK_MAKES[REVIEWER], pressed=False)
+    _says(role_button(page, REVIEWER), "Make reviewer", CLICK_MAKES[REVIEWER])
 
 
 def _everyones_rows(page: Page, home: str) -> None:

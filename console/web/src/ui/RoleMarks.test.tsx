@@ -51,11 +51,13 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     expect(states.map((m) => roleText("reviewer", m)))
       .toEqual(["Make reviewer", "Reviewer · pending", "Reviewer", "Reviewer · ending"])
     expect(roleText("crown", { state: "off", why: "expired" })).toBe("Make coordinator")
-    // the button shows those words, so they are its accessible name; pressed while wished or held
-    expect(drawn("crown", null)).toMatch(/aria-pressed="false"[^>]*>.*<\/span> Make coordinator<\/button>$/)
-    expect(drawn("reviewer", { state: "wanted" })).toMatch(/aria-pressed="true"[^>]*>.*<\/span> Reviewer · pending<\/button>$/)
-    expect(drawn("reviewer", { state: "active" })).toMatch(/aria-pressed="true"[^>]*>.*<\/span> Reviewer<\/button>$/)
-    expect(drawn("crown", { state: "ending" })).toMatch(/aria-pressed="false"[^>]*>.*<\/span> Coordinator · ending<\/button>$/)
+    // the button shows those words, so they are its accessible name and say its state: no `aria-pressed` beside them
+    expect(drawn("crown", null)).toMatch(/<\/span> Make coordinator<\/button>$/)
+    expect(drawn("reviewer", { state: "wanted" })).toMatch(/<\/span> Reviewer · pending<\/button>$/)
+    expect(drawn("reviewer", { state: "active" })).toMatch(/<\/span> Reviewer<\/button>$/)
+    expect(drawn("crown", { state: "ending" })).toMatch(/<\/span> Coordinator · ending<\/button>$/)
+    for (const state of ["wanted", "active", "ending"] as const) expect(drawn("crown", { state })).not.toContain("aria-pressed")
+    expect(drawn("crown", null)).not.toContain("aria-pressed")
     expect(drawn("crown", null)).not.toContain("aria-label")
   })
 
@@ -107,9 +109,15 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     expect(roleTitle("reviewer", { state: "active" }, on)).toBe("Reviewer in ~ai-agent-bus-dev. Click to end the role")
     expect(roleTitle("reviewer", { state: "active", why: "declined", note: "busy" }, on))
       .toBe("Reviewer in ~ai-agent-bus-dev · not ended: busy. Click to end the role")
-    expect(roleTitle("crown", { state: "ending" }, on)).toBe("Hands over to the next agent")
-    expect(roleTitle("crown", { state: "ending", until }, on)).toBe(`Hands over to the next agent, until ${clock(until)}`)
-    expect(roleTitle("reviewer", { state: "ending", until }, on)).toBe(`Finishes the review in hand, until ${clock(until)}`)
+    // an ending role: a click keeps it (the wish goes again), and says so only where the button takes one
+    expect(roleTitle("crown", { state: "ending" }, on)).toBe("Hands over to the next agent. Click to keep the role")
+    expect(roleTitle("crown", { state: "ending", until }, on)).toBe(`Hands over to the next agent, until ${clock(until)}. Click to keep the role`)
+    expect(roleTitle("reviewer", { state: "ending", until }, on)).toBe(`Finishes the review in hand, until ${clock(until)}. Click to keep the role`)
+    expect(roleTitle("reviewer", { state: "ending", until }, { ...on, click: false })).toBe(`Finishes the review in hand, until ${clock(until)}`)
+    // "Designated Coordinator: No": nobody takes the crown over, and the button takes no click
+    const switched = { state: "ending" as const, why: "no_coordinator" }
+    expect(roleTitle("crown", switched, { ...on, holder: undefined, click: false })).toBe("Ends: this home has no coordinator")
+    expect(rowTitle("crown", switched, "~alpha")).toBe("Coordinator · ending: Ends: this home has no coordinator")
     expect(roleTitle("crown", { state: "off", why: "expired" }, on)).toBe("Not assigned: expired")
   })
 
@@ -118,15 +126,15 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     const old = { state: "wanted" as const, until, why: "holder_old", holder: "42aq", needs: "0.134.0" }
     const on = { agent: "6fiy", home: "~ai-agent-bus-dev", holder: "42aq", click: true }
     for (const role of ["crown", "reviewer"] as const) {
-      expect(roleTitle(role, old, on)).toBe("42aq must be updated to 0.134.0 first")
+      expect(roleTitle(role, old, on)).toBe("42aq must be updated to 0.134.0 first. Click to cancel")
       expect(roleText(role, old)).toMatch(/ · pending$/)      // it still waits, and a click still takes it back
       expect(wantOn(old)).toBe(false)
     }
     // the page's own name for that agent goes first (an alias), the card's else; beside a name only the card's
-    expect(roleTitle("crown", old, { ...on, holder: "anna's 42aq" })).toBe("anna's 42aq must be updated to 0.134.0 first")
-    expect(roleTitle("crown", old, { ...on, holder: undefined })).toBe("42aq must be updated to 0.134.0 first")
+    expect(roleTitle("crown", old, { ...on, holder: "anna's 42aq" })).toBe("anna's 42aq must be updated to 0.134.0 first. Click to cancel")
+    expect(roleTitle("crown", old, { ...on, holder: undefined })).toBe("42aq must be updated to 0.134.0 first. Click to cancel")
     expect(rowTitle("reviewer", old, "~alpha")).toBe("Reviewer · pending: 42aq must be updated to 0.134.0 first")
-    expect(drawn("reviewer", old, "42aq")).toContain(`title="42aq must be updated to 0.134.0 first"`)
+    expect(drawn("reviewer", old, "42aq")).toContain(`title="42aq must be updated to 0.134.0 first. Click to cancel"`)
     // a card that names no agent or no release claims nothing: the plain waiting words
     const plain = `Waiting for 42aq to hand over, until ${clock(until)}. Click to cancel`
     expect(roleTitle("crown", { ...old, needs: undefined }, on)).toBe(plain)
@@ -198,7 +206,7 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
   it("shows a crown still worn without a coordinator as ending, and keeps its button", () => {
     const worn = card({ mine: true, crown: { state: "active" }, reviewer: null }, { pattern: "ad-hoc", patternCounts: true })
     expect(rolesShown(worn, [worn], "hu", 100)).toEqual(["crown"])
-    expect(underSwitch("crown", worn, false).roles?.crown).toEqual({ state: "ending" })
+    expect(underSwitch("crown", worn, false).roles?.crown).toEqual({ state: "ending", why: "no_coordinator" })
     expect(underSwitch("crown", worn, true)).toBe(worn)
   })
 
@@ -238,7 +246,7 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     // the list draws a worn crown by the read too
     const worn = card({ mine: true, crown: { state: "active" }, reviewer: null })
     expect(underSwitches([worn], { anchor: "hu" } as never, now, { patterns: read({ pattern: "ad-hoc" }), at: now })[0]?.roles?.crown)
-      .toEqual({ state: "ending" })
+      .toEqual({ state: "ending", why: "no_coordinator" })
     vi.unstubAllGlobals()
   })
 
@@ -261,13 +269,13 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     const adHoc = record({ pattern: "ad-hoc" })
     expect(underSwitches([worn], { anchor: "hu" } as never, now, { patterns: adHoc, at: now - 400 })[0]).toBe(worn)
     expect(underSwitches([worn], { anchor: "hu" } as never, now, { patterns: adHoc, at: now - 30 })[0]?.roles?.crown)
-      .toEqual({ state: "ending" })
+      .toEqual({ state: "ending", why: "no_coordinator" })
     vi.unstubAllGlobals()
   })
 
   it("draws a worn crown as ending in the list too where the home has no coordinator", () => {
     const worn = card({ mine: true, crown: { state: "active" }, reviewer: null }, { pattern: "ad-hoc", patternCounts: true })
-    expect(underSwitches([worn], null, 100)[0]?.roles?.crown).toEqual({ state: "ending" })
+    expect(underSwitches([worn], null, 100)[0]?.roles?.crown).toEqual({ state: "ending", why: "no_coordinator" })
     const plain = card({ mine: true, crown: { state: "active" }, reviewer: null })
     expect(underSwitches([plain], null, 100)[0]).toBe(plain)
   })
